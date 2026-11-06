@@ -1,0 +1,18 @@
+{
+  "schema": "cam.tools/0-draft",
+  "units": "mm",
+  "tools": [
+    {"id": "t-drill-6.8", "number": 3, "description": "6.8mm carbide drill 140deg",
+     "cutter": {"shape": "drill", "diameter": 6.8, "tip_angle_deg": 140, "flute_length": 40, "flutes": 2},
+     "stick_out": 50, "cutting": [{"material": "ISO-N aluminum", "vc": 120, "fn": 0.12, "coolant": "flood"}]},
+    {"id": "t-flat-10", "number": 1, "description": "10mm 3FL carbide flat end mill",
+     "cutter": {"shape": "flat", "diameter": 10, "flute_length": 22, "flutes": 3},
+     "stick_out": 35, "cutting": [{"material": "ISO-N aluminum", "vc": 300, "fz": 0.05, "ae_max": 0.5, "ap_max": 1.0, "coolant": "flood"}]},
+    {"id": "t-spot-10", "number": 2, "description": "10mm 90deg spot drill",
+     "cutter": {"shape": "spot_drill", "diameter": 10, "tip_angle_deg": 90, "flutes": 2},
+     "stick_out": 30, "cutting": [{"material": "ISO-N aluminum", "vc": 150, "fn": 0.08, "coolant": "flood"}]},
+    {"id": "t-tap-m8", "number": 4, "description": "M8x1.25 spiral point tap",
+     "cutter": {"shape": "tap", "diameter": 8, "pitch": 1.25, "flutes": 3},
+     "stick_out": 45, "cutting": [{"material": "ISO-N aluminum", "vc": 15, "fn": 1.25, "coolant": "flood"}]}
+  ]
+}

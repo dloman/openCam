@@ -1,0 +1,20 @@
+package(default_visibility = ["//visibility:public"])
+
+# Thin test wrapper (see dependency isolation policy). Links its own main.
+cc_library(
+    name = "testing",
+    testonly = True,
+    srcs = [
+        "cam_test.cc",
+        "cam_test_main.cc",
+    ],
+    hdrs = ["cam_test.h"],
+)
+
+# Same wrapper without main, for suites that provide their own entry point.
+cc_library(
+    name = "testing_no_main",
+    testonly = True,
+    srcs = ["cam_test.cc"],
+    hdrs = ["cam_test.h"],
+)

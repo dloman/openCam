@@ -1,0 +1,3 @@
+# Open CASCADE Technology (LGPL-2.1 with exception). Hand-written BUILD files for only the
+# toolkits we use are written in package G2. Only the OCCT adapter may depend on it, and it
+# must be linked dynamically (LGPL compliance, build-plan/11).

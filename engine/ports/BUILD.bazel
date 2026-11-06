@@ -1,0 +1,64 @@
+package(default_visibility = ["//visibility:public"])
+
+# Port headers: interfaces only. May depend on //engine/types and the C++ standard
+# library, never on third-party code (checked by tools/checks/check_boundaries.py).
+cc_library(
+    name = "geometry_kernel",
+    hdrs = ["geometry_kernel.h"],
+    deps = ["//engine/types"],
+)
+
+cc_library(
+    name = "region2d_ops",
+    hdrs = ["region2d_ops.h"],
+    deps = ["//engine/types"],
+)
+
+cc_library(
+    name = "cldata",
+    srcs = ["cldata.cc"],
+    hdrs = ["cldata.h"],
+    deps = ["//engine/types"],
+)
+
+cc_library(
+    name = "stock_model",
+    hdrs = ["stock_model.h"],
+    deps = ["//engine/types"],
+)
+
+cc_library(
+    name = "post_runtime",
+    hdrs = ["post_runtime.h"],
+    deps = [
+        ":cldata",
+        "//engine/types",
+    ],
+)
+
+cc_library(
+    name = "operation",
+    hdrs = ["operation.h"],
+    deps = [
+        ":geometry_kernel",
+        ":region2d_ops",
+        ":stock_model",
+        "//engine/types",
+    ],
+)
+
+cc_library(
+    name = "tool_library",
+    hdrs = ["tool_library.h"],
+    deps = ["//engine/types"],
+)
+
+cc_test(
+    name = "cldata_test",
+    srcs = ["cldata_test.cc"],
+    deps = [
+        ":cldata",
+        "//engine/fixtures",
+        "//engine/testing",
+    ],
+)

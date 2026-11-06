@@ -1,0 +1,37 @@
+package(default_visibility = ["//visibility:public"])
+
+# Vocabulary types: the only types allowed in port signatures.
+# Depends on the C++ standard library only.
+cc_library(
+    name = "types",
+    srcs = [
+        "curve2d.cc",
+        "mesh.cc",
+        "region2d.cc",
+        "result.cc",
+    ],
+    hdrs = [
+        "box.h",
+        "curve2d.h",
+        "frame.h",
+        "ids.h",
+        "machine.h",
+        "mesh.h",
+        "params.h",
+        "region2d.h",
+        "result.h",
+        "tool.h",
+        "toolpath.h",
+        "units.h",
+        "vec.h",
+    ],
+)
+
+cc_test(
+    name = "types_test",
+    srcs = ["types_test.cc"],
+    deps = [
+        ":types",
+        "//engine/testing",
+    ],
+)

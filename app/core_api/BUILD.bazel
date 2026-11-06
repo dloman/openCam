@@ -1,0 +1,7 @@
+package(default_visibility = ["//visibility:public"])
+
+# Stable C interface between UI shells and the application core.
+cc_library(
+    name = "core_api",
+    hdrs = ["cam_core.h"],
+)

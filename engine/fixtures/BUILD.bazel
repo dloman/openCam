@@ -1,0 +1,13 @@
+package(default_visibility = ["//visibility:public"])
+
+# Shared fixtures for parallel development. Test-only.
+cc_library(
+    name = "fixtures",
+    testonly = True,
+    srcs = ["fixtures.cc"],
+    hdrs = ["fixtures.h"],
+    deps = [
+        "//engine/ports:cldata",
+        "//engine/types",
+    ],
+)

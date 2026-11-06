@@ -1,0 +1,22 @@
+# Canned core for UI-shell development. Test and prototype use only.
+cc_library(
+    name = "fake_core",
+    testonly = True,
+    srcs = ["fake_core.cc"],
+    deps = ["//app/core_api", "//engine/fixtures"],
+    visibility = ["//visibility:public"],
+)
+
+# Shared library for dart:ffi prototypes of the Flutter shell.
+cc_binary(
+    name = "libcam_core_fake.so",
+    testonly = True,
+    linkshared = True,
+    deps = [":fake_core"],
+)
+
+cc_test(
+    name = "fake_core_test",
+    srcs = ["fake_core_test.cc"],
+    deps = [":fake_core", "//app/core_api", "//engine/testing"],
+)

@@ -1,0 +1,70 @@
+package(default_visibility = ["//visibility:public"])
+
+# Fakes implement real ports with simple, exact behavior for parallel development.
+# Test-only: never linked into the shipped product.
+
+cc_library(
+    name = "fake_geometry_kernel",
+    testonly = True,
+    srcs = ["fake_geometry_kernel.cc"],
+    hdrs = ["fake_geometry_kernel.h"],
+    deps = ["//engine/ports:geometry_kernel", "//engine/types"],
+)
+
+cc_library(
+    name = "fake_region2d_ops",
+    testonly = True,
+    srcs = ["fake_region2d_ops.cc"],
+    hdrs = ["fake_region2d_ops.h"],
+    deps = ["//engine/ports:region2d_ops", "//engine/types"],
+)
+
+cc_library(
+    name = "fake_stock_model",
+    testonly = True,
+    srcs = ["fake_stock_model.cc"],
+    hdrs = ["fake_stock_model.h"],
+    deps = ["//engine/ports:stock_model", "//engine/types"],
+)
+
+cc_library(
+    name = "fake_post_runtime",
+    testonly = True,
+    srcs = ["fake_post_runtime.cc"],
+    hdrs = ["fake_post_runtime.h"],
+    deps = ["//engine/ports:cldata", "//engine/ports:post_runtime", "//engine/types"],
+)
+
+cc_library(
+    name = "fake_tool_library",
+    testonly = True,
+    srcs = ["fake_tool_library.cc"],
+    hdrs = ["fake_tool_library.h"],
+    deps = ["//engine/fixtures", "//engine/ports:tool_library", "//engine/types"],
+)
+
+cc_library(
+    name = "fake_operation",
+    testonly = True,
+    srcs = ["fake_operation.cc"],
+    hdrs = ["fake_operation.h"],
+    deps = ["//engine/fixtures", "//engine/ports:operation", "//engine/types"],
+)
+
+cc_test(
+    name = "fakes_test",
+    srcs = ["fakes_test.cc"],
+    deps = [
+        ":fake_geometry_kernel",
+        ":fake_operation",
+        ":fake_post_runtime",
+        ":fake_region2d_ops",
+        ":fake_stock_model",
+        ":fake_tool_library",
+        "//engine/conformance:geometry_kernel_conformance",
+        "//engine/conformance:region2d_ops_conformance",
+        "//engine/conformance:stock_model_conformance",
+        "//engine/fixtures",
+        "//engine/testing:testing_no_main",
+    ],
+)

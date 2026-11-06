@@ -1,0 +1,41 @@
+# Dependency registry. Every third-party library linked into any target must appear here.
+# CI (tools/checks/check_registry.py) fails if a //third_party package is missing, or if a
+# license is not on the approved list. See build-plan/12-dependency-isolation.md.
+#
+# replacement: none-planned | planned | in-progress | done      (build-plan/11)
+# shipped: false until the adapter is used by a released build.
+
+approved_licenses:
+  - BSL-1.0
+  - MIT
+  - BSD-2-Clause
+  - BSD-3-Clause
+  - Apache-2.0
+  - LGPL-2.1-only
+  - LGPL-2.1-or-later
+  - LGPL-2.1-with-OCCT-exception
+
+dependencies:
+  - name: clipper2
+    package: //third_party/clipper2
+    version: "TBD (pin in G1)"
+    license: BSL-1.0
+    tier: A
+    port: Region2DOps
+    adapter: //engine/adapters/clipper2
+    include_prefixes: ["clipper2/"]
+    owner: geometry
+    shipped: false
+    replacement: none-planned
+
+  - name: occt
+    package: //third_party/occt
+    version: "TBD (pin in G2)"
+    license: LGPL-2.1-with-OCCT-exception
+    tier: A
+    port: GeometryKernel
+    adapter: //engine/adapters/occt
+    include_prefixes: ["Standard_", "TopoDS", "TopExp", "BRep", "STEPControl", "IGESControl", "gp_", "Geom", "Poly_", "TopLoc", "ShapeFix", "BRepMesh"]
+    owner: geometry
+    shipped: false
+    replacement: planned

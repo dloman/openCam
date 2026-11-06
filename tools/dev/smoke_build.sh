@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Fallback build for environments without Bazel (for example a restricted sandbox).
+# Bazel is the real build (`bazel test //...`); this script mirrors the spine's test targets
+# with plain g++/clang++ so the code can be checked anywhere. Keep it in sync with BUILD files
+# until Bazel CI is running, then delete it.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+CXX="${CXX:-g++}"
+FLAGS=(-std=c++20 -Wall -Wextra -Werror -I.)
+OUT=build-smoke
+mkdir -p "$OUT"
+
+TYPES=(engine/types/curve2d.cc engine/types/mesh.cc engine/types/region2d.cc engine/types/result.cc)
+TESTING=(engine/testing/cam_test.cc)
+MAIN=(engine/testing/cam_test_main.cc)
+CLDATA=(engine/ports/cldata.cc)
+FIXTURES=(engine/fixtures/fixtures.cc)
+FAKES=(engine/fakes/fake_geometry_kernel.cc engine/fakes/fake_region2d_ops.cc
+       engine/fakes/fake_stock_model.cc engine/fakes/fake_post_runtime.cc
+       engine/fakes/fake_tool_library.cc engine/fakes/fake_operation.cc)
+CONFORMANCE=(engine/conformance/region2d_ops_conformance.cc
+             engine/conformance/geometry_kernel_conformance.cc
+             engine/conformance/stock_model_conformance.cc)
+
+build() { local name=$1; shift; echo "build $name"; "$CXX" "${FLAGS[@]}" "$@" -o "$OUT/$name"; }
+
+build types_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/types/types_test.cc
+build cldata_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" engine/ports/cldata_test.cc
+build fakes_test "${TYPES[@]}" "${TESTING[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${FAKES[@]}" "${CONFORMANCE[@]}" engine/fakes/fakes_test.cc
+build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
+
+status=0
+for t in types_test cldata_test fakes_test fake_core_test; do
+  echo "== $t"
+  "$OUT/$t" | tail -1 || status=1
+done
+echo "== boundary checks"
+python3 tools/checks/check_boundaries.py || status=1
+python3 tools/checks/check_registry.py || status=1
+exit $status

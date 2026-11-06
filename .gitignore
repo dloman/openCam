@@ -1,0 +1,4 @@
+bazel-*
+/build-smoke/
+*.o
+__pycache__/

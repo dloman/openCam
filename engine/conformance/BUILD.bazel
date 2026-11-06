@@ -1,0 +1,32 @@
+package(default_visibility = ["//visibility:public"])
+
+# Conformance suites: every implementation of a port (fake, adapter, native) must pass.
+
+cc_library(
+    name = "region2d_ops_conformance",
+    testonly = True,
+    srcs = ["region2d_ops_conformance.cc"],
+    hdrs = ["region2d_ops_conformance.h"],
+    deps = ["//engine/ports:region2d_ops", "//engine/testing:testing_no_main", "//engine/types"],
+)
+
+cc_library(
+    name = "geometry_kernel_conformance",
+    testonly = True,
+    srcs = ["geometry_kernel_conformance.cc"],
+    hdrs = ["geometry_kernel_conformance.h"],
+    deps = ["//engine/ports:geometry_kernel", "//engine/testing:testing_no_main", "//engine/types"],
+)
+
+cc_library(
+    name = "stock_model_conformance",
+    testonly = True,
+    srcs = ["stock_model_conformance.cc"],
+    hdrs = ["stock_model_conformance.h"],
+    deps = [
+        "//engine/fixtures",
+        "//engine/ports:stock_model",
+        "//engine/testing:testing_no_main",
+        "//engine/types",
+    ],
+)

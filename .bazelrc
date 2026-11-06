@@ -1,0 +1,15 @@
+common --enable_bzlmod
+
+build --cxxopt=-std=c++20 --host_cxxopt=-std=c++20
+build --features=layering_check
+build --strict_system_includes
+test --test_output=errors
+
+build:asan --copt=-fsanitize=address --linkopt=-fsanitize=address --copt=-fno-omit-frame-pointer
+build:ubsan --copt=-fsanitize=undefined --linkopt=-fsanitize=undefined
+build:tsan --copt=-fsanitize=thread --linkopt=-fsanitize=thread
+build:release -c opt
+build:ci --config=release --keep_going
+
+# MSVC (Windows): override C++ standard flag
+build:windows --cxxopt=/std:c++20 --host_cxxopt=/std:c++20

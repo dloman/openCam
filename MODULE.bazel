@@ -1,0 +1,23 @@
+"""Root module. Versions below are placeholders chosen at spine time; S1 must
+verify each against the Bazel Central Registry (run `bazel mod tidy`) before
+the first CI run."""
+
+module(name = "cam", version = "0.0.0")
+
+bazel_dep(name = "rules_cc", version = "0.1.1")        # VERIFY
+bazel_dep(name = "platforms", version = "0.0.11")     # VERIFY
+bazel_dep(name = "rules_python", version = "1.4.1")   # VERIFY (boundary checks, Python API later)
+
+# Third-party C++ sources are pulled as pinned archives with hand-written BUILD
+# files in //third_party/<lib>. Each must be registered in
+# tools/deps_registry/registry.yaml. Packages G1 (Clipper2) and G2 (OCCT) fill
+# these in; until then everything builds against fakes.
+#
+# http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+# http_archive(
+#     name = "clipper2_src",
+#     urls = ["https://github.com/AngusJohnson/Clipper2/archive/refs/tags/<TAG>.tar.gz"],
+#     sha256 = "<SHA256>",
+#     strip_prefix = "Clipper2-<TAG>",
+#     build_file = "//third_party/clipper2:clipper2.BUILD",
+# )
