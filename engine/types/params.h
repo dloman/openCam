@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Typed parameter sets for operations. Avoids exposing a JSON library through ports;
 // the project file codec converts between this and its on-disk representation.
 #pragma once

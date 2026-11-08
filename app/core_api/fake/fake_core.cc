@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // FakeCore: canned implementation of the core C API (app/core_api/cam_core.h) so the Flutter
 // shell (M2-6) and viewer integration can be built before the real core (M2-5).
 // One setup, one operation ("op-contour"), whose toolpath is the fixture rectangle contour.

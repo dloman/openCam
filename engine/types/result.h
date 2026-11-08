@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Error handling across ports: no exceptions cross a port boundary.
 // Adapters catch library exceptions and return Result / Status.
 #pragma once

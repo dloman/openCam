@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Machine definition shared by posts and simulation (subset needed through M2).
 #pragma once
 

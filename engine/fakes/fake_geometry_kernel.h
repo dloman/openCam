@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // FakeGeometryKernel: exact analytic test parts, no CAD files.
 //
 // Models (load by URI):

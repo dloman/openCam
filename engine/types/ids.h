@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Strongly typed identifiers. Never pass raw integers or strings for IDs across ports.
 #pragma once
 

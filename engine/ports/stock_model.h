@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Port: in-process stock (material remaining after operations).
 //
 // Bootstrap backend: native height map (package V2), later tri-dexel / voxel.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 #include "engine/conformance/geometry_kernel_conformance.h"
 
 #include <cmath>

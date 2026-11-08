@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // FakeRegion2DOps: exact results for a documented subset of shapes, so operations can be
 // developed before the Clipper2 adapter exists and so the conformance suite has an exact
 // reference.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // FakeContourOperation: returns the fixture rectangle contour regardless of geometry, so the
 // scheduler, core, linking, and UI can exercise the Operation port before real operations exist.
 #pragma once

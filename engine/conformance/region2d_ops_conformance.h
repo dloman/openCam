@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Conformance suite for the Region2DOps port. Every backend (fake, Clipper2 adapter, native)
 // registers this suite from its test main:
 //

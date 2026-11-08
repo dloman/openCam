@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
 package(default_visibility = ["//visibility:public"])
 
 # Port headers: interfaces only. May depend on //engine/types and the C++ standard

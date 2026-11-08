@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Port: 2D region operations (offsets, booleans).
 //
 // Bootstrap backend: Clipper2 adapter (package G1). Fake: FakeRegion2DOps (exact, but only

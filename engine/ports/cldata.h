@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // CLData: the machine-independent toolpath stream between operations and posts.
 // Version 1. Any change to these records bumps kCLDataVersion and needs an RFC.
 //

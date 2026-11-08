@@ -1,6 +1,7 @@
 # cam
 
-CAM engine repository. Start with `CLAUDE.md`.
+Open source CAM engine, licensed AGPL-3.0-or-later. Start with `CLAUDE.md`; contributors read
+`CONTRIBUTING.md` (DCO sign-off). Reuse plan: `docs/reuse-map.md`.
 
 Status: **spine (S1 to S4) in place**: Bazel skeleton, vocabulary types, all port headers with
 contracts, fakes, fixtures, conformance suites, boundary checks. Wave-1 packages can start in
@@ -20,9 +21,12 @@ parallel; see `tasks/`.
 | `tools/deps_registry/` | Dependency registry |
 | `fixtures/` | File fixtures: G-code, meshes, tools |
 | `tasks/` | Task cards for parallel work packages |
-| `docs/decisions/` | Decision records and RFCs |
+| `docs/decisions/` | Decision records and RFCs (0002: AGPL and open source reuse) |
+| `docs/reuse-map.md` | Open source code each package starts from |
 
 ## Not yet verified
+
+- `LICENSE` is a placeholder until the exact AGPL-3.0 text is added from gnu.org (task LIC1).
 
 - The Bazel files have not been run: this spine was built in a sandbox without Bazel or network
   access. The C++ compiles and all tests pass with g++ 13 via `tools/dev/smoke_build.sh`.

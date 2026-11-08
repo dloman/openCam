@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2026 The cam contributors */
 /* Application core C API: the only boundary between UI shells (Flutter via dart:ffi,
  * a web shell, tests) and the C++ core. Stable C ABI; versioned.
  *

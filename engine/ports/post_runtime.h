@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Port: post-processor runtime (runs a post script over a CLData stream).
 //
 // Bootstrap backend: QuickJS embedding (package O2). Posts live in post/posts/<name>.

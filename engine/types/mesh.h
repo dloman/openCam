@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Triangle meshes. Flat arrays so adapters can hand them to libraries without per-element copies.
 #pragma once
 

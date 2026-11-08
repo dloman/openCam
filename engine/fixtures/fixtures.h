@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Shared fixtures: hand-built inputs so packages can be developed and tested without
 // waiting for each other (see build-plan/13). Values are deliberately simple and exact.
 #pragma once

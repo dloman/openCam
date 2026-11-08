@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
 """Root module. Versions below are placeholders chosen at spine time; S1 must
 verify each against the Bazel Central Registry (run `bazel mod tidy`) before
 the first CI run."""

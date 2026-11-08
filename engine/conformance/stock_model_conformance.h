@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Conformance suite for the StockModel port: snapshot semantics that every backend shares.
 // Material-removal accuracy cases are added by package V2 (height map) as backend-specific tests.
 #pragma once

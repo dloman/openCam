@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Tool, holder, and cutting data definitions shared by operations, simulation, and posts.
 #pragma once
 

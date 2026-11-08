@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Conformance suite for the GeometryKernel port. A backend registers the suite once per
 // reference model it can load. The fake kernel's models define the expected values; real
 // backends load STEP exports of the same parts (package G3 adds them under fixtures/step/).

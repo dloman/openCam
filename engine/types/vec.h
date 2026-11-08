@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // 2D and 3D vectors. Plain aggregates; no third-party math types cross ports.
 #pragma once
 

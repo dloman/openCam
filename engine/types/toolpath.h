@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Engine-internal toolpaths (before CLData). Positions are in the setup (WCS) frame,
 // tool tip center, millimetres. Feeds in mm/min; 0 feed means "use the rapid rate".
 #pragma once

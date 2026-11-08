@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
 # Fallback build for environments without Bazel (for example a restricted sandbox).
 # Bazel is the real build (`bazel test //...`); this script mirrors the spine's test targets
 # with plain g++/clang++ so the code can be checked anywhere. Keep it in sync with BUILD files
@@ -39,4 +41,5 @@ done
 echo "== boundary checks"
 python3 tools/checks/check_boundaries.py || status=1
 python3 tools/checks/check_registry.py || status=1
+python3 tools/checks/check_license_headers.py || status=1
 exit $status

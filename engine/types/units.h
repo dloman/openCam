@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Units and numeric conventions for the whole engine.
 //
 // Internal units (never mix inside the engine):

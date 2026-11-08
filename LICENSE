@@ -1,0 +1,10 @@
+This project is licensed under the GNU Affero General Public License, version 3 or (at your
+option) any later version (SPDX: AGPL-3.0-or-later).
+
+PLACEHOLDER: replace this file with the exact, unmodified license text from
+https://www.gnu.org/licenses/agpl-3.0.txt before the repository is published
+(task LIC1). The text was not available in the environment where this file was created and
+must not be retyped from memory.
+
+Third-party code included in this repository keeps its own license; see
+tools/deps_registry/registry.yaml and the LICENSE/NOTICE files in third_party/.

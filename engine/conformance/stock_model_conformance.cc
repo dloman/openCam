@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 #include "engine/conformance/stock_model_conformance.h"
 
 #include "engine/fixtures/fixtures.h"

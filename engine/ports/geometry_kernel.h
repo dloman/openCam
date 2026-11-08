@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Port: B-rep geometry kernel (read-only CAM subset).
 //
 // Bootstrap backend: OCCT adapter (package G3). Long-term: native read-only kernel

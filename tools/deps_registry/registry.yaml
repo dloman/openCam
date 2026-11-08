@@ -5,18 +5,43 @@
 # replacement: none-planned | planned | in-progress | done      (build-plan/11)
 # shipped: false until the adapter is used by a released build.
 
+# Project license: AGPL-3.0-or-later (pure AGPL, no CLA; contributions under DCO).
+# A dependency or reused/ported code is allowed only if its license can be combined with
+# AGPL-3.0. Check each project's exact terms ("only" vs "or later") before adding it.
 approved_licenses:
-  - BSL-1.0
-  - MIT
-  - BSD-2-Clause
-  - BSD-3-Clause
-  - Apache-2.0
+  - AGPL-3.0-only
+  - AGPL-3.0-or-later
+  - GPL-3.0-only            # combinable with AGPL-3.0 (GPLv3 section 13 / AGPLv3 section 13)
+  - GPL-3.0-or-later
+  - GPL-2.0-or-later        # use under GPL-3.0
   - LGPL-2.1-only
   - LGPL-2.1-or-later
+  - LGPL-3.0-only
+  - LGPL-3.0-or-later
   - LGPL-2.1-with-OCCT-exception
+  - MPL-2.0                 # only if not marked "Incompatible With Secondary Licenses"
+  - Apache-2.0
+  - BSD-2-Clause
+  - BSD-3-Clause
+  - MIT
+  - BSL-1.0
+  - Zlib
+  - ISC
+
+rejected_licenses:          # incompatible with AGPL-3.0: never add
+  - GPL-2.0-only
+  - LGPL-2.0-only           # verify case by case
+  - CC-BY-NC-4.0
+  - proprietary
+
+# Fields per dependency:
+#   kind: library (linked through an adapter) | vendored (copied source in third_party/) |
+#         ported (algorithm translated into our tree; record derived_from and keep notices)
+#   derived_from: upstream project, path, and commit for ported code
 
 dependencies:
   - name: clipper2
+    kind: library
     package: //third_party/clipper2
     version: "TBD (pin in G1)"
     license: BSL-1.0
@@ -29,6 +54,7 @@ dependencies:
     replacement: none-planned
 
   - name: occt
+    kind: library
     package: //third_party/occt
     version: "TBD (pin in G2)"
     license: LGPL-2.1-with-OCCT-exception
@@ -38,4 +64,4 @@ dependencies:
     include_prefixes: ["Standard_", "TopoDS", "TopExp", "BRep", "STEPControl", "IGESControl", "gp_", "Geom", "Poly_", "TopLoc", "ShapeFix", "BRepMesh"]
     owner: geometry
     shipped: false
-    replacement: planned
+    replacement: none-planned   # replace only if quality or performance demands it

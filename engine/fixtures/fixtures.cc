@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 #include "engine/fixtures/fixtures.h"
 
 #include "engine/types/units.h"

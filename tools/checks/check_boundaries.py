@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
 """Dependency-isolation checks (build-plan/12). Run from the repository root.
 
 1. Port headers and types may include only the C++ standard library, other port headers, and

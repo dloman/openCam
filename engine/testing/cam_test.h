@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // Thin test wrapper. All engine tests use these macros, never a framework directly,
 // so suites can move to GoogleTest (or another framework) by changing this file only.
 //

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
 """Registry checks (build-plan/12): every //third_party/<lib> package is registered, every
 registered dependency uses an approved license. Run from the repository root."""
 import pathlib
@@ -13,11 +15,16 @@ def main():
     approved_block = re.search(r"approved_licenses:\n((?:\s+- .+\n)+)", text).group(1)
     approved = {l.strip()[2:].strip() for l in approved_block.splitlines() if l.strip()}
     registered = set(re.findall(r"package:\s*//third_party/([\w\-]+)", text))
-    licenses = re.findall(r"license:\s*([\w\.\-]+)", text)
+    rejected_block = re.search(r"rejected_licenses:.*?\n((?:\s+- .+\n)+)", text, re.S).group(1)
+    rejected = {l.strip()[2:].split("#")[0].strip() for l in rejected_block.splitlines() if l.strip()}
+    approved = {a.split("#")[0].strip() for a in approved}
+    licenses = re.findall(r"^\s+license:\s*([\w\.\-]+)", text, re.M)
     errors = []
     for lic in licenses:
-        if lic not in approved:
-            errors.append(f"license '{lic}' is not approved")
+        if lic in rejected:
+            errors.append(f"license '{lic}' is incompatible with AGPL-3.0")
+        elif lic not in approved:
+            errors.append(f"license '{lic}' is not on the approved list")
     tp = ROOT / "third_party"
     for d in sorted(p.name for p in tp.iterdir() if p.is_dir()) if tp.exists() else []:
         if d not in registered:

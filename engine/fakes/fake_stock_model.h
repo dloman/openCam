@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
 // FakeStockModel: either nothing has been cut (every move touches material) or everything has
 // been cleared (nothing touches material). Lets linking and verification code be written
 // before the height-map stock (package V2) exists.

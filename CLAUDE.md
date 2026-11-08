@@ -5,7 +5,8 @@ task card you were given (`tasks/<ID>.md`) and the spec it links.
 
 ## What this is
 
-A closed-source commercial CAM engine (toolpaths and G-code for CNC milling, later turning).
+An open source CAM engine (toolpaths and G-code for CNC milling, later turning), licensed
+AGPL-3.0-or-later. The project reuses as much quality open source code as it can.
 Plan documents: `cam-reference/` pack (build-plan/00 is the operative plan, 12 the dependency
 policy, 13 the parallel work packages).
 
@@ -16,7 +17,7 @@ policy, 13 the parallel work packages).
   `python3 tools/checks/check_registry.py`.
 - Fallback without Bazel: `tools/dev/smoke_build.sh` (g++/clang++). Keep it in sync with BUILD
   files until Bazel CI is live.
-- Never mark a task done unless its tests and both checks pass.
+- Never mark a task done unless its tests and all checks (boundaries, registry, license headers) pass.
 
 ## Architecture rules (non-negotiable)
 
@@ -38,6 +39,23 @@ policy, 13 the parallel work packages).
 8. **Interfaces are frozen.** Changing anything in `engine/types/` or `engine/ports/` needs an
    RFC in `docs/decisions/` and updates to every fake and conformance suite in the same change.
    If your task seems to need a port change, stop and say so instead of making it.
+
+## Licensing and reuse
+
+- **Reuse first.** Before writing an algorithm, check `docs/reuse-map.md` and the registry for
+  open source code that already does it well (FreeCAD CAM, OpenCAMLib, OpenVoronoi, Clipper2,
+  OCCT, CGAL, Fabex, F-Engrave, Kiri:Moto, ...). Prefer adapting proven code over writing new.
+- **License compatibility.** Only code whose license can be combined with AGPL-3.0 may enter the
+  repository: see `approved_licenses` / `rejected_licenses` in the registry. GPL-2.0-only code
+  is never allowed. If a license is unclear, stop and ask.
+- **Three ways in, all registered:** `library` (linked, behind a port and adapter), `vendored`
+  (copied source under `third_party/<lib>/` with its LICENSE file, behind a port), `ported`
+  (translated into our tree). Ported files keep the original copyright and license notice above
+  ours and name the upstream path and commit; the registry entry records `derived_from`.
+- **Every file we own** starts with `SPDX-License-Identifier: AGPL-3.0-or-later` and the
+  copyright line (`tools/checks/check_license_headers.py`).
+- **Upstream fixes.** When you fix a bug in reused code, note it in your summary so the fix can
+  be sent upstream.
 
 ## Working in parallel
 
