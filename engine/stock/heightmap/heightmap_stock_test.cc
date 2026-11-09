@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
+#include <cmath>
+
+#include "engine/conformance/stock_model_conformance.h"
+#include "engine/fixtures/fixtures.h"
+#include "engine/stock/heightmap/heightmap_stock.h"
+#include "engine/testing/cam_test.h"
+
+using namespace cam;
+using stock::HeightMapStock;
+
+namespace {
+ToolAssembly flat10() { return fixtures::flatEndMill10().assembly; }
+
+ToolAssembly ball10() {
+  ToolAssembly t = flat10();
+  t.cutter.shape = CutterShape::kBall;
+  return t;
+}
+
+Toolpath line(Vec3 a, Vec3 b, MoveType type = MoveType::kCutting) {
+  Toolpath tp;
+  tp.start = a;
+  tp.moves.push_back(LinearMove{b, type == MoveType::kRapid ? 0.0 : 1000.0, type});
+  return tp;
+}
+
+double top(const HeightMapStock& s, SnapshotId id, Vec2 p) {
+  auto r = s.topAt(id, p);
+  return r.ok() ? r.value() : std::nan("");
+}
+}  // namespace
+
+CAM_TEST(HeightMapStock, ContourFixtureCutsTheExpectedBand) {
+  HeightMapStock s(0.5);
+  auto base = s.createBox(Box3{{-20, -20, -20}, {120, 80, 0}});
+  CAM_ASSERT(base.ok());
+  auto r = s.remove(base.value(), fixtures::rectangleContourToolpath(), flat10());
+  CAM_ASSERT(r.ok());
+  CAM_EXPECT(r.value().issues.empty());
+  const SnapshotId cut = r.value().snapshot;
+  CAM_EXPECT_NEAR(top(s, cut, {50, 30}), 0.0, 1e-12);     // inside the part: untouched
+  CAM_EXPECT_NEAR(top(s, cut, {50, -5}), -2.0, 1e-12);    // on the tool path
+  CAM_EXPECT_NEAR(top(s, cut, {50, -9}), -2.0, 1e-12);    // within the 10 mm wide band
+  CAM_EXPECT_NEAR(top(s, cut, {50, -12}), 0.0, 1e-12);    // outside the band
+  CAM_EXPECT_NEAR(top(s, cut, {-5, -5}), -2.0, 1e-12);    // around the corner arc
+  CAM_EXPECT_NEAR(top(s, cut, {-8, -8}), 0.0, 1e-12);     // beyond the rounded corner
+  CAM_EXPECT_NEAR(top(s, cut, {108, 30}), -2.0, 1e-12);   // right side band
+  CAM_EXPECT_NEAR(top(s, base.value(), {50, -5}), 0.0, 1e-12);  // base snapshot unchanged
+}
+
+CAM_TEST(HeightMapStock, BallProfile) {
+  HeightMapStock s(0.25);
+  auto base = s.createBox(Box3{{0, 0, -10}, {100, 20, 0}});
+  CAM_ASSERT(base.ok());
+  auto r = s.remove(base.value(), line({-10, 10, -3}, {110, 10, -3}), ball10());
+  CAM_ASSERT(r.ok());
+  // Cell center (50.125, 10.125) is 0.125 off the path: bottom = -3 + 5 - sqrt(25 - d^2).
+  auto expect = [](double d) { return -3.0 + 5.0 - std::sqrt(25.0 - d * d); };
+  CAM_EXPECT_NEAR(top(s, r.value().snapshot, {50.0, 10.0}), expect(0.125), 1e-9);
+  CAM_EXPECT_NEAR(top(s, r.value().snapshot, {50.0, 13.0}), expect(3.125), 1e-9);
+  CAM_EXPECT_NEAR(top(s, r.value().snapshot, {50.0, 16.0}), 0.0, 1e-12);  // d = 6.125 > R
+}
+
+CAM_TEST(HeightMapStock, DrillTipCone) {
+  HeightMapStock s(0.5);
+  auto base = s.createBox(Box3{{0, 0, -20}, {100, 60, 0}});
+  CAM_ASSERT(base.ok());
+  const ToolAssembly drill = fixtures::drill6_8().assembly;
+  auto r = s.remove(base.value(), line({50.25, 30.25, 5}, {50.25, 30.25, -10}, MoveType::kPlunge), drill);
+  CAM_ASSERT(r.ok());
+  CAM_EXPECT_NEAR(top(s, r.value().snapshot, {50.25, 30.25}), -10.0, 1e-12);  // cell center on axis
+  // Two cells over (d = 1.0): bottom = -10 + 1 / tan(70 deg).
+  CAM_EXPECT_NEAR(top(s, r.value().snapshot, {51.25, 30.25}), -10.0 + 1.0 / std::tan(degToRad(70.0)), 1e-9);
+}
+
+CAM_TEST(HeightMapStock, RapidIntoStockIsReported) {
+  HeightMapStock s(0.5);
+  auto base = s.createBox(Box3{{0, 0, -20}, {100, 60, 0}});
+  CAM_ASSERT(base.ok());
+  auto r = s.remove(base.value(), line({50, 30, 10}, {50, 30, -5}, MoveType::kRapid), flat10());
+  CAM_ASSERT(r.ok());
+  CAM_ASSERT(r.value().issues.size() == 1);
+  CAM_EXPECT(r.value().issues[0].kind == StockIssue::Kind::kRapidIntoStock);
+  CAM_EXPECT(r.value().issues[0].moveIndex == 0);
+  // A rapid entirely above the stock is fine.
+  auto ok = s.remove(base.value(), line({50, 30, 10}, {80, 30, 1}, MoveType::kRapid), flat10());
+  CAM_ASSERT(ok.ok());
+  CAM_EXPECT(ok.value().issues.empty());
+}
+
+CAM_TEST(HeightMapStock, HolderCollisionIsReported) {
+  HeightMapStock s(0.5);
+  auto base = s.createBox(Box3{{0, 0, -60}, {100, 60, 0}});
+  CAM_ASSERT(base.ok());
+  // Plunge 40 mm deep with a 35 mm stick-out: the holder enters the stock.
+  auto r = s.remove(base.value(), line({50, 30, 5}, {50, 30, -40}, MoveType::kPlunge), flat10());
+  CAM_ASSERT(r.ok());
+  bool holder = false;
+  for (const auto& i : r.value().issues) holder = holder || i.kind == StockIssue::Kind::kHolderCollision;
+  CAM_EXPECT(holder);
+}
+
+CAM_TEST(HeightMapStock, IsClear) {
+  HeightMapStock s(0.5);
+  auto base = s.createBox(Box3{{0, 0, -20}, {100, 60, 0}});
+  CAM_ASSERT(base.ok());
+  auto above = s.isClear(base.value(), {10, 10, 1}, {90, 50, 1}, flat10());
+  CAM_ASSERT(above.ok());
+  CAM_EXPECT(above.value());
+  auto through = s.isClear(base.value(), {10, 10, -1}, {90, 50, -1}, flat10());
+  CAM_ASSERT(through.ok());
+  CAM_EXPECT(!through.value());
+  // After cutting a slot at z = -1 the same move is clear.
+  auto cut = s.remove(base.value(), line({0, 30, -1}, {100, 30, -1}), flat10());
+  CAM_ASSERT(cut.ok());
+  auto inSlot = s.isClear(cut.value().snapshot, {10, 30, -1}, {90, 30, -1}, flat10());
+  CAM_ASSERT(inSlot.ok());
+  CAM_EXPECT(inSlot.value());
+}
+
+CAM_TEST(HeightMapStock, ArcsAndHelix) {
+  HeightMapStock s(0.25);
+  auto base = s.createBox(Box3{{0, 0, -20}, {100, 60, 0}});
+  CAM_ASSERT(base.ok());
+  // Helix two turns down to z=-5 around (50,30), radius 4, with a 10 mm tool: bores a 18 mm hole.
+  Toolpath tp;
+  tp.start = {54, 30, 1};
+  tp.moves.push_back(ArcMove{{54, 30, -5}, {50, 30, 0}, Plane::kXY, true, 1, 800, MoveType::kRamp});
+  tp.moves.push_back(ArcMove{{54, 30, -5}, {50, 30, 0}, Plane::kXY, true, 0, 1200, MoveType::kCutting});
+  auto r = s.remove(base.value(), tp, flat10());
+  CAM_ASSERT(r.ok());
+  CAM_EXPECT_NEAR(top(s, r.value().snapshot, {50, 30}), -5.0, 1e-9);   // center reached by the tool
+  CAM_EXPECT_NEAR(top(s, r.value().snapshot, {58, 30}), -5.0, 1e-9);   // r = 8 < 9 (4 + 5)
+  CAM_EXPECT_NEAR(top(s, r.value().snapshot, {60, 30}), 0.0, 1e-12);   // r = 10 > 9
+  Toolpath xz;
+  xz.start = {10, 10, 0};
+  xz.moves.push_back(ArcMove{{20, 10, 0}, {15, 10, 0}, Plane::kXZ, true, 0, 100, MoveType::kCutting});
+  auto bad = s.remove(base.value(), xz, flat10());
+  CAM_EXPECT(!bad.ok() && bad.error().code == ErrorCode::kUnsupported);
+}
+
+CAM_TEST(HeightMapStock, Errors) {
+  HeightMapStock s(0.5);
+  CAM_EXPECT(!s.createBox(Box3{{0, 0, 0}, {10, 10, 0}}).ok());   // zero height
+  auto base = s.createBox(Box3{{0, 0, -5}, {10, 10, 0}});
+  CAM_ASSERT(base.ok());
+  CAM_EXPECT(!s.topAt(base.value(), {50, 50}).ok());              // outside the stock
+  CAM_EXPECT(!s.materialAtZ(base.value(), -1).ok());              // not implemented yet
+}
+
+int main(int argc, char** argv) {
+  conformance::registerStockModelSuite("heightmap", [] { return std::make_unique<HeightMapStock>(0.5); });
+  return testing::runAllTests(argc, argv);
+}

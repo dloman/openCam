@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Package O1: CLData JSON Lines codec. The JSON module is internal to this package.
+cc_library(
+    name = "json",
+    srcs = ["json.cc"],
+    hdrs = ["json.h"],
+    deps = ["//engine/types"],
+    visibility = ["//visibility:private"],
+)
+
+cc_library(
+    name = "jsonl_codec",
+    srcs = ["jsonl_codec.cc"],
+    hdrs = ["jsonl_codec.h"],
+    deps = [":json", "//engine/ports:cldata", "//engine/types"],
+)
+
+cc_test(
+    name = "jsonl_codec_test",
+    srcs = ["jsonl_codec_test.cc"],
+    deps = [":json", ":jsonl_codec", "//engine/fixtures", "//engine/testing"],
+)

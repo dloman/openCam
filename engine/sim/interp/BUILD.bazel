@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Package V1: G-code interpreter for the Haas/Fanuc subset.
+cc_library(
+    name = "gcode_interpreter",
+    srcs = ["gcode_interpreter.cc"],
+    hdrs = ["gcode_interpreter.h"],
+    deps = ["//engine/types"],
+)
+
+cc_test(
+    name = "gcode_interpreter_test",
+    srcs = ["gcode_interpreter_test.cc"],
+    data = ["//fixtures:gcode"],
+    deps = [":gcode_interpreter", "//engine/fixtures", "//engine/testing"],
+)

@@ -3,7 +3,7 @@
 Open source CAM engine, licensed AGPL-3.0-or-later. Start with `CLAUDE.md`; contributors read
 `CONTRIBUTING.md` (DCO sign-off). Reuse plan: `docs/reuse-map.md`.
 
-Status: **spine (S1 to S4) in place**: Bazel skeleton, vocabulary types, all port headers with
+Status: **spine (S1 to S4) in place, plus O1 (CLData codec), V1 (G-code interpreter), V2 (height-map stock), and the start of V3 (posted-program checks)**. Spine: Bazel skeleton, vocabulary types, all port headers with
 contracts, fakes, fixtures, conformance suites, boundary checks. Wave-1 packages can start in
 parallel; see `tasks/`.
 
@@ -15,6 +15,9 @@ parallel; see `tasks/`.
 | `engine/fixtures/` | C++ fixture builders: tools, machine, toolpaths, CLData streams, meshes |
 | `engine/conformance/` | Suites every port implementation must pass |
 | `engine/testing/` | Thin test wrapper |
+| `engine/cldata/` | CLData JSON Lines codec (O1) |
+| `engine/sim/` | G-code interpreter (V1) and posted-program checks (V3) |
+| `engine/stock/` | Height-map stock model (V2) |
 | `app/core_api/` | Stable C interface for UI shells, plus a fake core |
 | `third_party/` | Hand-written BUILD files for external libraries (filled by G1, G2) |
 | `tools/checks/` | Boundary and registry checks |

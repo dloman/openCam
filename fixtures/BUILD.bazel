@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+filegroup(name = "gcode", srcs = glob(["gcode/*.nc"]))
+filegroup(name = "meshes", srcs = glob(["meshes/*.stl"]))
+filegroup(name = "tools", srcs = glob(["tools/*.json"]))

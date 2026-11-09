@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Package V2: height-map StockModel for 3-axis simulation and verification.
+cc_library(
+    name = "heightmap_stock",
+    srcs = ["heightmap_stock.cc"],
+    hdrs = ["heightmap_stock.h"],
+    deps = ["//engine/ports:stock_model", "//engine/types"],
+)
+
+cc_test(
+    name = "heightmap_stock_test",
+    srcs = ["heightmap_stock_test.cc"],
+    deps = [
+        ":heightmap_stock",
+        "//engine/conformance:stock_model_conformance",
+        "//engine/fixtures",
+        "//engine/testing:testing_no_main",
+    ],
+)

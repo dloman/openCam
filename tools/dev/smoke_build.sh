@@ -10,7 +10,7 @@ cd "$(dirname "$0")/../.."
 CXX="${CXX:-g++}"
 # Extra flags, e.g. EXTRA_CXXFLAGS="-fsanitize=address,undefined"
 read -r -a EXTRA <<< "${EXTRA_CXXFLAGS:-}"
-FLAGS=(-std=c++20 -Wall -Wextra -Werror -I. "${EXTRA[@]}")
+FLAGS=(-std=c++20 -O2 -Wall -Wextra -Werror -I. "${EXTRA[@]}")
 OUT=build-smoke
 mkdir -p "$OUT"
 
@@ -31,10 +31,17 @@ build() { local name=$1; shift; echo "build $name"; "$CXX" "${FLAGS[@]}" "$@" -o
 build types_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/types/types_test.cc
 build cldata_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" engine/ports/cldata_test.cc
 build fakes_test "${TYPES[@]}" "${TESTING[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${FAKES[@]}" "${CONFORMANCE[@]}" engine/fakes/fakes_test.cc
+CODEC=(engine/cldata/json.cc engine/cldata/jsonl_codec.cc)
+INTERP=(engine/sim/interp/gcode_interpreter.cc)
+HEIGHTMAP=(engine/stock/heightmap/heightmap_stock.cc)
+build jsonl_codec_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${CODEC[@]}" engine/cldata/jsonl_codec_test.cc
+build gcode_interpreter_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" engine/sim/interp/gcode_interpreter_test.cc
+build heightmap_stock_test "${TYPES[@]}" "${TESTING[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${HEIGHTMAP[@]}" engine/conformance/stock_model_conformance.cc engine/stock/heightmap/heightmap_stock_test.cc
+build posted_program_check_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" "${HEIGHTMAP[@]}" engine/sim/verify/posted_program_check.cc engine/sim/verify/posted_program_check_test.cc
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0
-for t in types_test cldata_test fakes_test fake_core_test; do
+for t in types_test cldata_test fakes_test fake_core_test jsonl_codec_test gcode_interpreter_test heightmap_stock_test posted_program_check_test; do
   echo "== $t"
   "$OUT/$t" | tail -1 || status=1
 done

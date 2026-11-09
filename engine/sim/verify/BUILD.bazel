@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Start of package V3: verify posted NC programs against stock.
+cc_library(
+    name = "posted_program_check",
+    srcs = ["posted_program_check.cc"],
+    hdrs = ["posted_program_check.h"],
+    deps = ["//engine/ports:stock_model", "//engine/sim/interp:gcode_interpreter", "//engine/types"],
+)
+
+cc_test(
+    name = "posted_program_check_test",
+    srcs = ["posted_program_check_test.cc"],
+    data = ["//fixtures:gcode"],
+    deps = [
+        ":posted_program_check",
+        "//engine/fixtures",
+        "//engine/stock/heightmap:heightmap_stock",
+        "//engine/testing",
+    ],
+)
