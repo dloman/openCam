@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# DCO sign-off check (task LIC1). Rejects any new non-merge commit whose author has not
+# signed it off (git commit -s). Only commits new to the push or pull request are checked.
+name: dco
+on:
+  pull_request:
+  push:
+jobs:
+  dco:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check Signed-off-by (pull request)
+        if: github.event_name == 'pull_request'
+        run: python3 .github/scripts/check_dco.py "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+      - name: Check Signed-off-by (push)
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+        run: |
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            python3 .github/scripts/check_dco.py "$BEFORE..$AFTER"
+          elif [ "$GITHUB_REF_NAME" != "$DEFAULT" ] && git rev-parse -q --verify "origin/$DEFAULT" >/dev/null; then
+            # New branch: check the commits it adds on top of the default branch.
+            python3 .github/scripts/check_dco.py "origin/$DEFAULT..$AFTER"
+          else
+            # First push of the default branch (or before unknown): check the head commit.
+            python3 .github/scripts/check_dco.py "$AFTER"
+          fi

@@ -22,6 +22,11 @@ jobs:
         run: python3 tools/checks/check_registry.py
       - name: License headers
         run: python3 tools/checks/check_license_headers.py
+      - name: LICENSE is the official AGPL-3.0 text
+        # SHA-256 of https://www.gnu.org/licenses/agpl-3.0.txt (34523 bytes), fetched 2026-11-09.
+        run: python3 -c "import hashlib,sys; h=hashlib.sha256(open('LICENSE','rb').read()).hexdigest(); print('LICENSE', h); sys.exit(h!='0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0')"
+      - name: NOTICE up to date with registry
+        run: python3 tools/notice/generate_notice.py --check
       - name: Boundary checker self-test (planted violation must fail)
         run: .github/scripts/boundary_selftest.sh --no-bazel
 
