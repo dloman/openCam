@@ -38,6 +38,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      # The hermetic LLVM 22 toolchain unpacks to several GB on top of the restored Bazel
+      # caches, which overflows the stock runner disk ("No space left on device" while
+      # extracting LLVM-22.1.8-Linux-X64.tar.xz). Remove preinstalled SDKs this repo never
+      # uses (~25 GB) before Bazel starts.
+      - name: Free disk space (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          sudo docker image prune --all --force >/dev/null || true
+          df -h /
       - uses: bazel-contrib/setup-bazel@0.19.1
         with:
           bazelisk-cache: true
