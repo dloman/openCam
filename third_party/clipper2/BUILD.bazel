@@ -1,8 +1,13 @@
-# Clipper2 (Boost Software License 1.0). Sources arrive via http_archive in MODULE.bazel
-# (package G1 pins version and checksum). Only the adapter may depend on it.
-#
-# alias(
-#     name = "clipper2",
-#     actual = "@clipper2_src//:clipper2",
-#     visibility = ["//engine/adapters/clipper2:__pkg__"],
-# )
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Clipper2 2.0.1 (Boost Software License 1.0). Sources arrive via http_archive `clipper2_src`
+# in MODULE.bazel (version and sha256 pinned there and in tools/deps_registry/registry.yaml).
+# Only the adapter may depend on it.
+
+alias(
+    name = "clipper2",
+    actual = "@clipper2_src//:clipper2",
+    visibility = ["//engine/adapters/clipper2:__pkg__"],
+)
+
+exports_files(["clipper2.BUILD", "fetch_sources.sh"])

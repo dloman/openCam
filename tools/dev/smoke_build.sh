@@ -38,10 +38,20 @@ build jsonl_codec_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}"
 build gcode_interpreter_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" engine/sim/interp/gcode_interpreter_test.cc
 build heightmap_stock_test "${TYPES[@]}" "${TESTING[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${HEIGHTMAP[@]}" engine/conformance/stock_model_conformance.cc engine/stock/heightmap/heightmap_stock_test.cc
 build posted_program_check_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" "${HEIGHTMAP[@]}" engine/sim/verify/posted_program_check.cc engine/sim/verify/posted_program_check_test.cc
+# Clipper2 adapter (G1): pinned sources fetched by third_party/clipper2/fetch_sources.sh.
+SMOKE_TESTS_EXTRA=()
+if C2=$(third_party/clipper2/fetch_sources.sh "$OUT/third_party/clipper2"); then
+  build clipper2_region2d_ops_test "${TYPES[@]}" "${TESTING[@]}" engine/conformance/region2d_ops_conformance.cc \
+    -isystem "$C2/include" "$C2/src/clipper.engine.cpp" "$C2/src/clipper.offset.cpp" "$C2/src/clipper.rectclip.cpp" \
+    engine/adapters/clipper2/clipper2_region2d_ops.cc engine/adapters/clipper2/clipper2_region2d_ops_test.cc
+  SMOKE_TESTS_EXTRA+=(clipper2_region2d_ops_test)
+else
+  echo "SKIP clipper2_region2d_ops_test: Clipper2 sources unavailable (offline?)"
+fi
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0
-for t in types_test cldata_test fakes_test fake_core_test jsonl_codec_test gcode_interpreter_test heightmap_stock_test posted_program_check_test; do
+for t in types_test cldata_test fakes_test fake_core_test jsonl_codec_test gcode_interpreter_test heightmap_stock_test posted_program_check_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
   echo "== $t"
   "$OUT/$t" | tail -1 || status=1
 done
