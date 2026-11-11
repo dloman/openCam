@@ -9,8 +9,9 @@ Use from MODULE.bazel:
 
 The archive is OCCT release 8.0.1 (tags V8.0.1 and V8_0_1 both point at the commit below),
 fetched by commit so the download is immutable. The BUILD file applied to it is
-//third_party/occt:occt.BUILD. To bump: change the commit, sha256, Standard_Version.hxx, the
-registry entry, and re-check the package lists in occt.BUILD against the new release.
+//third_party/occt:occt.BUILD; patches/ holds source fixes not yet upstream. To bump: change
+the commit, sha256, Standard_Version.hxx, the registry entry, drop patches upstream has taken,
+and re-check the package lists in occt.BUILD against the new release.
 """
 
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
@@ -26,6 +27,11 @@ def occt_repositories():
         sha256 = OCCT_SHA256,
         strip_prefix = "OCCT-" + OCCT_COMMIT,
         build_file = Label("//third_party/occt:occt.BUILD"),
+        # Fixes to OCCT sources, each meant for upstream; see the header of each patch.
+        patches = [
+            Label("//third_party/occt:patches/0001-NCollection_IncAllocator-include-mutex.patch"),
+        ],
+        patch_args = ["-p1"],
     )
 
 def _occt_impl(module_ctx):
