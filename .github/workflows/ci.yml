@@ -1,17 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Build, test, and boundary enforcement (task S1F).
+#   checks:     source-level guards (boundaries, registry, license headers, NOTICE) and a
+#               self-test proving check_boundaries.py rejects a planted violation.
+#   build-test: `bazel test //...` on Linux (hermetic Clang 22, layering_check on) and
+#               Windows (MSVC). Linux also proves layering_check rejects a planted violation.
+# Bazel version comes from .bazelversion via bazelisk; flags from .bazelrc (platform configs
+# are selected automatically).
 name: ci
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
-  build-test:
-    strategy:
-      matrix:
-        os: [ubuntu-24.04, windows-2022]
-    runs-on: ${{ matrix.os }}
+  checks:
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: bazel-contrib/setup-bazel@0.15.0   # VERIFY version; uses bazelisk + .bazelversion
-        with:
-          bazelisk-cache: true
-          repository-cache: true
+      - uses: actions/checkout@v7
       - name: Boundary checks
         run: python3 tools/checks/check_boundaries.py
       - name: Registry check
@@ -23,5 +27,24 @@ jobs:
         run: python3 -c "import hashlib,sys; h=hashlib.sha256(open('LICENSE','rb').read()).hexdigest(); print('LICENSE', h); sys.exit(h!='0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0')"
       - name: NOTICE up to date with registry
         run: python3 tools/notice/generate_notice.py --check
+      - name: Boundary checker self-test (planted violation must fail)
+        run: .github/scripts/boundary_selftest.sh --no-bazel
+
+  build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: bazel-contrib/setup-bazel@0.19.1
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ matrix.os }}
+          repository-cache: true
       - name: Build and test
-        run: bazel test //...
+        run: bazel test --config=ci //...
+      - name: layering_check self-test (planted violation must fail)
+        if: runner.os == 'Linux'
+        run: .github/scripts/boundary_selftest.sh
