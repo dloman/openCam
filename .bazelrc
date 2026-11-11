@@ -12,16 +12,17 @@ test --test_output=errors
 # real: an #include of a header from a target not listed in deps fails the build.
 build:linux --extra_toolchains=@llvm_toolchain//:all
 build:linux --features=layering_check
-build:linux --cxxopt=-std=c++20 --host_cxxopt=-std=c++20
+build:linux --cxxopt=-std=c++23 --host_cxxopt=-std=c++23
 
 # macOS (developer machines, not in CI): Apple libc++ marks floating-point
 # std::from_chars unavailable before macOS 26, and the engine relies on it.
-build:macos --cxxopt=-std=c++20 --host_cxxopt=-std=c++20
+build:macos --cxxopt=-std=c++23 --host_cxxopt=-std=c++23
 build:macos --macos_minimum_os=26.0 --host_macos_minimum_os=26.0
 build:macos --features=layering_check
 
-# Windows: MSVC (autodetected). No layering_check support; Linux CI enforces it.
-build:windows --cxxopt=/std:c++20 --host_cxxopt=/std:c++20
+# Windows: MSVC (autodetected). /std:c++23preview needs VS 2022 17.13 or later. No
+# layering_check support; Linux CI enforces it.
+build:windows --cxxopt=/std:c++23preview --host_cxxopt=/std:c++23preview
 
 build:asan --copt=-fsanitize=address --linkopt=-fsanitize=address --copt=-fno-omit-frame-pointer
 build:ubsan --copt=-fsanitize=undefined --linkopt=-fsanitize=undefined
