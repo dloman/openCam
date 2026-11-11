@@ -17,6 +17,7 @@
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
+#include <DE_Wrapper.hxx>
 #include <GProp_GProps.hxx>
 #include <IFSelect_ReturnStatus.hxx>
 #include <IGESControl_Controller.hxx>
@@ -135,9 +136,13 @@ CAM_TEST(OcctBuild, VersionIsPinned) {
 }
 
 CAM_TEST(OcctBuild, EveryToolkitIsASharedLibrary) {
-  // Touch something from the data-exchange toolkits so a lazy linker cannot drop them.
+  // Touch something from the data-exchange toolkits so the linker keeps them. The MSVC
+  // linker records a DLL import only if a symbol from it is used; TKDE has no run-time user
+  // in the toolkits we build (its only users, the DE_Wrapper providers, are left out), so
+  // without the GlobalWrapper call TKDE.dll would correctly not be loaded at all.
   STEPControl_Reader step;
   IGESControl_Reader iges;
+  CAM_EXPECT(!DE_Wrapper::GlobalWrapper().IsNull());
   for (const char* toolkit : kToolkits) {
     const bool loaded = toolkitLoaded(toolkit);
     if (!loaded) ::cam::testing::reportFailure(__FILE__, __LINE__, std::string("not loaded as a shared library: ") + toolkit);
