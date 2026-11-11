@@ -1,0 +1,26 @@
+NOTICE
+
+This project is licensed under the GNU Affero General Public License, version 3 or
+(at your option) any later version (AGPL-3.0-or-later); see LICENSE.
+Copyright (C) 2026 The cam contributors.
+
+It includes, links, or is derived from the third-party works listed below, each under
+its own license. This file is generated from tools/deps_registry/registry.yaml by
+tools/notice/generate_notice.py; do not edit it by hand.
+
+Linked libraries
+----------------
+
+* clipper2
+    License: BSL-1.0
+    Version: 2.0.1
+    Package: //third_party/clipper2
+    Status: not yet in a released build
+    License files: none in this repository yet
+
+* occt
+    License: LGPL-2.1-with-OCCT-exception
+    Version: 8.0.1
+    Package: //third_party/occt
+    Status: not yet in a released build
+    License files: none in this repository yet

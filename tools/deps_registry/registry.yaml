@@ -43,7 +43,7 @@ dependencies:
   - name: clipper2
     kind: library
     package: //third_party/clipper2
-    version: "TBD (pin in G1)"
+    version: "2.0.1"   # tag Clipper2_2.0.1, archive sha256 2a3693aceab4aed3e39b743e038d87701acc53cf05ed7b2013aab3e0aec5287e
     license: BSL-1.0
     tier: A
     port: Region2DOps

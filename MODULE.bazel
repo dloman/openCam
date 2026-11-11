@@ -1,28 +1,43 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 The cam contributors
-"""Root module. Versions below are placeholders chosen at spine time; S1 must
-verify each against the Bazel Central Registry (run `bazel mod tidy`) before
-the first CI run."""
+"""Root module. Versions verified against the Bazel Central Registry on
+2026-11-09 (task S1F). Bazel itself is pinned in .bazelversion (8.x LTS; the
+BUILD files still use the native cc rules that Bazel 9 removes)."""
 
 module(name = "cam", version = "0.0.0")
 
-bazel_dep(name = "rules_cc", version = "0.1.1")        # VERIFY
-bazel_dep(name = "platforms", version = "0.0.11")     # VERIFY
-bazel_dep(name = "rules_python", version = "1.4.1")   # VERIFY (boundary checks, Python API later)
+bazel_dep(name = "rules_cc", version = "0.2.28")
+bazel_dep(name = "platforms", version = "1.1.0")
+
+# Hermetic Clang for Linux builds (registered from .bazelrc under build:linux so
+# macOS and Windows keep their host toolchains). Provides module maps, which is
+# what makes layering_check enforce deps. Build tool only: nothing is linked
+# into our binaries, so it is not a registry dependency.
+bazel_dep(name = "toolchains_llvm", version = "1.13.0")
+
+llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
+llvm.toolchain(
+    name = "llvm_toolchain",
+    llvm_version = "22.1.8",
+)
+use_repo(llvm, "llvm_toolchain")
 
 # Third-party C++ sources are pulled as pinned archives with hand-written BUILD
 # files in //third_party/<lib>. Each must be registered in
 # tools/deps_registry/registry.yaml. Packages G1 (Clipper2) and G2 (OCCT) fill
 # these in; until then everything builds against fakes.
 #
-# http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
-# http_archive(
-#     name = "clipper2_src",
-#     urls = ["https://github.com/AngusJohnson/Clipper2/archive/refs/tags/<TAG>.tar.gz"],
-#     sha256 = "<SHA256>",
-#     strip_prefix = "Clipper2-<TAG>",
-#     build_file = "//third_party/clipper2:clipper2.BUILD",
-# )
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+# Package G1. Keep version and sha256 in sync with tools/deps_registry/registry.yaml and
+# third_party/clipper2/fetch_sources.sh (smoke build).
+http_archive(
+    name = "clipper2_src",
+    urls = ["https://github.com/AngusJohnson/Clipper2/archive/refs/tags/Clipper2_2.0.1.tar.gz"],
+    sha256 = "2a3693aceab4aed3e39b743e038d87701acc53cf05ed7b2013aab3e0aec5287e",
+    strip_prefix = "Clipper2-Clipper2_2.0.1",
+    build_file = "//third_party/clipper2:clipper2.BUILD",
+)
 
 # Package G2: Open CASCADE Technology, pinned in //third_party/occt:extensions.bzl. Keep the
 # version in sync with tools/deps_registry/registry.yaml.

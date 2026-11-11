@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Package G1: Region2DOps backed by Clipper2. The only package allowed to see Clipper2.
+cc_library(
+    name = "clipper2",
+    srcs = ["clipper2_region2d_ops.cc"],
+    hdrs = ["clipper2_region2d_ops.h"],
+    deps = [
+        "//engine/ports:region2d_ops",
+        "//engine/types",
+        "//third_party/clipper2",
+    ],
+)
+
+cc_test(
+    name = "clipper2_region2d_ops_test",
+    srcs = ["clipper2_region2d_ops_test.cc"],
+    deps = [
+        ":clipper2",
+        "//engine/conformance:region2d_ops_conformance",
+        "//engine/testing:testing_no_main",
+        "//engine/types",
+    ],
+)
