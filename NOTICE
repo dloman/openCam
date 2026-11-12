@@ -13,14 +13,14 @@ Linked libraries
 
 * clipper2
     License: BSL-1.0
-    Version: TBD (pin in G1)
+    Version: 2.0.1
     Package: //third_party/clipper2
     Status: not yet in a released build
     License files: none in this repository yet
 
 * occt
     License: LGPL-2.1-with-OCCT-exception
-    Version: TBD (pin in G2)
+    Version: 8.0.1
     Package: //third_party/occt
     Status: not yet in a released build
     License files: none in this repository yet

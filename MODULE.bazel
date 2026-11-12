@@ -38,3 +38,8 @@ http_archive(
     strip_prefix = "Clipper2-Clipper2_2.0.1",
     build_file = "//third_party/clipper2:clipper2.BUILD",
 )
+
+# Package G2: Open CASCADE Technology, pinned in //third_party/occt:extensions.bzl. Keep the
+# version in sync with tools/deps_registry/registry.yaml.
+occt = use_extension("//third_party/occt:extensions.bzl", "occt")
+use_repo(occt, "occt_src")

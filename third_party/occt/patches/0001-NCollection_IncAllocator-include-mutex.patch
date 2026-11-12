@@ -1,0 +1,18 @@
+Add the missing #include <mutex> to NCollection_IncAllocator.cxx.
+
+The file uses std::lock_guard (line 121) but includes only <cmath> and OCCT
+headers, relying on <mutex> arriving transitively. libc++ in C++23 mode no
+longer provides it that way, so the file fails to compile:
+  error: no member named 'lock_guard' in namespace 'std'
+Applied by //third_party/occt:extensions.bzl. Not yet upstream (OCCT 8.0.1).
+
+--- a/src/FoundationClasses/TKernel/NCollection/NCollection_IncAllocator.cxx	2026-11-11 14:13:30
++++ b/src/FoundationClasses/TKernel/NCollection/NCollection_IncAllocator.cxx	2026-11-11 14:13:30
+@@ -16,6 +16,7 @@
+ #include <Standard_OutOfMemory.hxx>
+ 
+ #include <cmath>
++#include <mutex>
+ 
+ IMPLEMENT_STANDARD_RTTIEXT(NCollection_IncAllocator, NCollection_BaseAllocator)
+ 
