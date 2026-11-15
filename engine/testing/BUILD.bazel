@@ -3,20 +3,34 @@
 package(default_visibility = ["//visibility:public"])
 
 # Thin test wrapper (see dependency isolation policy). Links its own main.
+# data_file.h reads files from a test's `data` through Bazel runfiles, which works
+# on Windows, where Bazel builds no runfiles tree by default.
 cc_library(
     name = "testing",
     testonly = True,
     srcs = [
         "cam_test.cc",
         "cam_test_main.cc",
+        "data_file.cc",
     ],
-    hdrs = ["cam_test.h"],
+    hdrs = [
+        "cam_test.h",
+        "data_file.h",
+    ],
+    deps = ["@rules_cc//cc/runfiles"],
 )
 
 # Same wrapper without main, for suites that provide their own entry point.
 cc_library(
     name = "testing_no_main",
     testonly = True,
-    srcs = ["cam_test.cc"],
-    hdrs = ["cam_test.h"],
+    srcs = [
+        "cam_test.cc",
+        "data_file.cc",
+    ],
+    hdrs = [
+        "cam_test.h",
+        "data_file.h",
+    ],
+    deps = ["@rules_cc//cc/runfiles"],
 )
