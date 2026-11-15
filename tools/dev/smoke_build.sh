@@ -10,7 +10,7 @@ cd "$(dirname "$0")/../.."
 CXX="${CXX:-g++}"
 # Extra flags, e.g. EXTRA_CXXFLAGS="-fsanitize=address,undefined"
 read -r -a EXTRA <<< "${EXTRA_CXXFLAGS:-}"
-FLAGS=(-std=c++20 -O2 -Wall -Wextra -Werror -I. "${EXTRA[@]}")
+FLAGS=(-std=c++23 -O2 -Wall -Wextra -Werror -I. "${EXTRA[@]}")
 OUT=build-smoke
 mkdir -p "$OUT"
 
