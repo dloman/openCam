@@ -25,14 +25,19 @@ const Runfiles* runfiles(std::string* error) {
 
 }  // namespace
 
-std::string readDataFile(const std::string& workspacePath) {
+std::string dataFilePath(const std::string& workspacePath) {
   std::string error;
   const Runfiles* r = runfiles(&error);
   if (r == nullptr) {
     reportFailure(__FILE__, __LINE__, "cannot initialize runfiles: " + error);
     return {};
   }
-  const std::string resolved = r->Rlocation(kMainRepo + workspacePath);
+  return r->Rlocation(kMainRepo + workspacePath);
+}
+
+std::string readDataFile(const std::string& workspacePath) {
+  const std::string resolved = dataFilePath(workspacePath);
+  if (resolved.empty()) return {};
   std::ifstream f(resolved, std::ios::binary);
   if (!f) {
     reportFailure(__FILE__, __LINE__,
