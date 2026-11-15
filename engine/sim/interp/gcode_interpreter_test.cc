@@ -1,24 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 #include <cmath>
-#include <fstream>
-#include <sstream>
 
 #include "engine/fixtures/fixtures.h"
 #include "engine/sim/interp/gcode_interpreter.h"
 #include "engine/testing/cam_test.h"
+#include "engine/testing/data_file.h"
 
 using namespace cam;
 using namespace cam::sim;
 
 namespace {
-
-std::string readFile(const std::string& path) {
-  std::ifstream f(path);
-  std::stringstream ss;
-  ss << f.rdbuf();
-  return ss.str();
-}
 
 bool sameKnown(Vec3 a, Vec3 b, double tol = 1e-9) {
   auto eq = [&](double x, double y) { return std::isnan(x) || std::isnan(y) || std::fabs(x - y) <= tol; };
@@ -45,7 +37,7 @@ std::vector<FeedMove> feedMovesOf(const cldata::Stream& s) {
 }  // namespace
 
 CAM_TEST(GcodeInterpreter, SimpleContourMatchesCLDataFixture) {
-  const std::string prog = readFile("fixtures/gcode/haas_simple_contour.nc");
+  const std::string prog = ::cam::testing::readDataFile("fixtures/gcode/haas_simple_contour.nc");
   CAM_ASSERT(!prog.empty());
   auto r = interpret(prog);
   CAM_ASSERT(r.ok());
@@ -73,7 +65,7 @@ CAM_TEST(GcodeInterpreter, SimpleContourMatchesCLDataFixture) {
 }
 
 CAM_TEST(GcodeInterpreter, PeckDrillMatchesCLDataCycle) {
-  const std::string prog = readFile("fixtures/gcode/haas_peck_drill.nc");
+  const std::string prog = ::cam::testing::readDataFile("fixtures/gcode/haas_peck_drill.nc");
   CAM_ASSERT(!prog.empty());
   InterpOptions opt;
   opt.peckClearance = 1.0;

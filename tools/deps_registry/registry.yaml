@@ -56,7 +56,7 @@ dependencies:
   - name: occt
     kind: library
     package: //third_party/occt
-    version: "TBD (pin in G2)"
+    version: "8.0.1"   # commit b8f597c677811d1f9f4d8a97f5ae2825c0353a42 (tag V8.0.1), archive sha256 dba62b81078dd43cec23feba89432be301582341001edad1b93342ad8bda35ea
     license: LGPL-2.1-with-OCCT-exception
     tier: A
     port: GeometryKernel

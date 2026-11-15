@@ -1,3 +1,102 @@
-# Open CASCADE Technology (LGPL-2.1 with exception). Hand-written BUILD files for only the
-# toolkits we use are written in package G2. Only the OCCT adapter may depend on it, and it
-# must be linked dynamically (LGPL compliance, build-plan/11).
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Open CASCADE Technology (LGPL-2.1 with the OCCT exception), package G2.
+#
+# Sources: pinned archive @occt_src (extensions.bzl), built by occt.BUILD. Every toolkit is a
+# shared library (LGPL relinking requirement, build-plan/11); there is no static variant.
+# Only the OCCT adapter may depend on these targets (build-plan/12).
+#
+# Usage from //engine/adapters/occt:
+#     deps = ["//third_party/occt"]            # all toolkits below
+#     deps = ["//third_party/occt:TKDESTEP"]   # or individual toolkits
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+package(default_visibility = ["//visibility:private"])
+
+_ADAPTER = ["//engine/adapters/occt:__pkg__"]
+
+# Toolkits in link order (each depends only on toolkits before it).
+OCCT_TOOLKITS = [
+    "TKernel",
+    "TKMath",
+    "TKG2d",
+    "TKG3d",
+    "TKGeomBase",
+    "TKBRep",
+    "TKGeomAlgo",
+    "TKTopAlgo",
+    "TKPrim",
+    "TKShHealing",
+    "TKBO",
+    "TKBool",
+    "TKMesh",
+    "TKDE",
+    "TKXSBase",
+    "TKDESTEP",
+    "TKDEIGES",
+]
+
+[
+    alias(
+        name = tk,
+        actual = "@occt_src//:" + tk,
+        visibility = _ADAPTER,
+    )
+    for tk in OCCT_TOOLKITS
+]
+
+# All toolkits at once. Re-declares their headers so layering_check accepts includes of
+# any OCCT header from a target that depends on this one.
+cc_library(
+    name = "occt",
+    textual_hdrs = ["@occt_src//:%s_inc" % tk for tk in OCCT_TOOLKITS],
+    features = ["-parse_headers"],
+    deps = [":" + tk for tk in OCCT_TOOLKITS],
+    visibility = _ADAPTER,
+)
+
+# The shared libraries themselves (to package next to binaries). Building this, or :all,
+# builds every toolkit.
+filegroup(
+    name = "shared_libraries",
+    srcs = ["@occt_src//:%s_shared" % tk for tk in OCCT_TOOLKITS],
+    visibility = ["//visibility:public"],
+)
+
+# License texts that must ship next to the shared libraries.
+alias(
+    name = "license",
+    actual = "@occt_src//:LICENSE_LGPL_21.txt",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "license_exception",
+    actual = "@occt_src//:OCCT_LGPL_EXCEPTION.txt",
+    visibility = ["//visibility:public"],
+)
+
+# Used by occt.BUILD inside @occt_src.
+exports_files(
+    [
+        "occt.BUILD",
+        "occt.bzl",
+        "Standard_Version.hxx",
+    ],
+    visibility = ["@occt_src//:__pkg__"],
+)
+
+# Linkage (every toolkit is a separate shared library) and smoke test of each toolkit.
+cc_test(
+    name = "occt_build_test",
+    size = "small",
+    srcs = ["occt_build_test.cc"],
+    linkopts = select({
+        "@platforms//os:linux": ["-ldl"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":occt",
+        "//engine/testing",
+    ],
+)
