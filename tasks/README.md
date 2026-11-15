@@ -7,7 +7,7 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [S1F](S1F.md) | Finish Bazel setup | infra | light | open |
 | [G1](G1.md) | Clipper2 adapter for Region2DOps | geometry | light | open |
 | [G2](G2.md) | OCCT Bazel build | geometry | light | open |
-| [G3](G3.md) | OCCT GeometryKernel adapter | geometry | light | open |
+| [G3](G3.md) | OCCT GeometryKernel adapter | geometry | light | done (pending CI) |
 | [G4](G4.md) | Arc and helix fitting | geometry | automatic | open |
 | [P1](P1.md) | Heights and containment | toolpath | safety-critical | open |
 | [P2](P2.md) | Linking v1 | toolpath | safety-critical | open |

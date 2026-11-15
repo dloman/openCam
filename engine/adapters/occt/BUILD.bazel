@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Package G3: GeometryKernel backed by OCCT. The only package allowed to see OCCT.
+cc_library(
+    name = "occt",
+    srcs = ["occt_geometry_kernel.cc"],
+    hdrs = ["occt_geometry_kernel.h"],
+    deps = [
+        "//engine/ports:geometry_kernel",
+        "//engine/types",
+        "//third_party/occt",
+    ],
+)
+
+cc_test(
+    name = "occt_geometry_kernel_test",
+    size = "small",
+    srcs = ["occt_geometry_kernel_test.cc"],
+    data = ["//fixtures:step"],
+    deps = [
+        ":occt",
+        "//engine/conformance:geometry_kernel_conformance",
+        "//engine/testing:testing_no_main",
+        "//engine/types",
+        "//third_party/occt",
+    ],
+)
+
+# Regenerates fixtures/step/*.step (see the file comment for usage).
+cc_binary(
+    name = "make_step_fixtures",
+    srcs = ["make_step_fixtures.cc"],
+    deps = ["//third_party/occt"],
+)

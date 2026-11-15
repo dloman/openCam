@@ -16,4 +16,8 @@ namespace cam::testing {
 // and returns an empty string if it cannot be found or opened.
 std::string readDataFile(const std::string& workspacePath);
 
+// Absolute path of a data file, for code that opens files itself (for example a
+// GeometryKernel loading a STEP file). Does not check that the file exists.
+std::string dataFilePath(const std::string& workspacePath);
+
 }  // namespace cam::testing
