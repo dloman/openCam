@@ -15,7 +15,7 @@ OUT=build-smoke
 mkdir -p "$OUT"
 
 TYPES=(engine/types/curve2d.cc engine/types/mesh.cc engine/types/region2d.cc engine/types/result.cc)
-TESTING=(engine/testing/cam_test.cc)
+TESTING=(engine/testing/cam_test.cc engine/testing/data_file_smoke.cc)  # data_file.cc needs Bazel runfiles
 MAIN=(engine/testing/cam_test_main.cc)
 CLDATA=(engine/ports/cldata.cc)
 FIXTURES=(engine/fixtures/fixtures.cc)
@@ -38,6 +38,10 @@ build jsonl_codec_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}"
 build gcode_interpreter_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" engine/sim/interp/gcode_interpreter_test.cc
 build heightmap_stock_test "${TYPES[@]}" "${TESTING[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${HEIGHTMAP[@]}" engine/conformance/stock_model_conformance.cc engine/stock/heightmap/heightmap_stock_test.cc
 build posted_program_check_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" "${HEIGHTMAP[@]}" engine/sim/verify/posted_program_check.cc engine/sim/verify/posted_program_check_test.cc
+TOOLS=(engine/tools/json_doc.cc engine/tools/tool_library_file.cc engine/tools/importers.cc engine/tools/feeds.cc)
+build tools_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" \
+  engine/fakes/fake_tool_library.cc "${TOOLS[@]}" engine/tools/json_doc_test.cc engine/tools/tool_library_file_test.cc \
+  engine/tools/importers_test.cc engine/tools/feeds_test.cc
 # Clipper2 adapter (G1): pinned sources fetched by third_party/clipper2/fetch_sources.sh.
 SMOKE_TESTS_EXTRA=()
 if C2=$(third_party/clipper2/fetch_sources.sh "$OUT/third_party/clipper2"); then
@@ -51,7 +55,7 @@ fi
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0
-for t in types_test cldata_test fakes_test fake_core_test jsonl_codec_test gcode_interpreter_test heightmap_stock_test posted_program_check_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
+for t in types_test cldata_test fakes_test fake_core_test jsonl_codec_test gcode_interpreter_test heightmap_stock_test posted_program_check_test tools_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
   echo "== $t"
   "$OUT/$t" | tail -1 || status=1
 done
