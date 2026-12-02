@@ -9,7 +9,7 @@ incompatible with this project's AGPL-3.0 license.
 | --- | --- | --- | --- | --- |
 | 2D regions (G1) | Clipper2 | BSL-1.0 | library | verify version |
 | 2D regions, exact cases | CGAL (straight skeleton, offsets) | GPL-3.0+ / LGPL-3.0+ per package | library | verify per package |
-| Arc fitting (G4) | libarea `CCurve::FitArcs` (FreeCAD `src/Mod/CAM/libarea`) | BSD-style (HeeksCNC origin) | vendored or ported | verify |
+| Arc fitting (G4) | libarea `CCurve::FitArcs` (Heeks/libarea `Curve.cpp`; FreeCAD's copy dropped it) | BSD-3-Clause | ported (engine/geometry/arcs) | verified |
 | B-rep kernel (G2, G3) | OCCT | LGPL-2.1 with exception | library | verified |
 | STEP parsing helpers | STEPcode | BSD-3-Clause | library (optional) | verify |
 | Heights, containment (P1) | FreeCAD CAM operation base (`Path/Op/Base.py`) | LGPL-2.1+ | ported (concepts and logic) | verified (FreeCAD) |

@@ -24,3 +24,13 @@ Linked libraries
     Package: //third_party/occt
     Status: not yet in a released build
     License files: none in this repository yet
+
+Ported code (translated into this tree)
+---------------------------------------
+
+* libarea-fitarcs
+    License: BSD-3-Clause
+    Version: 2752cd989f53e9e2f52663e731ebfdf3bff2ebe8
+    Derived from: Heeks/libarea Curve.cpp (CCurve::CheckForArc, CCurve::FitArcs) at commit 2752cd9; FreeCAD's copy of libarea no longer has FitArcs
+    Status: not yet in a released build
+    License files: none in this repository yet
