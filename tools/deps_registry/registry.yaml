@@ -65,3 +65,13 @@ dependencies:
     owner: geometry
     shipped: false
     replacement: none-planned   # replace only if quality or performance demands it
+
+  - name: libarea-fitarcs
+    kind: ported
+    version: "2752cd989f53e9e2f52663e731ebfdf3bff2ebe8"
+    derived_from: "Heeks/libarea Curve.cpp (CCurve::CheckForArc, CCurve::FitArcs) at commit 2752cd9; FreeCAD's copy of libarea no longer has FitArcs"
+    license: BSD-3-Clause   # debian/copyright in Heeks/libarea; notice and text kept in engine/geometry/arcs/arc_fit.cc
+    tier: A
+    owner: geometry
+    shipped: false
+    replacement: none-planned
