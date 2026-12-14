@@ -2,17 +2,15 @@
 // Copyright (C) 2026 The cam contributors
 // Port: post-processor runtime (runs a post script over a CLData stream).
 //
-// Backend: embedded CPython (package O2, decision 0004). Posts are Python and live in
-// post/posts/<name>.
+// Backend: Python (CPython built for WASI) running in an embedded Wasmtime runtime
+// (package O2, decision 0004). Posts live in post/posts/<name>.
 //
 // Contract
 //   Output: complete NC program text, '\n' line endings (the writer converts for the control).
 //   Determinism: same stream + post + properties + machine -> byte-identical output.
 //   Errors: kParse for script errors, kUnsupported when the post rejects a record
 //           (for example an arc plane the control cannot do), with record index in the message.
-//   Guardrail: post scripts get no file, network, or process access and may import only
-//           approved modules. Posts are trusted code; this is not a security boundary
-//           (decision 0004).
+//   Sandbox: post scripts get no file, network, or process access.
 #pragma once
 
 #include <map>
