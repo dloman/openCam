@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "name": "90deg Chamfer",
+  "shape": "chamfer.fcstd",
+  "parameter": {
+    "CuttingEdgeAngle": "90.0000 °",
+    "CuttingEdgeHeight": "6.0000 mm",
+    "Diameter": "0.5 in",
+    "FlatRadius": "0.5000 mm",
+    "Length": "60.0000 mm",
+    "ShankDiameter": "12.7000 mm"
+  },
+  "attribute": {}
+}

@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Package A2: tool library file format, ToolLibrary, importers, and speeds/feeds.
+
+# Tracked JSON reader (reports unread fields). Internal to this package.
+cc_library(
+    name = "json_doc",
+    srcs = ["json_doc.cc"],
+    hdrs = ["json_doc.h"],
+    deps = ["//engine/types"],
+    visibility = ["//visibility:private"],
+)
+
+cc_library(
+    name = "tool_library",
+    srcs = ["tool_library_file.cc"],
+    hdrs = ["tool_library_file.h"],
+    deps = [":json_doc", "//engine/ports:tool_library", "//engine/types"],
+)
+
+cc_library(
+    name = "importers",
+    srcs = ["importers.cc"],
+    hdrs = ["importers.h"],
+    deps = [":json_doc", "//engine/ports:tool_library", "//engine/types"],
+)
+
+cc_library(
+    name = "feeds",
+    srcs = ["feeds.cc"],
+    hdrs = ["feeds.h"],
+    deps = ["//engine/types"],
+)
+
+filegroup(
+    name = "testdata",
+    srcs = glob(["testdata/**"]),
+    visibility = ["//visibility:private"],
+)
+
+cc_test(
+    name = "tools_test",
+    srcs = [
+        "feeds_test.cc",
+        "importers_test.cc",
+        "json_doc_test.cc",
+        "tool_library_file_test.cc",
+    ],
+    data = [":testdata", "//fixtures:tools"],
+    deps = [
+        ":feeds",
+        ":importers",
+        ":json_doc",
+        ":tool_library",
+        "//engine/fakes:fake_tool_library",
+        "//engine/fixtures",
+        "//engine/ports:tool_library",
+        "//engine/testing",
+        "//engine/types",
+    ],
+)

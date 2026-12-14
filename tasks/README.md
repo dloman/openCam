@@ -20,7 +20,7 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [V2](V2.md) | Height-map stock | verification | light | done except materialAtZ |
 | [V3](V3.md) | Verification checks on posted code | verification | safety-critical | in progress |
 | [A1](A1.md) | Project file and CLI skeleton | app | light | open |
-| [A2](A2.md) | Tool library and speeds/feeds | app | automatic | open |
+| [A2](A2.md) | Tool library and speeds/feeds | app | automatic | done (pending CI) |
 | [A3](A3.md) | Viewer prototype and viewport spike | app | automatic | open |
 | [I1](I1.md) | Dependency registry tooling | infra | automatic | open |
 | [I2](I2.md) | FreeCAD oracle harness | infra | light | open |

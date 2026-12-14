@@ -1,0 +1,9 @@
+{
+  "tools": [
+    {"nr": 1, "path": "6mm_Endmill.fctb"},
+    {"nr": 2, "path": "90deg_Chamfer.fctb"},
+    {"nr": 3, "path": "Slitting_Saw.fctb"},
+    {"nr": 4, "path": "Missing.fctb"}
+  ],
+  "version": 1
+}
