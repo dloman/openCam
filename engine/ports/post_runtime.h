@@ -2,14 +2,17 @@
 // Copyright (C) 2026 The cam contributors
 // Port: post-processor runtime (runs a post script over a CLData stream).
 //
-// Bootstrap backend: QuickJS embedding (package O2). Posts live in post/posts/<name>.
+// Backend: embedded CPython (package O2, decision 0004). Posts are Python and live in
+// post/posts/<name>.
 //
 // Contract
 //   Output: complete NC program text, '\n' line endings (the writer converts for the control).
 //   Determinism: same stream + post + properties + machine -> byte-identical output.
 //   Errors: kParse for script errors, kUnsupported when the post rejects a record
 //           (for example an arc plane the control cannot do), with record index in the message.
-//   Sandbox: post scripts get no file, network, or process access.
+//   Guardrail: post scripts get no file, network, or process access and may import only
+//           approved modules. Posts are trusted code; this is not a security boundary
+//           (decision 0004).
 #pragma once
 
 #include <map>

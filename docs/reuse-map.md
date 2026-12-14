@@ -22,7 +22,7 @@ incompatible with this project's AGPL-3.0 license.
 | Medial axis, V-carve | OpenVoronoi | LGPL-2.1 | library | verified |
 | V-carve logic | F-Engrave; FreeCAD Vcarve op | GPL (verify); LGPL-2.1+ | ported | verify F-Engrave |
 | CLData codec (O1) | a JSON library (e.g. nlohmann/json, simdjson) | MIT / Apache-2.0 | library behind codec | verify |
-| Post runtime (O2) | CPython (embedding) or QuickJS | PSF-2.0 / MIT | library | verify; see O2 decision |
+| Post runtime (O2) | CPython (embedding), decision 0004 | PSF-2.0 | library | verify |
 | Posts (O3) | FreeCAD post processors (Fanuc, LinuxCNC, GRBL, others) | LGPL-2.1+ | ported | verified (FreeCAD) |
 | G-code interpreter (V1) | LinuxCNC rs274ngc | GPL-2.0 (verify "or later") | ported only if compatible; else reference only | verify |
 | G-code parsing helpers | pygcode | GPL (verify version) | ported | verify |
