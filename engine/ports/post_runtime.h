@@ -2,7 +2,8 @@
 // Copyright (C) 2026 The cam contributors
 // Port: post-processor runtime (runs a post script over a CLData stream).
 //
-// Bootstrap backend: QuickJS embedding (package O2). Posts live in post/posts/<name>.
+// Backend: Python (CPython built for WASI) running in an embedded Wasmtime runtime
+// (package O2, decision 0004). Posts live in post/posts/<name>.
 //
 // Contract
 //   Output: complete NC program text, '\n' line endings (the writer converts for the control).

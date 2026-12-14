@@ -29,7 +29,7 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 
 - **H1 Benchmark parts:** choose 5 parts you can cut on your Haas/Fanuc machine; record stock, fixturing, and expected features in `benchmarks/`.
 - **H2 People and machine:** line up a part-time CNC programmer (reviews O3 goldens, P1/P2, first article) and a lawyer (AGPL choice and compatibility list, LIC1 checklist); prepare work offsets, fixtures, and test stock.
-- **H3 Decide post language** (Python or JavaScript) before O2 starts; reuse of FreeCAD posts favors Python.
+- **H3 Decide post language:** decided: Python run sandboxed in Wasmtime, porting FreeCAD's posts ([decision 0004](../docs/decisions/0004-python-posts.md)).
 
 ## Suggested first batch (3 to 5 sessions)
 
