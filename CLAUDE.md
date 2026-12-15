@@ -68,7 +68,7 @@ policy, 13 the parallel work packages).
 
 ## Code style
 
-- C++20. Google-ish style: 2-space indent, `camelCase` functions, `PascalCase` types,
+- C++23. Google-ish style: 2-space indent, `camelCase` functions, `PascalCase` types,
   `kConstant` constants, `trailing_` members. Headers start with a comment stating purpose and
   contract.
 - Tests use the thin wrapper `engine/testing/cam_test.h` (`CAM_TEST`, `CAM_EXPECT`,

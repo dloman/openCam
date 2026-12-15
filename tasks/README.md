@@ -8,7 +8,7 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [G1](G1.md) | Clipper2 adapter for Region2DOps | geometry | light | open |
 | [G2](G2.md) | OCCT Bazel build | geometry | light | open |
 | [G3](G3.md) | OCCT GeometryKernel adapter | geometry | light | done (pending CI) |
-| [G4](G4.md) | Arc and helix fitting | geometry | automatic | open |
+| [G4](G4.md) | Arc and helix fitting | geometry | automatic | done (pending CI) |
 | [P1](P1.md) | Heights and containment | toolpath | safety-critical | open |
 | [P2](P2.md) | Linking v1 | toolpath | safety-critical | open |
 | [O1](O1.md) | CLData codec | output | automatic | done |
@@ -20,7 +20,7 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [V2](V2.md) | Height-map stock | verification | light | done except materialAtZ |
 | [V3](V3.md) | Verification checks on posted code | verification | safety-critical | in progress |
 | [A1](A1.md) | Project file and CLI skeleton | app | light | open |
-| [A2](A2.md) | Tool library and speeds/feeds | app | automatic | open |
+| [A2](A2.md) | Tool library and speeds/feeds | app | automatic | done (pending CI) |
 | [A3](A3.md) | Viewer prototype and viewport spike | app | automatic | open |
 | [I1](I1.md) | Dependency registry tooling | infra | automatic | open |
 | [I2](I2.md) | FreeCAD oracle harness | infra | light | open |

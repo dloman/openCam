@@ -2,7 +2,7 @@
 
 Status: accepted. Date: 2026-11-06.
 
-1. **C++20, no std::expected.** `Result<T>`/`Status` in `engine/types/result.h` stand in until
+1. **C++20, no std::expected.** (Build moved to C++23 by 0003; `Result<T>` stays.) `Result<T>`/`Status` in `engine/types/result.h` stand in until
    the toolchains on all platforms are moved to C++23.
 2. **Own test wrapper.** `engine/testing/cam_test.h` provides the macros; it can be re-pointed at
    GoogleTest later without touching tests (dependency isolation policy).

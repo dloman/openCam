@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Arc and helix fitting (task G4). The arc test is ported from libarea (BSD-3-Clause);
+# see the notice in arc_fit.cc and the libarea-fitarcs registry entry.
+cc_library(
+    name = "arcs",
+    srcs = ["arc_fit.cc"],
+    hdrs = ["arc_fit.h"],
+    deps = ["//engine/types"],
+)
+
+cc_test(
+    name = "arcs_test",
+    srcs = ["arc_fit_test.cc"],
+    deps = [
+        ":arcs",
+        "//engine/testing",
+        "//engine/types",
+    ],
+)

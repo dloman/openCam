@@ -1,0 +1,47 @@
+{
+  "data": [
+    {
+      "BMC": "carbide",
+      "description": "10mm 3FL flat",
+      "guid": "f-flat-10",
+      "type": "flat end mill",
+      "unit": "millimeters",
+      "vendor": "Example Tools",
+      "geometry": {"DC": 10, "LCF": 22, "LB": 35, "NOF": 3, "OAL": 75, "RE": 0, "SFDM": 10,
+                   "shoulder-length": 30, "HAND": true, "CSP": false},
+      "holder": {"description": "ER32 test holder", "guid": "h-1", "unit": "millimeters",
+                 "segments": [{"height": 30, "lower-diameter": 40, "upper-diameter": 50},
+                              {"height": 30, "lower-diameter": 50, "upper-diameter": 63.5}]},
+      "post-process": {"number": 1, "length-offset": 11, "diameter-offset": 21, "comment": ""},
+      "start-values": {"presets": [
+        {"name": "ISO-N aluminum", "v_c": 300, "f_z": 0.05, "n": 9549, "v_f": 1432,
+         "stepover": 5, "use-stepover": true, "stepdown": 10, "use-stepdown": true,
+         "tool-coolant": "flood"}]}
+    },
+    {
+      "description": "1/4in ball",
+      "guid": "f-ball-quarter",
+      "type": "ball end mill",
+      "unit": "inches",
+      "geometry": {"DC": 0.25, "LCF": 0.75, "LB": 1.25, "NOF": 2, "OAL": 2.5, "RE": 0.125,
+                   "SFDM": 0.25, "TA": 0},
+      "post-process": {"number": 2},
+      "start-values": {"presets": [
+        {"name": "Steel", "v_c": 400, "f_z": 0.001, "tool-coolant": "mist",
+         "stepover": 0.01, "use-stepover": false}]}
+    },
+    {
+      "description": "M6 left hand tap",
+      "guid": "f-tap-m6-lh",
+      "type": "tap left hand",
+      "unit": "millimeters",
+      "geometry": {"DC": 6, "NOF": 3, "TP": 1, "LB": 30, "HAND": false},
+      "post-process": {"number": 3}
+    },
+    {"description": "BT30 holder", "guid": "h-2", "type": "holder", "segments": []},
+    {"description": "form cutter", "guid": "f-form", "type": "form mill", "unit": "millimeters",
+     "geometry": {"DC": 12}}
+  ],
+  "version": 2,
+  "library-name": "test"
+}
