@@ -21,6 +21,8 @@ approved_licenses:
   - LGPL-2.1-with-OCCT-exception
   - MPL-2.0                 # only if not marked "Incompatible With Secondary Licenses"
   - Apache-2.0
+  - Apache-2.0 WITH LLVM-exception   # Wasmtime; approved by the founder 2026-12-14
+  - PSF-2.0                 # CPython; approved by the founder 2026-12-14
   - BSD-2-Clause
   - BSD-3-Clause
   - MIT
@@ -65,3 +67,29 @@ dependencies:
     owner: geometry
     shipped: false
     replacement: none-planned   # replace only if quality or performance demands it
+
+  - name: wasmtime
+    kind: library
+    package: //third_party/wasmtime
+    version: "48.0.10"   # LTS line; prebuilt C API archives, sha256 per platform in third_party/wasmtime/extensions.bzl
+    license: Apache-2.0 WITH LLVM-exception
+    tier: A
+    port: PostRuntime
+    adapter: //engine/adapters/wasmtime
+    include_prefixes: ["wasmtime.h", "wasmtime/", "wasm.h", "wasi.h"]
+    owner: output
+    shipped: false
+    replacement: none-planned   # WasmEdge is the fallback (decision 0004)
+
+  - name: cpython_wasi
+    kind: library
+    package: //third_party/cpython_wasi
+    version: "3.15.2"   # python.wasm built with WASI SDK 33 (github.com/brettcannon/cpython-wasi-build v3.15.2), archive sha256 b8a63559c56760bbdc310dedb74fd69d10bcbafae26b705bea0ad353ad256888
+    license: PSF-2.0
+    tier: A
+    port: PostRuntime
+    adapter: //engine/adapters/wasmtime
+    include_prefixes: []   # runtime data only: interpreter and stdlib run inside the Wasmtime sandbox
+    owner: output
+    shipped: false
+    replacement: none-planned

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Package O2: the Python post API (campost) that posts import inside the sandbox, its unit
+# tests, and test posts. The Wasmtime adapter (//engine/adapters/wasmtime) mounts these
+# directories read-only; nothing here is compiled.
+package(default_visibility = ["//visibility:public"])
+
+# The campost package. Mount the directory holding campost/ at /api.
+filegroup(
+    name = "campost",
+    srcs = glob(["python/campost/*.py"]),
+)
+
+# Unit tests for campost, run inside the sandbox by
+# //engine/adapters/wasmtime:wasmtime_post_runtime_test.
+filegroup(
+    name = "campost_tests",
+    srcs = glob(["python/tests/*.py"]),
+)
+
+# Posts and golden outputs used by the runtime tests.
+filegroup(
+    name = "testdata",
+    srcs = glob(["testdata/**"]),
+)
+
+exports_files(glob([
+    "python/campost/*.py",
+    "python/tests/*.py",
+    "testdata/**",
+]))

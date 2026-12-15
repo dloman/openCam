@@ -18,9 +18,10 @@ that: audit hooks and restricted builtins are not a security boundary.
    path objects, so O2 provides a small compatibility layer so ported posts need as few edits as
    possible.
 3. **Python runs as WebAssembly in an embedded Wasmtime runtime.** O2 embeds Wasmtime (C API)
-   in an adapter under `post/runtime/adapters/wasmtime` and runs a pinned CPython build for
-   WASI (`python.wasm`; wasm32-wasi is a supported CPython platform). The WebAssembly boundary
-   is the sandbox:
+   in the adapter `engine/adapters/wasmtime` (third-party code may only be reached from
+   `engine/adapters/`) and runs a pinned CPython build for WASI (`python.wasm`; wasm32-wasi is
+   a supported CPython platform). The post API that posts import (`campost`) lives in
+   `post/runtime/python`. The WebAssembly boundary is the sandbox:
    - **Files:** only the Python standard library and the post's own directory are mounted,
      both read-only. Nothing else on the host is visible.
    - **Network and processes:** not provided. WASI preview 1 has no sockets or process
@@ -28,8 +29,9 @@ that: audit hooks and restricted builtins are not a security boundary.
    - **Data in and out:** the CLData stream goes in on stdin as JSON Lines (O1 codec), with the
      machine definition and post properties; the program text comes back on stdout and
      warnings on stderr.
-   - **Limits:** fuel or epoch interruption stops runaway posts, and a store limiter caps memory.
-     Both report a clear error.
+   - **Limits:** fuel stops runaway posts (fuel counts instructions, so a limit is hit at the
+     same point on every host, unlike a wall-clock timeout), a store limiter caps memory, and
+     the program text is capped in size. Each reports a clear error.
 4. **Wasmtime over WasmEdge.** Both would work. Wasmtime has the more mature C API, fuel and
    epoch interruption, and NaN canonicalization for deterministic floating point. It is backed by
    the Bytecode Alliance and has a strong security record. WasmEdge stays the fallback; the
@@ -37,16 +39,19 @@ that: audit hooks and restricted builtins are not a security boundary.
 
 ## Determinism
 
-The host controls everything a post can observe: no real clock (fixed time), a fixed seed for
-`random_get`, `PYTHONHASHSEED=0`, and NaN canonicalization turned on. Posts must still follow the
-project rules: no wall clock, no unseeded randomness, no iteration over unordered containers into
-output, and fixed number formatting.
+The host controls everything a post can observe: every clock reads 2000-01-01T00:00:00Z and
+advances 1 us per read, `random_get` returns a fixed sequence, sleeping is refused (it would
+wait on the real clock, which fuel does not count), `PYTHONHASHSEED=0`, and NaN
+canonicalization is on. Posts must still follow the project rules: no unseeded randomness, no
+iteration over unordered containers into output, no reliance on directory listing order or file
+timestamps, and fixed number formatting.
 
 ## Port change
 
 Comment-only change to `engine/ports/post_runtime.h`: the backend line names Python under
 Wasmtime. The sandbox contract (no file, network, or process access) is unchanged. No signature
-changes, so no fake or conformance suite changes.
+changes. O2 adds the first PostRuntime conformance suite (`engine/conformance`), which the fake
+and the Wasmtime adapter both pass.
 
 ## Alternatives considered
 
@@ -59,13 +64,16 @@ changes, so no fake or conformance suite changes.
 ## Consequences
 
 - **Pure Python only.** Posts cannot use C extension modules. FreeCAD's posts are pure Python.
-- **Startup time.** Instantiating python.wasm costs time on every post run. O2 caches the
-  compiled module (Wasmtime serialization) and should measure run time against the fixture
-  streams.
-- **Build.** O2 pins Wasmtime's prebuilt C API archives for Linux and Windows (or builds it with
-  rules_rust) and the python.wasm build with its standard library, by version and sha256, and
-  registers both in `tools/deps_registry/registry.yaml`.
-- **Licenses.** Wasmtime is `Apache-2.0 WITH LLVM-exception` and CPython is `PSF-2.0`. Neither
-  is on the registry's `approved_licenses` list yet. Both are compatible with AGPL-3.0 (the LLVM
-  exception only adds permissions), but adding them to the list goes through the lawyer-review
-  checklist before O2 registers them.
+- **Startup time.** python.wasm is compiled once per runtime (0.6 to 2.5 s; `share()` reuses
+  it) and a fresh interpreter is started for every run, about 0.3 s per fixture stream on an
+  Apple M-series laptop. Caching compiled code on disk (Wasmtime serialization) can cut the
+  compile step later if it matters.
+- **Build.** O2 pins Wasmtime 48.0.10 (an LTS line) as the official prebuilt C API archives,
+  statically linked, one per platform, and CPython 3.15.2 for WASI (`python.wasm` plus its
+  standard library) from the builds published by CPython's WASI maintainer
+  (github.com/brettcannon/cpython-wasi-build), each by version and sha256, and registers both
+  in `tools/deps_registry/registry.yaml`. If that build stops being published, CPython's own
+  `Tools/wasm/wasi` script can produce it.
+- **Licenses.** Wasmtime is `Apache-2.0 WITH LLVM-exception` and CPython is `PSF-2.0`; the
+  founder approved both on 2026-12-14 and they are on the registry's approved list. The lawyer
+  review (LIC1 checklist) should still confirm them before the first public release.
