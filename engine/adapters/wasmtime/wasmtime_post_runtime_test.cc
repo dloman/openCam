@@ -146,6 +146,16 @@ void checkGolden(const GoldenCase& g) {
   CAM_EXPECT(out.value().warnings.empty());
   const std::string golden = testing::readDataFile(std::string("post/runtime/testdata/golden/trivial_") + g.name + ".nc");
   if (out.value().program != golden) {
+    const std::string& actual = out.value().program;
+    std::size_t at = 0;
+    while (at < actual.size() && at < golden.size() && actual[at] == golden[at]) ++at;
+    const auto byteAt = [](const std::string& t, std::size_t i) {
+      return i < t.size() ? std::to_string(static_cast<unsigned char>(t[i])) : std::string("end");
+    };
+    testing::reportFailure(__FILE__, __LINE__,
+                           "first difference at byte " + std::to_string(at) + ": actual " + byteAt(actual, at) +
+                               ", golden " + byteAt(golden, at) + " (sizes " + std::to_string(actual.size()) +
+                               " and " + std::to_string(golden.size()) + ")");
     std::string where = "(set TEST_UNDECLARED_OUTPUTS_DIR to save it)";
     if (const char* dir = std::getenv("TEST_UNDECLARED_OUTPUTS_DIR")) {
       const fs::path path = fs::path(dir) / (std::string("trivial_") + g.name + ".nc");
