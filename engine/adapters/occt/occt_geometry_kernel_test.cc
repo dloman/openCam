@@ -223,6 +223,40 @@ CAM_TEST(OcctKernel, TessellationVolumeMatchesPart) {
   CAM_EXPECT(!bad.ok() && bad.error().code == ErrorCode::kInvalidArgument);
 }
 
+// RFC 0005: names come from the STEP face entities and stay on the right faces after the
+// canonical renumbering.
+CAM_TEST(OcctKernel, FaceNamesFollowTheirFaces) {
+  for (const char* part : {"pocket_block", "plate_with_holes"}) {
+    Loaded l = load(part);
+    auto faces = l.kernel->faces(l.handle);
+    CAM_ASSERT(faces.ok());
+    int floors = 0, walls = 0, holes = 0;
+    for (const FaceInfo& f : faces.value()) {
+      if (f.name == "pocket_floor") {
+        ++floors;
+        CAM_EXPECT(f.type == SurfaceType::kPlane);
+        CAM_EXPECT_NEAR(f.bounds.min.z, 12.0, 1e-6);
+        CAM_EXPECT_NEAR(f.bounds.max.z, 12.0, 1e-6);
+      } else if (f.name == "pocket_wall") {
+        ++walls;
+        CAM_EXPECT(f.bounds.min.x >= 30.0 - 1e-6 && f.bounds.max.x <= 70.0 + 1e-6);
+      } else if (f.name == "hole") {
+        ++holes;
+        CAM_EXPECT(f.type == SurfaceType::kCylinder);
+        CAM_EXPECT_NEAR(f.radius, 4.0, 1e-6);
+      } else if (f.name == "top") {
+        CAM_EXPECT(f.normalOrAxis.z > 0.999);
+      } else if (f.name == "side_xmax") {
+        CAM_EXPECT_NEAR(f.bounds.min.x, 100.0, 1e-6);
+      }
+    }
+    const bool pocket = std::string(part) == "pocket_block";
+    CAM_EXPECT(floors == (pocket ? 1 : 0));
+    CAM_EXPECT(walls == (pocket ? 8 : 0));
+    CAM_EXPECT(holes == (pocket ? 0 : 4));
+  }
+}
+
 CAM_TEST(OcctKernel, LoadsIges) {
   // Convert the STEP fixture to IGES, then load that through the kernel.
   STEPControl_Reader step;
@@ -245,6 +279,7 @@ CAM_TEST(OcctKernel, LoadsIges) {
   CAM_ASSERT(f.ok() && b.ok());
   CAM_EXPECT(f.value().size() == 10);
   CAM_EXPECT(nearlyEqual(b.value().max, Vec3{100, 60, 10}, 1e-6));
+  for (const FaceInfo& fi : f.value()) CAM_EXPECT(fi.name.empty());  // IGES names are not read
   auto s = k.section(h.value(), Frame::identity(), 5.0);
   CAM_ASSERT(s.ok());
   CAM_EXPECT(s.value().loops.size() == 5);
