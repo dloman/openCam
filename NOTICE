@@ -25,6 +25,16 @@ Linked libraries
     Status: not yet in a released build
     License files: none in this repository yet
 
+Vendored source (third_party/)
+------------------------------
+
+* nist_pmi_models
+    License: NIST-PD
+    Version: 2024-06-19
+    Package: //third_party/nist_pmi_models
+    Status: not yet in a released build
+    License files: third_party/nist_pmi_models/LICENSE
+
 Ported code (translated into this tree)
 ---------------------------------------
 
@@ -34,3 +44,24 @@ Ported code (translated into this tree)
     Derived from: Heeks/libarea Curve.cpp (CCurve::CheckForArc, CCurve::FitArcs) at commit 2752cd9; FreeCAD's copy of libarea no longer has FitArcs
     Status: not yet in a released build
     License files: none in this repository yet
+
+Third-party license texts
+-------------------------
+
+==============================================================================
+third_party/nist_pmi_models/LICENSE
+==============================================================================
+NIST MBE PMI Validation and Conformance Testing: CAD models and STEP files
+
+Source: https://www.nist.gov/el/systems-integration-division-73400/mbe-pmi-validation-and-conformance-testing/download-free-cad
+Archive: https://www.nist.gov/system/files/documents/noindex/2024/06/19/NIST-PMI-STEP-Files.zip
+         (sha256 8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911)
+
+NIST's terms, from the download page: "The test cases, CAD models, and STEP files can be used
+without any restrictions."
+
+These files were produced by the National Institute of Standards and Technology, an agency of
+the U.S. Government, and are not subject to copyright protection in the United States (17 U.S.C.
+105). NIST's README for the files is kept unchanged in NIST_README.txt. The files in step/ are
+the archive's "AP203 geometry only" files and the files in drawings/ its PDF drawings, renamed
+to nist_<case>.stp / .pdf; their contents are unchanged.

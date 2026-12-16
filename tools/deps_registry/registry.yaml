@@ -27,6 +27,7 @@ approved_licenses:
   - BSL-1.0
   - Zlib
   - ISC
+  - NIST-PD                 # US government work, public domain (NIST test data); added for B1, needs founder confirmation
 
 rejected_licenses:          # incompatible with AGPL-3.0: never add
   - GPL-2.0-only
@@ -74,4 +75,14 @@ dependencies:
     tier: A
     owner: geometry
     shipped: false
+    replacement: none-planned
+
+  - name: nist_pmi_models
+    kind: vendored
+    package: //third_party/nist_pmi_models
+    version: "2024-06-19"   # NIST-PMI-STEP-Files.zip, sha256 8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911; AP203 geometry-only files and PDF drawings
+    license: NIST-PD   # "can be used without any restrictions" (NIST MBE PMI project page); see third_party/nist_pmi_models/NIST_README.txt
+    tier: A
+    owner: quality
+    shipped: false   # benchmark test data only, never in a release build
     replacement: none-planned
