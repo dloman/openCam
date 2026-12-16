@@ -1,6 +1,6 @@
 # 0005 Face names from the model file in the GeometryKernel port
 
-Status: proposed. Date: 2026-12-15. Author: Claude Code session, for the founder.
+Status: accepted. Date: 2026-12-15. Author: Claude Code session, for the founder. Accepted by the founder 2026-12-15.
 
 ## Problem
 
@@ -90,4 +90,4 @@ Rules:
 
 ## Decision
 
-Pending founder review.
+Accepted by the founder on 2026-12-15, as proposed.
