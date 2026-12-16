@@ -1,7 +1,7 @@
 # 0006 CAD integration: a standalone app fed by "Send to openCam" plugins for every CAD
 
-Status: direction accepted by the founder 2026-12-15 (task H4); the exchange bundle, plugin
-licensing, and plugin order below are proposed and need founder review. Date: 2026-12-15.
+Status: direction accepted by the founder 2026-12-15 (task H4); plugin licensing accepted
+2026-12-16; the exchange bundle and plugin order below are proposed. Date: 2026-12-15.
 
 ## Problem
 
@@ -58,14 +58,15 @@ only grant folder access, such as SolidCraft's plugin runtime) and, where the CA
 starts or signals openCam (`opencam open <bundle>`). A live link (loopback socket, "re-send on
 save") can come later on top of the same bundle.
 
-## Plugin licensing (proposed, needs founder decision)
+## Plugin licensing (accepted 2026-12-16)
 
 Plugins run inside other programs, several of them proprietary (Fusion, SolidWorks). Loading
 AGPL code into a proprietary host's process is a licensing grey area, and SolidCraft's
 maintainers do not accept copyleft code. Proposal: **plugins are Apache-2.0**, kept under
 `plugins/<cad>/`, with no engine code, talking to openCam only through bundle files. The engine
-and app stay AGPL-3.0-or-later. This needs an exception to the "every file is AGPL" rule in
-CLAUDE.md and `check_license_headers.py`, and the lawyer review (H2, LIC1) should confirm it.
+and app stay AGPL-3.0-or-later. CLAUDE.md and `check_license_headers.py` carry the exception:
+files under `plugins/` must be Apache-2.0, every other file we own AGPL-3.0-or-later. The lawyer
+review (H2, LIC1) should still confirm it.
 
 ## Plugin order (proposed)
 

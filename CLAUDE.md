@@ -54,6 +54,8 @@ policy, 13 the parallel work packages).
   ours and name the upstream path and commit; the registry entry records `derived_from`.
 - **Every file we own** starts with `SPDX-License-Identifier: AGPL-3.0-or-later` and the
   copyright line (`tools/checks/check_license_headers.py`).
+  Exception: CAD plugins under `plugins/<cad>/` are Apache-2.0 (decision 0006); they hold no
+  engine code and talk to openCam only through bundle files.
 - **Upstream fixes.** When you fix a bug in reused code, note it in your summary so the fix can
   be sent upstream.
 
