@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Task X1: the receiving side of the "Send to openCam" CAD plugins (decision 0006).
+cc_library(
+    name = "cad_import",
+    srcs = [
+        "bundle.cc",
+        "face_naming.cc",
+        "import.cc",
+    ],
+    hdrs = [
+        "bundle.h",
+        "face_naming.h",
+        "import.h",
+    ],
+    deps = [
+        "//engine/ports:geometry_kernel",
+        "//engine/tools:json_doc",
+        "//engine/types",
+    ],
+)
+
+cc_test(
+    name = "cad_import_test",
+    size = "small",
+    srcs = ["cad_import_test.cc"],
+    deps = [
+        ":cad_import",
+        "//engine/fakes:fake_geometry_kernel",
+        "//engine/ports:geometry_kernel",
+        "//engine/testing",
+        "//engine/types",
+    ],
+)
+
+cc_test(
+    name = "cad_import_occt_test",
+    size = "small",
+    srcs = ["cad_import_occt_test.cc"],
+    data = [
+        "//fixtures:step",
+        "//fixtures/bundles",
+    ],
+    deps = [
+        ":cad_import",
+        "//engine/adapters/occt",
+        "//engine/ports:geometry_kernel",
+        "//engine/testing",
+        "//engine/types",
+    ],
+)
