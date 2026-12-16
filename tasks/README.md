@@ -24,7 +24,7 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [A3](A3.md) | Viewer prototype and viewport spike | app | automatic | open |
 | [I1](I1.md) | Dependency registry tooling | infra | automatic | open |
 | [I2](I2.md) | FreeCAD oracle harness | infra | light | open |
-| [X1](X1.md) | Exchange bundle import and face remapping | app | safety-critical | open |
+| [X1](X1.md) | Exchange bundle import and face remapping | app | safety-critical | done (zip pending) |
 | [X2](X2.md) | SolidCraft "Send to openCam" plugin | app | light | open (after X1) |
 | [X3](X3.md) | FreeCAD "Send to openCam" add-on | app | light | open (after X1) |
 
