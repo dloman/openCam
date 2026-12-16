@@ -8,7 +8,8 @@ cc_library(
     srcs = ["json.cc"],
     hdrs = ["json.h"],
     deps = ["//engine/types"],
-    visibility = ["//visibility:private"],
+    # Also used by the Wasmtime post runtime to talk to the sandboxed driver (package O2).
+    visibility = ["//engine/adapters/wasmtime:__pkg__"],
 )
 
 cc_library(
