@@ -15,6 +15,10 @@
 //   area), so IDs depend only on the geometry, not on the entity order inside the file.
 //   faces(), tessellate() and every other query use the same numbering.
 //
+// Face names (RFC 0005)
+//   FaceInfo::name is the name of the STEP face entity (ADVANCED_FACE) that produced the face,
+//   verbatim; faces healing replaced or split keep it. IGES faces have no names.
+//
 // Sections
 //   section() follows the half-open convention of the fake kernel: material occupies
 //   [zmin, zmax), so a plane exactly on a horizontal face sees the material just above it.

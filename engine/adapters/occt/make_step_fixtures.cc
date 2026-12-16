@@ -6,10 +6,14 @@
 //
 // The parts are built with OCCT primitives and booleans to the exact dimensions documented in
 // engine/fakes/fake_geometry_kernel.h, then coplanar face splits are merged so face counts
-// match the conformance expectations. The committed files are the reference; rerun this only
-// when the parts change (the STEP header carries a timestamp, so reruns always differ).
+// match the conformance expectations. Every face gets the name the fake kernel gives it (RFC
+// 0005), written as the ADVANCED_FACE name the way CAD systems export persistent face names.
+// The STEP header has a fixed timestamp, so a rerun with the same OCCT version gives the same
+// bytes.
 
+#include <APIHeaderSection_MakeHeader.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
@@ -20,17 +24,28 @@
 #include <IFSelect_ReturnStatus.hxx>
 #include <Interface_Static.hxx>
 #include <STEPControl_Writer.hxx>
+#include <StepRepr_RepresentationItem.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <Standard_Failure.hxx>
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TCollection_HAsciiString.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
+#include <TransferBRep.hxx>
+#include <TransferBRep_ShapeMapper.hxx>
+#include <Transfer_FinderProcess.hxx>
+#include <XSControl_TransferWriter.hxx>
+#include <XSControl_WorkSession.hxx>
+#include <Bnd_Box.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
 
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -94,7 +109,39 @@ int faceCount(const TopoDS_Shape& s) {
   return n;
 }
 
-bool write(const TopoDS_Shape& shape, const std::filesystem::path& file, int expectedFaces) {
+// The fake kernel's face names (engine/fakes/fake_geometry_kernel.h), recognised by where the
+// face lies: outer faces by the side of the block they are on, everything else is a pocket
+// wall or a hole depending on the part.
+std::string faceName(const TopoDS_Face& face, double top, const char* innerName) {
+  Bnd_Box b;
+  BRepBndLib::AddOptimal(face, b, /*useTriangulation=*/false, /*useShapeTolerance=*/false);
+  double x0, y0, z0, x1, y1, z1;
+  b.Get(x0, y0, z0, x1, y1, z1);
+  auto at = [](double v, double target) { return std::abs(v - target) < 1e-6; };
+  if (at(z1, 0.0)) return "bottom";
+  if (at(z0, top)) return "top";
+  if (at(z0, kPocketFloor) && at(z1, kPocketFloor)) return "pocket_floor";
+  if (at(x1, 0.0)) return "side_xmin";
+  if (at(x0, kX)) return "side_xmax";
+  if (at(y1, 0.0)) return "side_ymin";
+  if (at(y0, kY)) return "side_ymax";
+  return innerName;
+}
+
+bool nameFaces(STEPControl_Writer& writer, const TopoDS_Shape& shape, double top, const char* innerName) {
+  const occ::handle<Transfer_FinderProcess> fp = writer.WS()->TransferWriter()->FinderProcess();
+  for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+    const TopoDS_Face face = TopoDS::Face(ex.Current());
+    occ::handle<StepRepr_RepresentationItem> item;
+    if (!fp->FindTypedTransient(TransferBRep::ShapeMapper(fp, face), STANDARD_TYPE(StepRepr_RepresentationItem), item))
+      return false;
+    item->SetName(new TCollection_HAsciiString(faceName(face, top, innerName).c_str()));
+  }
+  return true;
+}
+
+bool write(const TopoDS_Shape& shape, const std::filesystem::path& file, int expectedFaces, double top,
+           const char* innerName) {
   const int faces = faceCount(shape);
   if (faces != expectedFaces) {
     std::fprintf(stderr, "%s: %d faces, expected %d\n", file.string().c_str(), faces, expectedFaces);
@@ -103,8 +150,13 @@ bool write(const TopoDS_Shape& shape, const std::filesystem::path& file, int exp
   Interface_Static::SetCVal("write.step.unit", "MM");
   Interface_Static::SetCVal("write.step.schema", "AP214IS");
   STEPControl_Writer writer;
-  if (writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone ||
-      writer.Write(file.string().c_str()) != IFSelect_RetDone) {
+  if (writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone || !nameFaces(writer, shape, top, innerName)) {
+    std::fprintf(stderr, "cannot transfer %s\n", file.string().c_str());
+    return false;
+  }
+  APIHeaderSection_MakeHeader header(writer.Model());
+  header.SetTimeStamp(new TCollection_HAsciiString("2026-12-15T00:00:00"));
+  if (writer.Write(file.string().c_str()) != IFSelect_RetDone) {
     std::fprintf(stderr, "cannot write %s\n", file.string().c_str());
     return false;
   }
@@ -122,9 +174,9 @@ int main(int argc, char** argv) {
   const std::filesystem::path dir(argv[1]);
   std::filesystem::create_directories(dir);
   try {
-    bool ok = write(box(), dir / "box.step", 6);
-    ok = write(pocketBlock(), dir / "pocket_block.step", 15) && ok;
-    ok = write(plateWithHoles(), dir / "plate_with_holes.step", 10) && ok;
+    bool ok = write(box(), dir / "box.step", 6, kBlockZ, "");
+    ok = write(pocketBlock(), dir / "pocket_block.step", 15, kBlockZ, "pocket_wall") && ok;
+    ok = write(plateWithHoles(), dir / "plate_with_holes.step", 10, kPlateZ, "hole") && ok;
     return ok ? 0 : 1;
   } catch (const Standard_Failure& e) {
     std::fprintf(stderr, "OCCT error: %s\n", e.what());

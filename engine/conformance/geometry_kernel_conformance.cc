@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The cam contributors
 #include "engine/conformance/geometry_kernel_conformance.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "engine/testing/cam_test.h"
@@ -19,6 +20,7 @@ std::vector<ReferenceModel> referenceModels(const std::string& pre, const std::s
     m.faceCount = 6;
     m.totalFaceArea = 2 * (100 * 60 + 100 * 20 + 60 * 20);
     m.sections = {{10.0, 6000.0, 1}, {25.0, 0.0, 0}, {-1.0, 0.0, 0}};
+    m.faceNames = {"bottom", "side_xmax", "side_xmin", "side_ymax", "side_ymin", "top"};
     out.push_back(m);
   }
   {
@@ -31,6 +33,9 @@ std::vector<ReferenceModel> referenceModels(const std::string& pre, const std::s
     const double walls = 2 * (40 - 2 * r) * depth + 2 * (20 - 2 * r) * depth + 4 * 0.5 * kPi * r * depth;
     m.totalFaceArea = 6000 + (6000 - pocket) + 2 * (100 * 20 + 60 * 20) + pocket + walls;
     m.sections = {{6.0, 6000.0, 1}, {15.0, 6000.0 - pocket, 2}};
+    m.faceNames = {"bottom",      "pocket_floor", "pocket_wall", "pocket_wall", "pocket_wall",
+                   "pocket_wall", "pocket_wall", "pocket_wall", "pocket_wall", "pocket_wall",
+                   "side_xmax", "side_xmin", "side_ymax", "side_ymin", "top"};
     out.push_back(m);
   }
   {
@@ -42,6 +47,8 @@ std::vector<ReferenceModel> referenceModels(const std::string& pre, const std::s
     const double holes = 4 * kPi * 16.0;
     m.totalFaceArea = 2 * (6000 - holes) + 2 * (100 * 10 + 60 * 10) + 4 * 2 * kPi * 4.0 * 10.0;
     m.sections = {{5.0, 6000.0 - holes, 5}};
+    m.faceNames = {"bottom",    "hole",      "hole",      "hole",      "hole",
+                   "side_xmax", "side_xmin", "side_ymax", "side_ymin", "top"};
     out.push_back(m);
   }
   return out;
@@ -110,6 +117,27 @@ void registerGeometryKernelSuite(const std::string& name, GeometryKernelFactory 
       CAM_EXPECT(k->unload(h.value()).ok());
       auto b = k->boundingBox(h.value());
       CAM_EXPECT(!b.ok() && b.error().code == ErrorCode::kNotFound);
+    });
+
+    testing::registerTest(p + "FaceNames", [make, m] {
+      auto k = make();
+      if (!k->capabilities().faceNames) return;
+      auto namesOf = [&] {
+        std::vector<std::string> names;
+        auto h = k->load(m.uri, ImportOptions{});
+        CAM_EXPECT(h.ok());
+        if (!h.ok()) return names;
+        auto f = k->faces(h.value());
+        CAM_EXPECT(f.ok());
+        if (f.ok())
+          for (const auto& fi : f.value()) names.push_back(fi.name);
+        return names;
+      };
+      const std::vector<std::string> first = namesOf();
+      std::vector<std::string> sorted = first;
+      std::sort(sorted.begin(), sorted.end());
+      CAM_EXPECT(sorted == m.faceNames);
+      CAM_EXPECT(namesOf() == first);  // same names on the same FaceIds every load
     });
 
     testing::registerTest(p + "DeterministicFaceIds", [make, m] {

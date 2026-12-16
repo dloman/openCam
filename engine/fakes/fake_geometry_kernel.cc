@@ -20,9 +20,10 @@ double topOf(FakeGeometryKernel::Part p) {
   return p == FakeGeometryKernel::Part::kPlateWithHoles ? kPlateZ : kBoxZ;
 }
 
-FaceInfo planar(std::uint64_t id, Vec3 n, Vec3 pt, double area, Box3 b) {
+FaceInfo planar(std::uint64_t id, Vec3 n, Vec3 pt, double area, Box3 b, const char* name) {
   FaceInfo f;
   f.id = FaceId{id};
+  f.name = name;
   f.type = SurfaceType::kPlane;
   f.normalOrAxis = n;
   f.point = pt;
@@ -31,9 +32,11 @@ FaceInfo planar(std::uint64_t id, Vec3 n, Vec3 pt, double area, Box3 b) {
   return f;
 }
 
-FaceInfo cylinder(std::uint64_t id, Vec3 axisPoint, double r, double area, Box3 b, bool reversed) {
+FaceInfo cylinder(std::uint64_t id, Vec3 axisPoint, double r, double area, Box3 b, bool reversed,
+                  const char* name) {
   FaceInfo f;
   f.id = FaceId{id};
+  f.name = name;
   f.type = SurfaceType::kCylinder;
   f.normalOrAxis = {0, 0, 1};
   f.point = axisPoint;
@@ -46,10 +49,10 @@ FaceInfo cylinder(std::uint64_t id, Vec3 axisPoint, double r, double area, Box3 
 
 void addBlockSides(std::vector<FaceInfo>& out, std::uint64_t& id, double h) {
   const double X = kBoxX, Y = kBoxY;
-  out.push_back(planar(id++, {0, -1, 0}, {0, 0, 0}, X * h, Box3{{0, 0, 0}, {X, 0, h}}));
-  out.push_back(planar(id++, {1, 0, 0}, {X, 0, 0}, Y * h, Box3{{X, 0, 0}, {X, Y, h}}));
-  out.push_back(planar(id++, {0, 1, 0}, {0, Y, 0}, X * h, Box3{{0, Y, 0}, {X, Y, h}}));
-  out.push_back(planar(id++, {-1, 0, 0}, {0, 0, 0}, Y * h, Box3{{0, 0, 0}, {0, Y, h}}));
+  out.push_back(planar(id++, {0, -1, 0}, {0, 0, 0}, X * h, Box3{{0, 0, 0}, {X, 0, h}}, "side_ymin"));
+  out.push_back(planar(id++, {1, 0, 0}, {X, 0, 0}, Y * h, Box3{{X, 0, 0}, {X, Y, h}}, "side_xmax"));
+  out.push_back(planar(id++, {0, 1, 0}, {0, Y, 0}, X * h, Box3{{0, Y, 0}, {X, Y, h}}, "side_ymax"));
+  out.push_back(planar(id++, {-1, 0, 0}, {0, 0, 0}, Y * h, Box3{{0, 0, 0}, {0, Y, h}}, "side_xmin"));
 }
 
 }  // namespace
@@ -61,6 +64,7 @@ KernelCapabilities FakeGeometryKernel::capabilities() const {
   c.tessellate = true;  // fake://box only
   c.section = true;
   c.faces = true;
+  c.faceNames = true;
   return c;
 }
 
@@ -104,8 +108,8 @@ Result<std::vector<FaceInfo>> FakeGeometryKernel::faces(ModelHandle model) const
   const double fullTop = kBoxX * kBoxY;
   switch (part) {
     case Part::kBox: {
-      out.push_back(planar(id++, {0, 0, -1}, {0, 0, 0}, fullTop, Box3{{0, 0, 0}, {kBoxX, kBoxY, 0}}));
-      out.push_back(planar(id++, {0, 0, 1}, {0, 0, h}, fullTop, Box3{{0, 0, h}, {kBoxX, kBoxY, h}}));
+      out.push_back(planar(id++, {0, 0, -1}, {0, 0, 0}, fullTop, Box3{{0, 0, 0}, {kBoxX, kBoxY, 0}}, "bottom"));
+      out.push_back(planar(id++, {0, 0, 1}, {0, 0, h}, fullTop, Box3{{0, 0, h}, {kBoxX, kBoxY, h}}, "top"));
       addBlockSides(out, id, h);
       break;
     }
@@ -113,36 +117,39 @@ Result<std::vector<FaceInfo>> FakeGeometryKernel::faces(ModelHandle model) const
       const double w = kPocketX1 - kPocketX0, d = kPocketY1 - kPocketY0, r = kPocketR;
       const double pocketArea = w * d - (4.0 - kPi) * r * r;
       const double depth = kBoxZ - kPocketFloor;
-      out.push_back(planar(id++, {0, 0, -1}, {0, 0, 0}, fullTop, Box3{{0, 0, 0}, {kBoxX, kBoxY, 0}}));
-      out.push_back(planar(id++, {0, 0, 1}, {0, 0, h}, fullTop - pocketArea, Box3{{0, 0, h}, {kBoxX, kBoxY, h}}));
+      out.push_back(planar(id++, {0, 0, -1}, {0, 0, 0}, fullTop, Box3{{0, 0, 0}, {kBoxX, kBoxY, 0}}, "bottom"));
+      out.push_back(planar(id++, {0, 0, 1}, {0, 0, h}, fullTop - pocketArea, Box3{{0, 0, h}, {kBoxX, kBoxY, h}}, "top"));
       addBlockSides(out, id, h);
       out.push_back(planar(id++, {0, 0, 1}, {0, 0, kPocketFloor}, pocketArea,
-                           Box3{{kPocketX0, kPocketY0, kPocketFloor}, {kPocketX1, kPocketY1, kPocketFloor}}));
+                           Box3{{kPocketX0, kPocketY0, kPocketFloor}, {kPocketX1, kPocketY1, kPocketFloor}},
+                           "pocket_floor"));
       // Pocket walls (normals point into the pocket, i.e. away from material).
       out.push_back(planar(id++, {0, 1, 0}, {0, kPocketY0, 0}, (w - 2 * r) * depth,
-                           Box3{{kPocketX0 + r, kPocketY0, kPocketFloor}, {kPocketX1 - r, kPocketY0, h}}));
+                           Box3{{kPocketX0 + r, kPocketY0, kPocketFloor}, {kPocketX1 - r, kPocketY0, h}}, "pocket_wall"));
       out.push_back(planar(id++, {-1, 0, 0}, {kPocketX1, 0, 0}, (d - 2 * r) * depth,
-                           Box3{{kPocketX1, kPocketY0 + r, kPocketFloor}, {kPocketX1, kPocketY1 - r, h}}));
+                           Box3{{kPocketX1, kPocketY0 + r, kPocketFloor}, {kPocketX1, kPocketY1 - r, h}}, "pocket_wall"));
       out.push_back(planar(id++, {0, -1, 0}, {0, kPocketY1, 0}, (w - 2 * r) * depth,
-                           Box3{{kPocketX0 + r, kPocketY1, kPocketFloor}, {kPocketX1 - r, kPocketY1, h}}));
+                           Box3{{kPocketX0 + r, kPocketY1, kPocketFloor}, {kPocketX1 - r, kPocketY1, h}}, "pocket_wall"));
       out.push_back(planar(id++, {1, 0, 0}, {kPocketX0, 0, 0}, (d - 2 * r) * depth,
-                           Box3{{kPocketX0, kPocketY0 + r, kPocketFloor}, {kPocketX0, kPocketY1 - r, h}}));
+                           Box3{{kPocketX0, kPocketY0 + r, kPocketFloor}, {kPocketX0, kPocketY1 - r, h}}, "pocket_wall"));
       const Vec2 corners[4] = {{kPocketX1 - r, kPocketY0 + r}, {kPocketX1 - r, kPocketY1 - r},
                                {kPocketX0 + r, kPocketY1 - r}, {kPocketX0 + r, kPocketY0 + r}};
       for (const Vec2 c : corners) {
         out.push_back(cylinder(id++, {c.x, c.y, kPocketFloor}, r, 0.5 * kPi * r * depth,
-                               Box3{{c.x - r, c.y - r, kPocketFloor}, {c.x + r, c.y + r, h}}, true));
+                               Box3{{c.x - r, c.y - r, kPocketFloor}, {c.x + r, c.y + r, h}}, true,
+                               "pocket_wall"));
       }
       break;
     }
     case Part::kPlateWithHoles: {
       const double holesArea = 4.0 * kPi * kHoleR * kHoleR;
-      out.push_back(planar(id++, {0, 0, -1}, {0, 0, 0}, fullTop - holesArea, Box3{{0, 0, 0}, {kBoxX, kBoxY, 0}}));
-      out.push_back(planar(id++, {0, 0, 1}, {0, 0, h}, fullTop - holesArea, Box3{{0, 0, h}, {kBoxX, kBoxY, h}}));
+      out.push_back(planar(id++, {0, 0, -1}, {0, 0, 0}, fullTop - holesArea, Box3{{0, 0, 0}, {kBoxX, kBoxY, 0}}, "bottom"));
+      out.push_back(planar(id++, {0, 0, 1}, {0, 0, h}, fullTop - holesArea, Box3{{0, 0, h}, {kBoxX, kBoxY, h}}, "top"));
       addBlockSides(out, id, h);
       for (const Vec2 c : kHoles) {
         out.push_back(cylinder(id++, {c.x, c.y, 0}, kHoleR, 2.0 * kPi * kHoleR * h,
-                               Box3{{c.x - kHoleR, c.y - kHoleR, 0}, {c.x + kHoleR, c.y + kHoleR, h}}, true));
+                               Box3{{c.x - kHoleR, c.y - kHoleR, 0}, {c.x + kHoleR, c.y + kHoleR, h}}, true,
+                               "hole"));
       }
       break;
     }

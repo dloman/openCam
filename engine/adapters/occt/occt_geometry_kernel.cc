@@ -22,11 +22,16 @@
 #include <NCollection_Sequence.hxx>
 #include <Poly_Triangulation.hxx>
 #include <STEPControl_Reader.hxx>
+#include <StepData_StepModel.hxx>
+#include <StepRepr_RepresentationItem.hxx>
+#include <StepShape_Face.hxx>
 #include <ShapeAnalysis_FreeBounds.hxx>
+#include <ShapeBuild_ReShape.hxx>
 #include <ShapeExtend_Status.hxx>
 #include <ShapeFix_Shape.hxx>
 #include <Standard_Failure.hxx>
 #include <TCollection_AsciiString.hxx>
+#include <TCollection_HAsciiString.hxx>
 #include <TopAbs_Orientation.hxx>
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopExp.hxx>
@@ -37,6 +42,11 @@
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
+#include <TopoDS_TShape.hxx>
+#include <TransferBRep.hxx>
+#include <Transfer_TransientProcess.hxx>
+#include <XSControl_TransferReader.hxx>
+#include <XSControl_WorkSession.hxx>
 #include <TopoDS_Wire.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Circ.hxx>
@@ -54,6 +64,7 @@
 #include <cmath>
 #include <exception>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <numeric>
 #include <tuple>
@@ -74,6 +85,15 @@ struct OcctGeometryKernel::Model {
 namespace {
 
 using ShapeMap = NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>;
+
+// Face names from the file (RFC 0005), keyed by the face's TShape: a face placed by an assembly
+// location is still the same named entity.
+using FaceNames = std::map<const TopoDS_TShape*, std::string>;
+
+struct NamedFace {
+  TopoDS_Shape face;
+  std::string name;
+};
 using ShapeSeq = NCollection_HSequence<TopoDS_Shape>;
 
 // A section plane closer than this to a parallel planar face counts as lying on it.
@@ -199,7 +219,7 @@ auto orderKey(const FaceInfo& f) {
                          quantize(b.max.y), quantize(b.max.x), static_cast<int>(f.type), quantize(f.area));
 }
 
-void buildFaceTable(OcctGeometryKernel::Model& m) {
+void buildFaceTable(OcctGeometryKernel::Model& m, const FaceNames& names) {
   ShapeMap map;
   TopExp::MapShapes(m.shape, TopAbs_FACE, map);
   std::vector<TopoDS_Face> faces;
@@ -207,6 +227,7 @@ void buildFaceTable(OcctGeometryKernel::Model& m) {
   for (int i = 1; i <= map.Extent(); ++i) {
     faces.push_back(TopoDS::Face(map(i)));
     info.push_back(describeFace(faces.back()));
+    if (auto it = names.find(faces.back().TShape().get()); it != names.end()) info.back().name = it->second;
   }
   std::vector<std::size_t> order(faces.size());
   std::iota(order.begin(), order.end(), 0);
@@ -220,7 +241,28 @@ void buildFaceTable(OcctGeometryKernel::Model& m) {
   }
 }
 
-Result<TopoDS_Shape> readStep(const std::string& path, ImportReport* report) {
+struct StepRead {
+  TopoDS_Shape shape;
+  std::vector<NamedFace> names;  // faces whose STEP entity has a non-empty name
+};
+
+// Each STEP face entity's name, found through the transfer that produced its face.
+std::vector<NamedFace> stepFaceNames(const STEPControl_Reader& reader) {
+  std::vector<NamedFace> out;
+  const occ::handle<StepData_StepModel> model = reader.StepModel();
+  const occ::handle<Transfer_TransientProcess>& tp = reader.WS()->TransferReader()->TransientProcess();
+  if (model.IsNull() || tp.IsNull()) return out;
+  for (int i = 1; i <= model->NbEntities(); ++i) {
+    const auto face = occ::handle<StepShape_Face>::DownCast(model->Value(i));
+    if (face.IsNull() || face->Name().IsNull() || face->Name()->Length() == 0) continue;
+    const TopoDS_Shape shape = TransferBRep::ShapeResult(tp, face);
+    if (shape.IsNull() || shape.ShapeType() != TopAbs_FACE) continue;
+    out.push_back({shape, face->Name()->ToCString()});
+  }
+  return out;
+}
+
+Result<StepRead> readStep(const std::string& path, ImportReport* report) {
   STEPControl_Reader reader;
   if (reader.ReadFile(path.c_str()) != IFSelect_RetDone)
     return makeError(ErrorCode::kParse, "cannot parse STEP file: " + path);
@@ -240,10 +282,10 @@ Result<TopoDS_Shape> readStep(const std::string& path, ImportReport* report) {
   if (report && transferred < roots)
     report->warnings.push_back("transferred " + std::to_string(transferred) + " of " + std::to_string(roots) +
                                " STEP root entities");
-  return reader.OneShape();
+  return StepRead{reader.OneShape(), stepFaceNames(reader)};
 }
 
-Result<TopoDS_Shape> readIges(const std::string& path, ImportReport* report) {
+Result<StepRead> readIges(const std::string& path, ImportReport* report) {
   IGESControl_Reader reader;
   if (reader.ReadFile(path.c_str()) != IFSelect_RetDone)
     return makeError(ErrorCode::kParse, "cannot parse IGES file: " + path);
@@ -253,7 +295,7 @@ Result<TopoDS_Shape> readIges(const std::string& path, ImportReport* report) {
   if (report && transferred < roots)
     report->warnings.push_back("transferred " + std::to_string(transferred) + " of " + std::to_string(roots) +
                                " IGES root entities");
-  return reader.OneShape();
+  return StepRead{reader.OneShape(), {}};  // IGES names are not read (RFC 0005)
 }
 
 // --- Sections ---------------------------------------------------------------------------
@@ -370,6 +412,7 @@ KernelCapabilities OcctGeometryKernel::capabilities() const {
   c.tessellate = true;
   c.section = true;
   c.faces = true;
+  c.faceNames = true;
   return c;
 }
 
@@ -388,7 +431,8 @@ Result<ModelHandle> OcctGeometryKernel::load(const std::string& uri, const Impor
     auto shape = step ? readStep(uri, report) : readIges(uri, report);
     if (!shape.ok()) return shape.error();
     auto model = std::make_unique<Model>();
-    model->shape = shape.value();
+    model->shape = shape.value().shape;
+    std::vector<NamedFace> named = shape.value().names;
     bool valid = BRepCheck_Analyzer(model->shape).IsValid();
     if (options.heal) {
       // ShapeFix reports "done" even for clean files (it always settles tolerances and
@@ -401,6 +445,13 @@ Result<ModelHandle> OcctGeometryKernel::load(const std::string& uri, const Impor
       fix.Perform();
       if (fix.Status(ShapeExtend_DONE)) {
         model->shape = fix.Shape();
+        // Faces healing replaced or split keep the original face's name.
+        std::vector<NamedFace> healed;
+        for (const NamedFace& n : named) {
+          const TopoDS_Shape result = fix.Context()->Value(n.face);
+          for (TopExp_Explorer ex(result, TopAbs_FACE); ex.More(); ex.Next()) healed.push_back({ex.Current(), n.name});
+        }
+        named = std::move(healed);
         const bool wasValid = valid;
         valid = BRepCheck_Analyzer(model->shape).IsValid();
         if (report) {
@@ -420,7 +471,9 @@ Result<ModelHandle> OcctGeometryKernel::load(const std::string& uri, const Impor
     auto b = exactBounds(model->shape);
     if (!b.ok()) return b.error();
     model->bounds = b.value();
-    buildFaceTable(*model);
+    FaceNames names;
+    for (const NamedFace& n : named) names.emplace(n.face.TShape().get(), n.name);
+    buildFaceTable(*model, names);
     const std::uint64_t h = next_++;
     models_[h] = std::move(model);
     return ModelHandle{h};

@@ -28,6 +28,9 @@ struct ReferenceModel {
   double totalFaceArea = 0.0;
   std::vector<SectionExpectation> sections;
   double tolerance = 1e-6; // allowed deviation for lengths; areas scale with perimeter
+  // Face names (RFC 0005), sorted; shared names repeat. Checked only when the backend reports
+  // capabilities().faceNames.
+  std::vector<std::string> faceNames;
 };
 
 // Expected values for the three fake models (also the targets for their STEP exports).
