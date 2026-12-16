@@ -64,6 +64,7 @@ cc_test(
         ":fake_stock_model",
         ":fake_tool_library",
         "//engine/conformance:geometry_kernel_conformance",
+        "//engine/conformance:post_runtime_conformance",
         "//engine/conformance:region2d_ops_conformance",
         "//engine/conformance:stock_model_conformance",
         "//engine/fixtures",

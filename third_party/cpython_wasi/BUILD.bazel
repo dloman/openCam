@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# CPython 3.15.2 built for WASI (PSF-2.0), pinned in MODULE.bazel and
+# tools/deps_registry/registry.yaml. Package O2. Runtime data only (python.wasm and its
+# standard library), run inside the Wasmtime sandbox; nothing is compiled or linked.
+
+package(default_visibility = [
+    "//engine/adapters/wasmtime:__pkg__",
+])
+
+alias(
+    name = "python_wasm",
+    actual = "@cpython_wasi//:python.wasm",
+)
+
+alias(
+    name = "stdlib_marker",
+    actual = "@cpython_wasi//:lib/python3.15/os.py",
+)
+
+alias(
+    name = "runtime",
+    actual = "@cpython_wasi//:runtime",
+)
+
+exports_files(["cpython_wasi.BUILD"])

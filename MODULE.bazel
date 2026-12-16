@@ -43,3 +43,27 @@ http_archive(
 # version in sync with tools/deps_registry/registry.yaml.
 occt = use_extension("//third_party/occt:extensions.bzl", "occt")
 use_repo(occt, "occt_src")
+
+# Package O2: Wasmtime C API (prebuilt, one archive per platform), pinned in
+# //third_party/wasmtime:extensions.bzl. Keep the version in sync with
+# tools/deps_registry/registry.yaml.
+wasmtime = use_extension("//third_party/wasmtime:extensions.bzl", "wasmtime")
+use_repo(
+    wasmtime,
+    "wasmtime_linux_aarch64",
+    "wasmtime_linux_x86_64",
+    "wasmtime_macos_aarch64",
+    "wasmtime_macos_x86_64",
+    "wasmtime_windows_x86_64",
+)
+
+# Package O2: CPython 3.15.2 built for WASI (python.wasm + pure-Python standard library), run
+# inside the Wasmtime sandbox by the post runtime. Build by CPython core developer Brett Cannon,
+# who maintains CPython's WASI support (https://github.com/brettcannon/cpython-wasi-build,
+# release v3.15.2, WASI SDK 33). Keep in sync with tools/deps_registry/registry.yaml.
+http_archive(
+    name = "cpython_wasi",
+    urls = ["https://github.com/brettcannon/cpython-wasi-build/releases/download/v3.15.2/python-3.15.2-wasi_sdk-33.zip"],
+    sha256 = "b8a63559c56760bbdc310dedb74fd69d10bcbafae26b705bea0ad353ad256888",
+    build_file = "//third_party/cpython_wasi:cpython_wasi.BUILD",
+)

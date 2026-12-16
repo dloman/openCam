@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "engine/conformance/geometry_kernel_conformance.h"
+#include "engine/conformance/post_runtime_conformance.h"
 #include "engine/conformance/region2d_ops_conformance.h"
 #include "engine/conformance/stock_model_conformance.h"
 #include "engine/fakes/fake_geometry_kernel.h"
@@ -136,5 +137,7 @@ int main(int argc, char** argv) {
   conformance::registerStockModelSuite("fake_cleared", [] {
     return std::make_unique<fakes::FakeStockModel>(fakes::FakeStockModel::Mode::kAllCleared);
   });
+  conformance::registerPostRuntimeSuite(
+      "fake", [] { return std::make_unique<fakes::FakePostRuntime>(); }, "fake://any-post");
   return testing::runAllTests(argc, argv);
 }

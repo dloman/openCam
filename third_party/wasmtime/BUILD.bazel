@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Wasmtime 48.0.10 (Apache-2.0 WITH LLVM-exception), prebuilt C API, pinned in extensions.bzl
+# and tools/deps_registry/registry.yaml. Package O2. Only the Wasmtime adapter may depend on it.
+
+config_setting(
+    name = "linux_x86_64",
+    constraint_values = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)
+
+config_setting(
+    name = "linux_aarch64",
+    constraint_values = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+)
+
+config_setting(
+    name = "macos_x86_64",
+    constraint_values = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+)
+
+config_setting(
+    name = "macos_aarch64",
+    constraint_values = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+)
+
+config_setting(
+    name = "windows_x86_64",
+    constraint_values = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
+)
+
+alias(
+    name = "wasmtime",
+    actual = select(
+        {
+            ":linux_x86_64": "@wasmtime_linux_x86_64//:wasmtime",
+            ":linux_aarch64": "@wasmtime_linux_aarch64//:wasmtime",
+            ":macos_x86_64": "@wasmtime_macos_x86_64//:wasmtime",
+            ":macos_aarch64": "@wasmtime_macos_aarch64//:wasmtime",
+            ":windows_x86_64": "@wasmtime_windows_x86_64//:wasmtime",
+        },
+        no_match_error = "Wasmtime: no pinned C API archive for this platform (see extensions.bzl)",
+    ),
+    visibility = ["//engine/adapters/wasmtime:__pkg__"],
+)
+
+exports_files(["wasmtime.BUILD", "extensions.bzl"])

@@ -1,0 +1,2 @@
+# Golden outputs are compared byte for byte on every platform: never convert line endings.
+post/runtime/testdata/golden/** -text

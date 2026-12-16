@@ -18,10 +18,24 @@ Linked libraries
     Status: not yet in a released build
     License files: none in this repository yet
 
+* cpython_wasi
+    License: PSF-2.0
+    Version: 3.15.2
+    Package: //third_party/cpython_wasi
+    Status: not yet in a released build
+    License files: none in this repository yet
+
 * occt
     License: LGPL-2.1-with-OCCT-exception
     Version: 8.0.1
     Package: //third_party/occt
+    Status: not yet in a released build
+    License files: none in this repository yet
+
+* wasmtime
+    License: Apache-2.0 WITH LLVM-exception
+    Version: 48.0.10
+    Package: //third_party/wasmtime
     Status: not yet in a released build
     License files: none in this repository yet
 
