@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Package O3: golden output of the Haas post (//post/posts/haas) for every fixture CLData
+# stream, produced by the real sandboxed runtime. The test regenerates each program, compares it
+# byte for byte, interprets it back (V1) and checks it against the CLData, and runs the post's
+# unit tests inside the sandbox. Golden files are unverified until machinist review (README.md).
+
+cc_test(
+    name = "haas_golden_test",
+    size = "medium",
+    srcs = ["haas_golden_test.cc"],
+    data = glob(["*.nc"]) + [
+        "//engine/adapters/wasmtime:runtime_files",
+        "//post/posts/haas:haas_post.py",
+        "//post/posts/haas:unit_tests",
+        "//post/runtime:python/campost/driver.py",
+    ],
+    env = {
+        "CAM_CAMPOST_DRIVER": "$(rlocationpath //post/runtime:python/campost/driver.py)",
+        "CAM_HAAS_POST": "$(rlocationpath //post/posts/haas:haas_post.py)",
+    },
+    deps = [
+        "//engine/adapters/wasmtime",
+        "//engine/fixtures",
+        "//engine/ports:cldata",
+        "//engine/ports:post_runtime",
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/testing",
+        "//engine/types",
+        "@rules_cc//cc/runfiles",
+    ],
+)
