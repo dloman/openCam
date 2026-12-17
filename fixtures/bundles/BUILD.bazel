@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Exchange bundles (docs/formats/opencam-part.md). Each model.step is a copy of a
+# fixtures/step part; app/cad_import's OCCT test checks the copies stay identical.
+filegroup(
+    name = "bundles",
+    srcs = glob(["*/*"], exclude = ["README.md"]),
+)

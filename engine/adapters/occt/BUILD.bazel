@@ -34,3 +34,25 @@ cc_binary(
     srcs = ["make_step_fixtures.cc"],
     deps = ["//third_party/occt"],
 )
+
+# Regenerates the modelled benchmark parts in benchmarks/ (package B1; see the file comment).
+cc_binary(
+    name = "make_benchmark_parts",
+    srcs = ["make_benchmark_parts.cc"],
+    deps = ["//third_party/occt"],
+)
+
+cc_test(
+    name = "benchmark_parts_test",
+    size = "medium",
+    srcs = ["benchmark_parts_test.cc"],
+    data = [
+        "//benchmarks:modelled",
+        "//third_party/nist_pmi_models:step",
+    ],
+    deps = [
+        ":occt",
+        "//engine/testing",
+        "//engine/types",
+    ],
+)

@@ -1,0 +1,7 @@
+{
+  "format": "opencam-part/1",
+  "source": {"cad": "FreeCAD", "cadVersion": "fixture", "document": "fixture-pocket-block", "part": "body", "revision": "1"},
+  "plugin": {"name": "hand-written fixture", "version": "1"},
+  "units": "mm",
+  "faceNames": "faces"
+}
