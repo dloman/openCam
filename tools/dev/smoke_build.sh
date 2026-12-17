@@ -56,10 +56,13 @@ fi
 HEIGHTS=(engine/ops/common/heights/heights.cc engine/ops/common/heights/containment.cc)
 build heights_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/fakes/fake_region2d_ops.cc "${HEIGHTS[@]}" \
   engine/ops/common/heights/heights_test.cc engine/ops/common/heights/containment_test.cc
+CAD_IMPORT=(app/cad_import/bundle.cc app/cad_import/face_naming.cc)
+build cad_import_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/fakes/fake_geometry_kernel.cc \
+  engine/tools/json_doc.cc "${CAD_IMPORT[@]}" app/cad_import/cad_import_test.cc
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0
-for t in types_test cldata_test fakes_test fake_core_test heights_test jsonl_codec_test gcode_interpreter_test heightmap_stock_test posted_program_check_test tools_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
+for t in types_test cldata_test fakes_test fake_core_test cad_import_test heights_test jsonl_codec_test gcode_interpreter_test heightmap_stock_test posted_program_check_test tools_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
   echo "== $t"
   "$OUT/$t" | tail -1 || status=1
 done

@@ -4,9 +4,9 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 
 | ID | Package | Lane | Review | Status |
 | --- | --- | --- | --- | --- |
-| [S1F](S1F.md) | Finish Bazel setup | infra | light | open |
-| [G1](G1.md) | Clipper2 adapter for Region2DOps | geometry | light | open |
-| [G2](G2.md) | OCCT Bazel build | geometry | light | open |
+| [S1F](S1F.md) | Finish Bazel setup | infra | light | done |
+| [G1](G1.md) | Clipper2 adapter for Region2DOps | geometry | light | done |
+| [G2](G2.md) | OCCT Bazel build | geometry | light | done |
 | [G3](G3.md) | OCCT GeometryKernel adapter | geometry | light | done (pending CI) |
 | [G4](G4.md) | Arc and helix fitting | geometry | automatic | done (pending CI) |
 | [P1](P1.md) | Heights and containment | toolpath | safety-critical | done (pending review) |
@@ -15,7 +15,7 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [O2](O2.md) | Post runtime | output | safety-critical | done (pending CI and review) |
 | [O3](O3.md) | Haas (or Fanuc) post | output | safety-critical | open |
 | [V1](V1.md) | G-code interpreter (Haas/Fanuc subset) | verification | light | done (M1 subset) |
-| [LIC1](LIC1.md) | License text and compliance setup | infra | light | open |
+| [LIC1](LIC1.md) | License text and compliance setup | infra | light | done |
 | [R1](R1.md) | Vendor libadaptive behind Adaptive2D | toolpath | light | open |
 | [V2](V2.md) | Height-map stock | verification | light | done except materialAtZ |
 | [V3](V3.md) | Verification checks on posted code | verification | safety-critical | in progress |
@@ -24,7 +24,8 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [A3](A3.md) | Viewer prototype and viewport spike | app | automatic | open |
 | [I1](I1.md) | Dependency registry tooling | infra | automatic | open |
 | [I2](I2.md) | FreeCAD oracle harness | infra | light | open |
-| [X1](X1.md) | Exchange bundle import and face remapping | app | safety-critical | open |
+| [B1](B1.md) | Benchmark part library | quality | light | done (pending CI and review) |
+| [X1](X1.md) | Exchange bundle import and face remapping | app | safety-critical | done (zip pending) |
 | [X2](X2.md) | SolidCraft "Send to openCam" plugin | app | light | open (after X1) |
 | [X3](X3.md) | FreeCAD "Send to openCam" add-on | app | light | open (after X1) |
 
@@ -33,7 +34,7 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 - **H1 Benchmark parts:** choose 5 parts you can cut on your Haas/Fanuc machine; record stock, fixturing, and expected features in `benchmarks/`.
 - **H2 People and machine:** line up a part-time CNC programmer (reviews O3 goldens, P1/P2, first article) and a lawyer (AGPL choice and compatibility list, LIC1 checklist); prepare work offsets, fixtures, and test stock.
 - **H3 Decide post language:** decided: Python run sandboxed in Wasmtime, porting FreeCAD's posts ([decision 0004](../docs/decisions/0004-python-posts.md)).
-- **H4 CAD integration:** decided: standalone app fed by thin "Send to openCam" plugins for every CAD, through one exchange bundle ([decision 0006](../docs/decisions/0006-cad-integration.md)). Open: plugin licensing (Apache-2.0 proposed) and plugin order.
+- **H4 CAD integration:** decided: standalone app fed by thin "Send to openCam" plugins for every CAD, through one exchange bundle ([decision 0006](../docs/decisions/0006-cad-integration.md)). Plugins are Apache-2.0 (accepted). Open: plugin order.
 
 ## Suggested first batch (3 to 5 sessions)
 

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# NIST MBE PMI CAD models, geometry-only STEP AP203 (public domain; see NIST_README.txt and
+# the registry entry nist_pmi_models). Benchmark data for package B1, not linked code.
+package(default_visibility = ["//visibility:public"])
+
+filegroup(name = "step", srcs = glob(["step/*.stp"]))
+
+filegroup(name = "drawings", srcs = glob(["drawings/*.pdf"]))

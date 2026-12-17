@@ -1,0 +1,66 @@
+{
+  "schema": "cam-benchmarks/1",
+  "units": "mm",
+  "note": "Benchmark parts for CAM development. None of these has been programmed or cut with this engine yet; nothing here is evidence that a program is safe. See README.md.",
+  "parts": [
+    {
+      "id": "iso10791_7_m1_80",
+      "file": "benchmarks/iso10791_7/m1_80.step",
+      "source": "Modelled after ISO 10791-7:2020 test piece M1_80 (positioning and contouring)",
+      "license": "AGPL-3.0-or-later",
+      "size": [80, 80, 43],
+      "axes": 3,
+      "release": "R0",
+      "features": ["square profile", "two 3-degree inclined faces", "square turned 30 degrees", "circle boss", "centre bore", "4 counterbored holes"],
+      "operations": ["facing", "2D contour", "drilling", "boring or helical interpolation"],
+      "suggested_stock": [90, 90, 48]
+    },
+    {
+      "id": "iso10791_7_m1_160",
+      "file": "benchmarks/iso10791_7/m1_160.step",
+      "source": "Modelled after ISO 10791-7:2020 test piece M1_160 (positioning and contouring)",
+      "license": "AGPL-3.0-or-later",
+      "size": [160, 160, 58],
+      "axes": 3,
+      "release": "R0",
+      "features": ["square profile", "two 3-degree inclined faces", "square turned 30 degrees", "circle boss", "centre bore", "4 counterbored holes"],
+      "operations": ["facing", "2D contour", "drilling", "boring or helical interpolation"],
+      "suggested_stock": [170, 170, 63]
+    },
+    {
+      "id": "iso10791_7_m1_320",
+      "file": "benchmarks/iso10791_7/m1_320.step",
+      "source": "Modelled after ISO 10791-7:2020 test piece M1_320 (positioning and contouring)",
+      "license": "AGPL-3.0-or-later",
+      "size": [320, 320, 78],
+      "axes": 3,
+      "release": "R0",
+      "features": ["square profile", "two 3-degree inclined faces", "square turned 30 degrees", "circle boss", "centre bore", "4 counterbored holes"],
+      "operations": ["facing", "2D contour", "drilling", "boring or helical interpolation"],
+      "suggested_stock": [330, 330, 83]
+    },
+    {
+      "id": "nas979_cone_frustum",
+      "file": "benchmarks/nas979/cone_frustum.step",
+      "source": "Modelled after the NAS 979 cone frustum (254 mm base, 50.8 mm high, 15-degree half-apex angle)",
+      "license": "AGPL-3.0-or-later",
+      "size": [254, 254, 50.8],
+      "axes": 5,
+      "release": "R3",
+      "features": ["15-degree conical flank"],
+      "operations": ["5-axis flank milling (the test's purpose)", "3-axis surface finishing (stepped, until 5-axis exists)"],
+      "suggested_stock": [264, 264, 56]
+    },
+    {"id": "nist_ctc_01", "file": "third_party/nist_pmi_models/step/nist_ctc_01.stp", "drawing": "third_party/nist_pmi_models/drawings/nist_ctc_01.pdf", "source": "NIST MBE PMI Combined Test Case 1", "license": "NIST-PD", "size": [1170, 650, 150], "axes": null, "release": null, "assessment": "not yet assessed: setups, axes and machine fit to be judged from the drawing"},
+    {"id": "nist_ctc_02", "file": "third_party/nist_pmi_models/step/nist_ctc_02.stp", "drawing": "third_party/nist_pmi_models/drawings/nist_ctc_02.pdf", "source": "NIST MBE PMI Combined Test Case 2", "license": "NIST-PD", "size": [680, 860, 400], "axes": null, "release": null, "assessment": "not yet assessed: setups, axes and machine fit to be judged from the drawing"},
+    {"id": "nist_ctc_03", "file": "third_party/nist_pmi_models/step/nist_ctc_03.stp", "drawing": "third_party/nist_pmi_models/drawings/nist_ctc_03.pdf", "source": "NIST MBE PMI Combined Test Case 3", "license": "NIST-PD", "size": [419.1, 550.215, 162.68], "axes": null, "release": null, "assessment": "not yet assessed: setups, axes and machine fit to be judged from the drawing"},
+    {"id": "nist_ctc_04", "file": "third_party/nist_pmi_models/step/nist_ctc_04.stp", "drawing": "third_party/nist_pmi_models/drawings/nist_ctc_04.pdf", "source": "NIST MBE PMI Combined Test Case 4", "license": "NIST-PD", "size": [500, 780, 130.604], "axes": null, "release": null, "assessment": "not yet assessed: setups, axes and machine fit to be judged from the drawing"},
+    {"id": "nist_ctc_05", "file": "third_party/nist_pmi_models/step/nist_ctc_05.stp", "drawing": "third_party/nist_pmi_models/drawings/nist_ctc_05.pdf", "source": "NIST MBE PMI Combined Test Case 5", "license": "NIST-PD", "size": [527.05, 558.8, 482.6], "axes": null, "release": null, "assessment": "not yet assessed: setups, axes and machine fit to be judged from the drawing"},
+    {"id": "nist_ftc_06", "file": "third_party/nist_pmi_models/step/nist_ftc_06.stp", "drawing": "third_party/nist_pmi_models/drawings/nist_ftc_06.pdf", "source": "NIST MBE PMI Fully-Toleranced Test Case 6", "license": "NIST-PD", "size": [304.8, 106.68, 247.65], "axes": null, "release": null, "assessment": "not yet assessed: setups, axes and machine fit to be judged from the drawing"},
+    {"id": "nist_ftc_07", "file": "third_party/nist_pmi_models/step/nist_ftc_07.stp", "drawing": "third_party/nist_pmi_models/drawings/nist_ftc_07.pdf", "source": "NIST MBE PMI Fully-Toleranced Test Case 7", "license": "NIST-PD", "size": [311.606, 135.89, 222.706], "axes": null, "release": null, "assessment": "not yet assessed: setups, axes and machine fit to be judged from the drawing"},
+    {"id": "nist_ftc_08", "file": "third_party/nist_pmi_models/step/nist_ftc_08.stp", "drawing": "third_party/nist_pmi_models/drawings/nist_ftc_08.pdf", "source": "NIST MBE PMI Fully-Toleranced Test Case 8", "license": "NIST-PD", "size": [311.595, 222.695, 48.26], "axes": null, "release": null, "assessment": "not yet assessed: setups, axes and machine fit to be judged from the drawing"},
+    {"id": "nist_ftc_09", "file": "third_party/nist_pmi_models/step/nist_ftc_09.stp", "drawing": "third_party/nist_pmi_models/drawings/nist_ftc_09.pdf", "source": "NIST MBE PMI Fully-Toleranced Test Case 9", "license": "NIST-PD", "size": [190.5, 3.038, 279.4], "axes": null, "release": null, "assessment": "not yet assessed: setups, axes and machine fit to be judged from the drawing"},
+    {"id": "nist_ftc_10", "file": "third_party/nist_pmi_models/step/nist_ftc_10.stp", "drawing": "third_party/nist_pmi_models/drawings/nist_ftc_10.pdf", "source": "NIST MBE PMI Fully-Toleranced Test Case 10", "license": "NIST-PD", "size": [158, 31, 75], "axes": null, "release": null, "assessment": "not yet assessed: setups, axes and machine fit to be judged from the drawing"},
+    {"id": "nist_ftc_11", "file": "third_party/nist_pmi_models/step/nist_ftc_11.stp", "drawing": "third_party/nist_pmi_models/drawings/nist_ftc_11.pdf", "source": "NIST MBE PMI Fully-Toleranced Test Case 11", "license": "NIST-PD", "size": [63, 63, 3], "axes": null, "release": null, "assessment": "not yet assessed: setups, axes and machine fit to be judged from the drawing"}
+  ]
+}
