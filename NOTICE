@@ -42,6 +42,13 @@ Linked libraries
 Ported code (translated into this tree)
 ---------------------------------------
 
+* freecad-haas-post
+    License: LGPL-2.1-or-later
+    Version: 9c2b215db1fd53729ce759051586c13718c8c50d
+    Derived from: FreeCAD src/Mod/CAM/Path/Post/scripts/fanuc_legacy_post.py and haas_post.py at commit 9c2b215db1fd53729ce759051586c13718c8c50d
+    Status: not yet in a released build
+    License files: none in this repository yet
+
 * libarea-fitarcs
     License: BSD-3-Clause
     Version: 2752cd989f53e9e2f52663e731ebfdf3bff2ebe8

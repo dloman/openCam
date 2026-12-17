@@ -10,7 +10,9 @@ cc_test(
     size = "medium",
     srcs = ["haas_golden_test.cc"],
     data = glob(["*.nc"]) + [
+        "//engine/adapters/wasmtime:python_wasm",
         "//engine/adapters/wasmtime:runtime_files",
+        "//engine/adapters/wasmtime:stdlib_marker",
         "//post/posts/haas:haas_post.py",
         "//post/posts/haas:unit_tests",
         "//post/runtime:python/campost/driver.py",
@@ -18,6 +20,8 @@ cc_test(
     env = {
         "CAM_CAMPOST_DRIVER": "$(rlocationpath //post/runtime:python/campost/driver.py)",
         "CAM_HAAS_POST": "$(rlocationpath //post/posts/haas:haas_post.py)",
+        "CAM_PYTHON_STDLIB_MARKER": "$(rlocationpath //engine/adapters/wasmtime:stdlib_marker)",
+        "CAM_PYTHON_WASM": "$(rlocationpath //engine/adapters/wasmtime:python_wasm)",
     },
     deps = [
         "//engine/adapters/wasmtime",

@@ -58,13 +58,6 @@ std::string fromEnv(const char* envVar) {
   return runfiles()->Rlocation(rlocation);
 }
 
-// python.wasm and its standard library come in through //engine/adapters/wasmtime:runtime_files.
-// This package may not name //third_party (check_boundaries), so they are found by their path
-// in the cpython_wasi repository (apparent name from MODULE.bazel).
-std::string interpreterFile(const std::string& path) {
-  return runfiles() == nullptr ? std::string() : runfiles()->Rlocation("cpython_wasi/" + path);
-}
-
 std::string realAncestor(const std::string& file, int levels) {
   fs::path p = fs::canonical(file);
   for (int i = 0; i < levels; ++i) p = p.parent_path();
@@ -73,8 +66,8 @@ std::string realAncestor(const std::string& file, int levels) {
 
 WasmtimePostConfig baseConfig() {
   WasmtimePostConfig c;
-  c.pythonWasm = interpreterFile("python.wasm");
-  c.pythonLib = realAncestor(interpreterFile("lib/python3.15/os.py"), 2);  // -> lib
+  c.pythonWasm = fromEnv("CAM_PYTHON_WASM");
+  c.pythonLib = realAncestor(fromEnv("CAM_PYTHON_STDLIB_MARKER"), 2);  // lib/python3.15/os.py -> lib
   c.postApi = realAncestor(fromEnv("CAM_CAMPOST_DRIVER"), 2);              // -> python
   return c;
 }

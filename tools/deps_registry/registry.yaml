@@ -103,3 +103,13 @@ dependencies:
     owner: geometry
     shipped: false
     replacement: none-planned
+
+  - name: freecad-haas-post
+    kind: ported
+    version: "9c2b215db1fd53729ce759051586c13718c8c50d"
+    derived_from: "FreeCAD src/Mod/CAM/Path/Post/scripts/fanuc_legacy_post.py and haas_post.py at commit 9c2b215db1fd53729ce759051586c13718c8c50d"
+    license: LGPL-2.1-or-later   # notices kept in post/posts/haas/haas_post.py
+    tier: A
+    owner: output
+    shipped: false
+    replacement: none-planned
