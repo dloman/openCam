@@ -18,7 +18,8 @@ def main():
     rejected_block = re.search(r"rejected_licenses:.*?\n((?:\s+- .+\n)+)", text, re.S).group(1)
     rejected = {l.strip()[2:].split("#")[0].strip() for l in rejected_block.splitlines() if l.strip()}
     approved = {a.split("#")[0].strip() for a in approved}
-    licenses = re.findall(r"^\s+license:\s*([\w\.\-]+)", text, re.M)
+    # Whole SPDX expression up to a trailing comment, e.g. "Apache-2.0 WITH LLVM-exception".
+    licenses = re.findall(r"^\s+license:\s*([^#\n]*?)\s*(?:#.*)?$", text, re.M)
     errors = []
     for lic in licenses:
         if lic in rejected:

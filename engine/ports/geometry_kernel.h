@@ -45,6 +45,11 @@ struct FaceInfo {
   Vec3 point;
   double radius = 0.0;            // cylinder, sphere, torus major radius
   bool reversed = false;          // face orientation relative to the surface
+  // Name the model file gives this face (STEP: the ADVANCED_FACE name), verbatim; empty if
+  // none. Not unique (several faces may share a name) and only as stable across edits as the
+  // producing CAD system makes it. Use it to find faces again after re-import; FaceId stays
+  // the identity within one load. (RFC 0005)
+  std::string name;
 };
 
 struct TessellationOptions {
@@ -59,6 +64,7 @@ struct KernelCapabilities {
   bool tessellate = false;
   bool section = false;
   bool faces = false;
+  bool faceNames = false;         // FaceInfo::name is read from model files (RFC 0005)
 };
 
 struct ImportReport {

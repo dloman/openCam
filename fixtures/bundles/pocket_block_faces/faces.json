@@ -1,0 +1,11 @@
+{"faces": [
+  {"id": "Face1", "point": [50, 30, 0], "normal": [0, 0, -1], "surface": "plane"},
+  {"id": "Face2", "point": [10, 10, 20], "normal": [0, 0, 1], "surface": "plane"},
+  {"id": "Face3", "point": [0, 30, 10], "normal": [-1, 0, 0], "surface": "plane"},
+  {"id": "Face4", "point": [100, 30, 10], "normal": [1, 0, 0], "surface": "plane"},
+  {"id": "Face5", "point": [50, 0, 10], "normal": [0, -1, 0], "surface": "plane"},
+  {"id": "Face6", "point": [50, 60, 10], "normal": [0, 1, 0], "surface": "plane"},
+  {"id": "Face7", "point": [50, 30, 12], "normal": [0, 0, 1], "surface": "plane"},
+  {"id": "Face8", "point": [50, 20, 16], "normal": [0, 1, 0], "surface": "plane"},
+  {"id": "Face9", "point": [31.464466094067, 21.464466094067, 16], "normal": [0.707106781187, 0.707106781187, 0], "surface": "cylinder"}
+]}

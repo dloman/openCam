@@ -9,6 +9,9 @@
 //   fake://plate_with_holes  100 x 60 x 10 plate with four 8 mm through holes at
 //                            (15,15) (85,15) (85,45) (15,45)
 //
+// Face names (RFC 0005): bottom, top, side_xmin/xmax/ymin/ymax, pocket_floor, pocket_wall (all
+// eight pocket wall faces), hole (all four holes); fixtures/step/*.step carry the same names.
+//
 // Limitations (by design): section() supports only frames that are pure translations of the
 // identity; tessellate() supports fake://box only. Other requests return kUnsupported.
 #pragma once

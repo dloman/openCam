@@ -10,7 +10,8 @@ cc_library(
     srcs = ["json_doc.cc"],
     hdrs = ["json_doc.h"],
     deps = ["//engine/types"],
-    visibility = ["//visibility:private"],
+    # Also read by the exchange bundle importer (task X1).
+    visibility = ["//app/cad_import:__pkg__"],
 )
 
 cc_library(

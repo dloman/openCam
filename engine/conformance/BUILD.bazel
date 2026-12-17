@@ -32,3 +32,17 @@ cc_library(
         "//engine/types",
     ],
 )
+
+cc_library(
+    name = "post_runtime_conformance",
+    testonly = True,
+    srcs = ["post_runtime_conformance.cc"],
+    hdrs = ["post_runtime_conformance.h"],
+    deps = [
+        "//engine/fixtures",
+        "//engine/ports:cldata",
+        "//engine/ports:post_runtime",
+        "//engine/testing:testing_no_main",
+        "//engine/types",
+    ],
+)

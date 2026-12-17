@@ -1,0 +1,97 @@
+%
+O1002 (FIXTURE PECK DRILL)
+(TRIVIAL TEST POST - NOT FOR MACHINING)
+G21 G90
+(Peck drill)
+G54 G17
+T3 M6 (6.8mm carbide drill 140deg)
+S5617 M3
+M8
+G0 X15. Y15. Z25. G43 H3
+Z2.
+G1 Z-1. F674.
+G0 Z2.
+Z0.
+G1 Z-4.
+G0 Z2.
+Z-3.
+G1 Z-7.
+G0 Z2.
+Z-6.
+G1 Z-10.
+G0 Z2.
+Z-9.
+G1 Z-13.
+G0 Z2.
+Z-12.
+G1 Z-16.
+G0 Z2.
+Z-15.
+G1 Z-18.
+G0 Z2.
+X85.
+G1 Z-1.
+G0 Z2.
+Z0.
+G1 Z-4.
+G0 Z2.
+Z-3.
+G1 Z-7.
+G0 Z2.
+Z-6.
+G1 Z-10.
+G0 Z2.
+Z-9.
+G1 Z-13.
+G0 Z2.
+Z-12.
+G1 Z-16.
+G0 Z2.
+Z-15.
+G1 Z-18.
+G0 Z2.
+Y45.
+G1 Z-1.
+G0 Z2.
+Z0.
+G1 Z-4.
+G0 Z2.
+Z-3.
+G1 Z-7.
+G0 Z2.
+Z-6.
+G1 Z-10.
+G0 Z2.
+Z-9.
+G1 Z-13.
+G0 Z2.
+Z-12.
+G1 Z-16.
+G0 Z2.
+Z-15.
+G1 Z-18.
+G0 Z2.
+X15.
+G1 Z-1.
+G0 Z2.
+Z0.
+G1 Z-4.
+G0 Z2.
+Z-3.
+G1 Z-7.
+G0 Z2.
+Z-6.
+G1 Z-10.
+G0 Z2.
+Z-9.
+G1 Z-13.
+G0 Z2.
+Z-12.
+G1 Z-16.
+G0 Z2.
+Z-15.
+G1 Z-18.
+G0 Z2.
+M9
+M30
+%

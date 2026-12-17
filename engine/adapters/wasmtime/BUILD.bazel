@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Package O2: PostRuntime backed by CPython for WASI running in Wasmtime (decision 0004). The
+# only package allowed to see Wasmtime and the CPython WASI build.
+cc_library(
+    name = "wasmtime",
+    srcs = [
+        "wasm_sandbox.cc",
+        "wasmtime_post_runtime.cc",
+    ],
+    hdrs = [
+        "wasm_sandbox.h",
+        "wasmtime_post_runtime.h",
+    ],
+    deps = [
+        "//engine/cldata:json",
+        "//engine/cldata:jsonl_codec",
+        "//engine/ports:cldata",
+        "//engine/ports:post_runtime",
+        "//engine/types",
+        "//third_party/wasmtime",
+    ],
+)
+
+# Files a program needs at run time next to the library: the interpreter, its standard
+# library, and the post API. Pass their locations in WasmtimePostConfig.
+filegroup(
+    name = "runtime_files",
+    srcs = [
+        "//post/runtime:campost",
+        "//third_party/cpython_wasi:runtime",
+    ],
+)
+
+cc_test(
+    name = "wasmtime_post_runtime_test",
+    size = "medium",
+    srcs = ["wasmtime_post_runtime_test.cc"],
+    data = [
+        ":runtime_files",
+        "//post/runtime:campost_tests",
+        "//post/runtime:python/campost/driver.py",
+        "//post/runtime:python/tests/test_post.py",
+        "//post/runtime:testdata",
+        "//third_party/cpython_wasi:python_wasm",
+        "//third_party/cpython_wasi:stdlib_marker",
+    ],
+    env = {
+        "CAM_PYTHON_WASM": "$(rlocationpath //third_party/cpython_wasi:python_wasm)",
+        "CAM_PYTHON_STDLIB_MARKER": "$(rlocationpath //third_party/cpython_wasi:stdlib_marker)",
+        "CAM_CAMPOST_DRIVER": "$(rlocationpath //post/runtime:python/campost/driver.py)",
+        "CAM_CAMPOST_TEST": "$(rlocationpath //post/runtime:python/tests/test_post.py)",
+    },
+    deps = [
+        ":wasmtime",
+        "//engine/conformance:post_runtime_conformance",
+        "//engine/fixtures",
+        "//engine/ports:cldata",
+        "//engine/ports:post_runtime",
+        "//engine/testing:testing_no_main",
+        "//engine/types",
+        "@rules_cc//cc/runfiles",
+    ],
+)

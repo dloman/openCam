@@ -24,7 +24,8 @@ FAKES=(engine/fakes/fake_geometry_kernel.cc engine/fakes/fake_region2d_ops.cc
        engine/fakes/fake_tool_library.cc engine/fakes/fake_operation.cc)
 CONFORMANCE=(engine/conformance/region2d_ops_conformance.cc
              engine/conformance/geometry_kernel_conformance.cc
-             engine/conformance/stock_model_conformance.cc)
+             engine/conformance/stock_model_conformance.cc
+             engine/conformance/post_runtime_conformance.cc)
 
 build() { local name=$1; shift; echo "build $name"; "$CXX" "${FLAGS[@]}" "$@" -o "$OUT/$name"; }
 
@@ -52,10 +53,13 @@ if C2=$(third_party/clipper2/fetch_sources.sh "$OUT/third_party/clipper2"); then
 else
   echo "SKIP clipper2_region2d_ops_test: Clipper2 sources unavailable (offline?)"
 fi
+CAD_IMPORT=(app/cad_import/bundle.cc app/cad_import/face_naming.cc)
+build cad_import_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/fakes/fake_geometry_kernel.cc \
+  engine/tools/json_doc.cc "${CAD_IMPORT[@]}" app/cad_import/cad_import_test.cc
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0
-for t in types_test cldata_test fakes_test fake_core_test jsonl_codec_test gcode_interpreter_test heightmap_stock_test posted_program_check_test tools_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
+for t in types_test cldata_test fakes_test fake_core_test cad_import_test jsonl_codec_test gcode_interpreter_test heightmap_stock_test posted_program_check_test tools_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
   echo "== $t"
   "$OUT/$t" | tail -1 || status=1
 done
