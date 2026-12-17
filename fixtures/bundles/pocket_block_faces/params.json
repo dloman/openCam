@@ -1,0 +1,4 @@
+{"parameters": [
+  {"name": "PocketDepth", "value": 8, "unit": "mm"},
+  {"name": "Material", "value": "6061-T6"}
+]}
