@@ -114,3 +114,13 @@ dependencies:
     owner: quality
     shipped: false   # benchmark test data only, never in a release build
     replacement: none-planned
+
+  - name: freecad-cam-heights
+    kind: ported
+    version: "9c2b215db1fd53729ce759051586c13718c8c50d"
+    derived_from: "FreeCAD src/Mod/CAM/Path/Op/Base.py (updateDepths, checkDepths), src/Mod/CAM/PathScripts/PathUtils.py (depth_params), src/Mod/CAM/Path/Base/SetupSheet.py (default height offsets), src/Mod/CAM/Path/Op/Profile.py (side offset sign) at commit 9c2b215"
+    license: LGPL-2.1-or-later   # notices kept in engine/ops/common/heights/{heights,containment}.{h,cc}
+    tier: A
+    owner: toolpath
+    shipped: false
+    replacement: none-planned
