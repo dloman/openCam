@@ -4,9 +4,9 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 
 | ID | Package | Lane | Review | Status |
 | --- | --- | --- | --- | --- |
-| [S1F](S1F.md) | Finish Bazel setup | infra | light | open |
-| [G1](G1.md) | Clipper2 adapter for Region2DOps | geometry | light | open |
-| [G2](G2.md) | OCCT Bazel build | geometry | light | open |
+| [S1F](S1F.md) | Finish Bazel setup | infra | light | done |
+| [G1](G1.md) | Clipper2 adapter for Region2DOps | geometry | light | done |
+| [G2](G2.md) | OCCT Bazel build | geometry | light | done |
 | [G3](G3.md) | OCCT GeometryKernel adapter | geometry | light | done (pending CI) |
 | [G4](G4.md) | Arc and helix fitting | geometry | automatic | done (pending CI) |
 | [P1](P1.md) | Heights and containment | toolpath | safety-critical | open |
@@ -15,7 +15,7 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [O2](O2.md) | Post runtime | output | safety-critical | done (pending CI and review) |
 | [O3](O3.md) | Haas (or Fanuc) post | output | safety-critical | open |
 | [V1](V1.md) | G-code interpreter (Haas/Fanuc subset) | verification | light | done (M1 subset) |
-| [LIC1](LIC1.md) | License text and compliance setup | infra | light | open |
+| [LIC1](LIC1.md) | License text and compliance setup | infra | light | done |
 | [R1](R1.md) | Vendor libadaptive behind Adaptive2D | toolpath | light | open |
 | [V2](V2.md) | Height-map stock | verification | light | done except materialAtZ |
 | [V3](V3.md) | Verification checks on posted code | verification | safety-critical | in progress |
@@ -24,6 +24,7 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [A3](A3.md) | Viewer prototype and viewport spike | app | automatic | open |
 | [I1](I1.md) | Dependency registry tooling | infra | automatic | open |
 | [I2](I2.md) | FreeCAD oracle harness | infra | light | open |
+| [B1](B1.md) | Benchmark part library | quality | light | done (pending CI and review) |
 | [X1](X1.md) | Exchange bundle import and face remapping | app | safety-critical | done (zip pending) |
 | [X2](X2.md) | SolidCraft "Send to openCam" plugin | app | light | open (after X1) |
 | [X3](X3.md) | FreeCAD "Send to openCam" add-on | app | light | open (after X1) |

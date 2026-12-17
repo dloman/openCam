@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Benchmark parts (package B1); see README.md. The NIST models are vendored in
+# //third_party/nist_pmi_models and listed here so one target gives the whole library.
+package(default_visibility = ["//visibility:public"])
+
+filegroup(name = "modelled", srcs = glob(["iso10791_7/*.step", "nas979/*.step"]))
+
+filegroup(
+    name = "benchmarks",
+    srcs = [
+        "catalog.json",
+        ":modelled",
+        "//third_party/nist_pmi_models:step",
+    ],
+)
