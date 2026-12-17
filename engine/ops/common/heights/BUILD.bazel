@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Heights and containment (task P1, reference/04). Rules ported from FreeCAD CAM
+# (LGPL-2.1-or-later); see the notices at the top of each source file and the
+# freecad-cam-heights registry entry.
+cc_library(
+    name = "heights",
+    srcs = [
+        "containment.cc",
+        "heights.cc",
+    ],
+    hdrs = [
+        "containment.h",
+        "heights.h",
+    ],
+    deps = [
+        "//engine/ports:region2d_ops",
+        "//engine/types",
+    ],
+)
+
+cc_test(
+    name = "heights_test",
+    srcs = [
+        "containment_test.cc",
+        "heights_test.cc",
+    ],
+    deps = [
+        ":heights",
+        "//engine/fakes:fake_region2d_ops",
+        "//engine/testing",
+        "//engine/types",
+    ],
+)
