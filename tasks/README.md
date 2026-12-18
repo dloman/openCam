@@ -20,6 +20,7 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [V2](V2.md) | Height-map stock | verification | light | done except materialAtZ |
 | [V3](V3.md) | Verification checks on posted code | verification | safety-critical | in progress |
 | [V4](V4.md) | Machine kinematic simulation of posted code (R3) | verification | safety-critical | open (needs RFC 0007, 0008) |
+| [V5](V5.md) | Interpreter: rotary axes, tilted plane, TCP (R3) | verification | safety-critical | open |
 | [A1](A1.md) | Project file and CLI skeleton | app | light | open |
 | [A2](A2.md) | Tool library and speeds/feeds | app | automatic | done (pending CI) |
 | [A3](A3.md) | Viewer prototype and viewport spike | app | automatic | open |
