@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
+// Machine simulation (package V4) with the FCL CollisionWorld: contacts with the stock mesh
+// exported from the height map (holder, shank, rapid into stock), no false contacts after the
+// material was cut, tapered holders, and real drill points. Also defines testing::fclFactory().
+#include <cstdio>
+#include <memory>
+
+#include "engine/adapters/fcl/fcl_collision_world.h"
+#include "engine/sim/machine/machine_sim.h"
+#include "engine/sim/machine/test_setup.h"
+#include "engine/testing/cam_test.h"
+
+namespace cam::sim::machine::testing {
+CollisionWorldFactory fclFactory() {
+  return [] { return adapters::makeFclCollisionWorld(); };
+}
+}  // namespace cam::sim::machine::testing
+
+using namespace cam;
+using namespace cam::sim::machine;
+using namespace cam::sim::machine::testing;
+namespace setup = cam::sim::setup;
+
+namespace {
+const std::vector<std::string> kHeader = {"O0002", "G90 G17 G40 G49 G80 G21"};  // lines 2, 3
+
+MachineSimResult run(const std::vector<std::string>& body, const setup::Setup& s = viseSetup(),
+                     const SimOptions& o = {}) {
+  std::vector<std::string> lines = kHeader;
+  lines.insert(lines.end(), body.begin(), body.end());
+  auto r = runText(s, program(lines), fclFactory(), o);
+  if (!r.ok()) {
+    MachineSimResult bad;
+    Issue is;
+    is.message = "run failed: " + r.error().message;
+    bad.issues.push_back(is);
+    return bad;
+  }
+  return r.value();
+}
+
+Tool* findTool(setup::Setup& s, int n) {
+  for (auto& t : s.job.tools)
+    if (t.number == n) return &t;
+  return nullptr;
+}
+
+bool hasError(const MachineSimResult& r) {
+  for (const auto& is : r.issues)
+    if (is.severity != Severity::kWarning) return true;
+  return false;
+}
+}  // namespace
+
+CAM_TEST(MachineSimFcl, SlotThenRapidBackIntoItIsClean) {
+  // Cut a full-width slot at Z-5, retract, rapid back down into the slot: the stock mesh must
+  // follow the cut, so neither the retract nor the rapid into the slot is a stock contact.
+  const auto r = run({"T1 M06", "G00 G90 G54 X-10. Y30. S8000 M03", "G43 H01 Z25. M08", "G00 Z-5.",
+                      "G01 X110. F500.", "G00 Z25.", "G00 X50.", "G00 Z-4.", "G00 Z25.", "M30"});
+  CAM_EXPECT(!hasError(r));
+  CAM_EXPECT(r.status == RunStatus::kVerified);
+  CAM_EXPECT(r.simulatedMotions == r.interpretedMotions);
+  if (hasError(r)) std::printf("%s", describe(r).c_str());
+}
+
+CAM_TEST(MachineSimFcl, RapidIntoStock) {
+  const auto r = run({"T1 M06", "G00 G90 G54 X50. Y30. S8000 M03", "G43 H01 Z25. M08", "G00 Z-3.", "G00 Z25.", "M30"});
+  const Issue* is = findIssue(r, IssueKind::kRapidIntoStock, 7);
+  CAM_ASSERT(is != nullptr);
+  CAM_EXPECT(is->bodies[0] == "flutes" && is->bodies[1] == "stock");
+  CAM_EXPECT(!is->stockSnapshot.empty());
+  CAM_EXPECT(r.status == RunStatus::kIssuesFound);
+  for (const auto& x : r.issues) CAM_EXPECT(x.line >= 7);
+}
+
+CAM_TEST(MachineSimFcl, ShankWiderThanCutRubsTheWall) {
+  auto s = viseSetup();
+  findTool(s, 5)->assembly.cutter.shankDiameter = 12.0;   // flutes 15, shank 15..20 above tip
+  const auto r = run({"T5 M06", "G00 G90 G54 X50. Y30. S8000 M03", "G43 H05 Z25. M08", "G00 Z2.",
+                      "G01 Z-18. F200.", "G00 Z25.", "M30"},
+                     s);
+  const Issue* is = findIssue(r, IssueKind::kShankContact, 8);
+  CAM_ASSERT(is != nullptr);
+  CAM_EXPECT(is->bodies[0] == "shank");
+  for (const auto& x : r.issues) CAM_EXPECT(x.severity == Severity::kWarning || x.line >= 8);
+}
+
+CAM_TEST(MachineSimFcl, TaperedHolderInDeepHole) {
+  auto s = viseSetup();
+  // Tapered holder reaching 20 mm above the tip with radius 8 (> the 5 mm hole).
+  findTool(s, 5)->assembly.holder.profile = {{25, 0}, {8, 40}};
+  const auto r = run({"T5 M06", "G00 G90 G54 X50. Y30. S8000 M03", "G43 H05 Z25. M08", "G00 Z2.",
+                      "G01 Z-22. F200.", "G00 Z25.", "M30"},
+                     s);
+  const Issue* is = findIssue(r, IssueKind::kHolderContact, 8);
+  if (is == nullptr) std::printf("%s", describe(r).c_str());
+  CAM_ASSERT(is != nullptr);
+  CAM_EXPECT(is->bodies[0] == "holder" && is->bodies[1] == "stock");
+  // Contact where the holder tip (20 above the cutter tip) reaches the stock top Z0, within
+  // the tessellation oversize and contact tolerance.
+  CAM_EXPECT_NEAR(is->axes[2].value, -400 + 60 - 20, 0.1);
+  // Same plunge, 2 mm shallower than the holder reach: clean.
+  const auto ok = run({"T5 M06", "G00 G90 G54 X50. Y30. S8000 M03", "G43 H05 Z25. M08", "G00 Z2.",
+                       "G01 Z-18. F200.", "G00 Z25.", "M30"},
+                      s);
+  CAM_EXPECT(!hasError(ok));
+}
+
+CAM_TEST(MachineSimFcl, DrillCycleWithPointedDrill) {
+  auto s = viseSetup();
+  Tool* d = findTool(s, 3);
+  d->assembly.cutter.shape = CutterShape::kDrill;
+  d->assembly.cutter.tipAngle = 118.0 * 3.14159265358979323846 / 180.0;
+  const auto r = run({"T3 M06", "G00 G90 G54 X50. Y30. S2000 M03", "G43 H03 Z25. M08", "G83 Z-15. R2. Q5. F150.",
+                      "X20.", "G80", "G00 Z25.", "M30"},
+                     s);
+  CAM_EXPECT(!hasError(r));
+  CAM_EXPECT(r.simulatedMotions == r.interpretedMotions);
+  if (hasError(r)) std::printf("%s", describe(r).c_str());
+  // Through the stock into the vise base (top Z-30): fixture contact on the cycle line.
+  const auto bad = run({"T3 M06", "G00 G90 G54 X50. Y30. S2000 M03", "G43 H03 Z25. M08", "G83 Z-35. R2. Q5. F150.",
+                        "G80", "G00 Z25.", "M30"},
+                       s);
+  const Issue* is = findIssue(bad, IssueKind::kFixtureContact, 7);
+  CAM_ASSERT(is != nullptr);
+  CAM_EXPECT(is->bodies[1] == "vise base");
+}
+
+CAM_TEST(MachineSimFcl, FakeAndFclAgreeOnFixtureContacts) {
+  const std::vector<std::string> body = {"T1 M06", "G00 G90 G54 X-40. Y-10. S8000 M03", "G43 H01 Z25. M08",
+                                         "G00 Z-8.", "G00 X-20.", "G00 Z25.", "M30"};
+  std::vector<std::string> lines = kHeader;
+  lines.insert(lines.end(), body.begin(), body.end());
+  auto a = runText(viseSetup(), program(lines), fakeFactory());
+  auto b = runText(viseSetup(), program(lines), fclFactory());
+  CAM_ASSERT(a.ok() && b.ok());
+  const Issue* fa = findIssue(a.value(), IssueKind::kFixtureContact, 8);
+  const Issue* fb = findIssue(b.value(), IssueKind::kFixtureContact, 8);
+  CAM_ASSERT(fa != nullptr && fb != nullptr);
+  CAM_EXPECT_NEAR(fa->axes[0].value, fb->axes[0].value, 0.02);
+}

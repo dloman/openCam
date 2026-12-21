@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+load("@emsdk//emscripten_toolchain:wasm_rules.bzl", "wasm_cc_binary")
+load("//tools/wasm:defs.bzl", "node_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# Package V4, milestone 1: machine simulation of interpreted NC programs on the 3-axis Haas.
+# The CollisionWorld backend is injected (no adapter dependency here); tests link the fake and
+# the FCL adapter.
+cc_library(
+    name = "machine",
+    srcs = [
+        "block_trace.cc",
+        "heightmap_mesh.cc",
+        "kinematics.cc",
+        "machine_sim.cc",
+        "tool_bodies.cc",
+    ],
+    hdrs = [
+        "block_trace.h",
+        "heightmap_mesh.h",
+        "kinematics.h",
+        "machine_sim.h",
+        "tool_bodies.h",
+    ],
+    deps = [
+        "//engine/ports:collision_world",
+        "//engine/ports:stock_model",
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/setup",
+        "//engine/stock/heightmap:heightmap_stock",
+        "//engine/types",
+    ],
+)
+
+# Tests that need only the fake CollisionWorld (also built by tools/dev/smoke_build.sh).
+cc_library(
+    name = "machine_tests_fake",
+    testonly = True,
+    srcs = [
+        "kinematics_test.cc",
+        "machine_sim_fake_test.cc",
+        "test_setup.cc",
+    ],
+    hdrs = ["test_setup.h"],
+    deps = [
+        ":machine",
+        "//engine/fakes:fake_collision_world",
+        "//engine/fixtures",
+        "//engine/ports:collision_world",
+        "//engine/sim/setup",
+        "//engine/testing:testing_no_main",
+        "//engine/types",
+    ],
+    alwayslink = True,
+)
+
+# Tests that need FCL (stock meshes, tapered holders).
+cc_library(
+    name = "machine_tests_fcl",
+    testonly = True,
+    srcs = [
+        "heightmap_mesh_test.cc",
+        "machine_sim_fcl_test.cc",
+    ],
+    deps = [
+        ":machine",
+        ":machine_tests_fake",
+        "//engine/adapters/fcl",
+        "//engine/testing:testing_no_main",
+        "//engine/types",
+    ],
+    alwayslink = True,
+)
+
+cc_test(
+    name = "machine_test",
+    size = "small",
+    srcs = ["machine_test_main.cc"],
+    deps = [
+        ":machine_tests_fake",
+        ":machine_tests_fcl",
+        "//engine/testing:testing_no_main",
+    ],
+)
+
+# Performance: clean set timing and a 100k-motion synthetic program. Manual (prints timings):
+#   bazel run -c opt //engine/sim/machine:machine_benchmark
+cc_binary(
+    name = "machine_benchmark",
+    testonly = True,
+    srcs = ["machine_benchmark.cc"],
+    deps = [
+        ":machine",
+        ":machine_tests_fake",
+        "//engine/adapters/fcl",
+    ],
+)
+
+# WebAssembly (A4 pattern; tagged "wasm", run with --config=wasm): the same tests, FCL linked,
+# compiled with Emscripten and run under Node.js.
+cc_binary(
+    name = "machine_wasm_main",
+    testonly = True,
+    srcs = ["machine_test_main.cc"],
+    features = ["wasm_exceptions"],
+    linkopts = [
+        "-sENVIRONMENT=node",
+        "-sEXIT_RUNTIME=1",
+        "-sALLOW_MEMORY_GROWTH=1",
+        "-sSTACK_SIZE=1048576",
+    ],
+    tags = ["wasm"],
+    target_compatible_with = ["@platforms//cpu:wasm32"],
+    deps = [
+        ":machine_tests_fake",
+        ":machine_tests_fcl",
+        "//engine/testing:testing_no_main",
+    ],
+)
+
+wasm_cc_binary(
+    name = "machine_wasm",
+    testonly = True,
+    cc_target = ":machine_wasm_main",
+    outputs = [
+        "machine_wasm_main.js",
+        "machine_wasm_main.wasm",
+    ],
+    tags = ["wasm"],
+)
+
+node_test(
+    name = "machine_wasm_test",
+    size = "medium",
+    data = [":machine_wasm"],
+    entry = "machine_wasm_test.js",
+    tags = ["wasm"],
+)
