@@ -27,6 +27,16 @@ build:windows --cxxopt=/std:c++23preview --host_cxxopt=/std:c++23preview
 build:asan --copt=-fsanitize=address --linkopt=-fsanitize=address --copt=-fno-omit-frame-pointer
 build:ubsan --copt=-fsanitize=undefined --linkopt=-fsanitize=undefined
 build:tsan --copt=-fsanitize=thread --linkopt=-fsanitize=thread
+# WebAssembly (task A4, hsim): Emscripten targets (emsdk, pinned in MODULE.bazel) are tagged
+# "wasm". Plain builds skip them so native builds never fetch Emscripten or Node.js;
+# --config=wasm builds and tests only them. wasm_cc_binary switches to the wasm platform itself.
+#   bazel build --config=wasm //tools/wasm:hsim_site
+#   bazel test --config=wasm //...
+build --build_tag_filters=-wasm
+test --test_tag_filters=-wasm
+build:wasm --build_tag_filters=wasm
+test:wasm --test_tag_filters=wasm
+
 build:release -c opt
 build:ci --config=release --keep_going
 

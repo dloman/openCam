@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "wcs": "G54",
+  "workOffset": [-381.0, -203.2, -406.4],
+  "stock": {"min": [-20, -20, -20], "max": [120, 80, 0]},
+  "resolution": 0.5,
+  "tools": [
+    {"number": 1, "description": "10mm 3FL carbide flat end mill", "shape": "flat", "diameter": 10,
+     "fluteLength": 22, "stickout": 35, "holder": {"name": "ER32 collet chuck", "diameter": 63.5, "length": 60}}
+  ]
+}

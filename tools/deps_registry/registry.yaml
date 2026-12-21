@@ -95,6 +95,19 @@ dependencies:
     shipped: false
     replacement: none-planned
 
+  - name: three
+    kind: library
+    package: //third_party/three
+    version: "0.188.0"   # npm tarball three-0.188.0.tgz, sha256 6a831e501974e52888e996ef7f02dd6e4d964e469717f3171249a14049d8b8d9 (npm sha512 integrity matched)
+    license: MIT
+    tier: A
+    port: Renderer   # JavaScript interface in app/web/renderer.js (task A4, hsim)
+    adapter: //app/adapters/three
+    include_prefixes: []   # JavaScript only: imported as "three" through the import map in app/web/index.html, by the adapter alone
+    owner: app
+    shipped: false
+    replacement: none-planned
+
   - name: libarea-fitarcs
     kind: ported
     version: "2752cd989f53e9e2f52663e731ebfdf3bff2ebe8"

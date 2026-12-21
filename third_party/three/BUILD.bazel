@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# three.js 0.188.0 (MIT), pinned in MODULE.bazel and tools/deps_registry/registry.yaml.
+# Task A4. Reached only through the hsim renderer adapter (//app/adapters/three).
+
+package(default_visibility = [
+    "//app/adapters/three:__pkg__",
+])
+
+alias(
+    name = "three_module",
+    actual = "@three_js//:build/three.module.js",
+)
+
+alias(
+    name = "three_core",
+    actual = "@three_js//:build/three.core.js",
+)
+
+alias(
+    name = "orbit_controls",
+    actual = "@three_js//:examples/jsm/controls/OrbitControls.js",
+)
+
+alias(
+    name = "license",
+    actual = "@three_js//:LICENSE",
+)
+
+exports_files(["three.BUILD"])

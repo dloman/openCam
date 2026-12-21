@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     Copyright (C) 2026 The cam contributors -->
+<!-- hsim: NC program simulator for the shop's Haas (decision 0009, task A4). Static page; runs
+     entirely in this browser. Programs and setups are never uploaded. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>hsim: Haas program check</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <!-- Pinned three.js (third_party/three); only adapters/three imports it. -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/controls/OrbitControls.js": "./vendor/three/OrbitControls.js"
+      }
+    }
+  </script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="toolbar">
+    <strong class="brand">hsim</strong>
+    <label class="button">Open program…<input id="open-program" type="file" accept=".nc,.tap,.txt,.ngc,.cnc,text/plain" hidden></label>
+    <span id="program-name" class="filename">no program</span>
+    <label class="button">Open setup…<input id="open-setup" type="file" accept=".json,application/json" hidden></label>
+    <span id="setup-name" class="filename">no setup</span>
+    <select id="example" title="Load a fixture program with its example setup">
+      <option value="">Examples…</option>
+      <option value="haas_simple_contour">Simple contour (O1001)</option>
+      <option value="haas_peck_drill">Peck drill (O1002)</option>
+    </select>
+    <span class="spacer"></span>
+    <button id="rewind" title="Back to start">|◀</button>
+    <button id="back" title="Previous block (←)">◀ Block</button>
+    <button id="play" title="Play / pause (space)">Play</button>
+    <button id="step" title="Single block (→)">Block ▶</button>
+    <label>Speed
+      <select id="speed">
+        <option value="1">1x</option>
+        <option value="2">2x</option>
+        <option value="5">5x</option>
+        <option value="10">10x</option>
+        <option value="25">25x</option>
+        <option value="50">50x</option>
+        <option value="100">100x</option>
+        <option value="max">max</option>
+      </select>
+    </label>
+    <button id="next-issue" title="Jump to the next issue">Next issue</button>
+  </header>
+
+  <div id="banner" class="banner banner-idle">
+    <span id="banner-title">Open an NC program and its setup</span>
+    <span id="banner-detail"></span>
+  </div>
+
+  <main class="layout">
+    <section class="panel program-panel">
+      <h2>Program</h2>
+      <div id="program"></div>
+    </section>
+    <section class="panel view-panel">
+      <div id="viewport"></div>
+      <div class="legend">
+        <span><i style="background:#e5484d"></i>rapid</span>
+        <span><i style="background:#30a46c"></i>feed</span>
+        <span><i style="background:#0091ff"></i>arc</span>
+        <span><i style="background:#8e4ec6"></i>cycle feed</span>
+        <span><i style="background:#f76b15"></i>cycle rapid</span>
+      </div>
+      <div id="readout" class="readout"></div>
+    </section>
+    <section class="panel issues-panel">
+      <h2>Issues <span id="issue-count" class="count">0</span></h2>
+      <ol id="issues"></ol>
+      <details>
+        <summary>What "verified" covers in this version</summary>
+        <ul id="assumptions"></ul>
+      </details>
+      <p class="caution">hsim narrows risk; it does not replace care. Prove out first runs with single
+        block and feed and rapid override (decision 0009).</p>
+    </section>
+  </main>
+</body>
+</html>
