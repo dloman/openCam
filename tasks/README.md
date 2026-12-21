@@ -19,12 +19,12 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [R1](R1.md) | Vendor libadaptive behind Adaptive2D | toolpath | light | open |
 | [V2](V2.md) | Height-map stock | verification | light | done except materialAtZ |
 | [V3](V3.md) | Verification checks on posted code | verification | safety-critical | in progress |
-| [V4](V4.md) | Machine kinematic simulation of posted code (R3) | verification | safety-critical | in progress (CollisionWorld port + FCL adapter done; simulator core next) |
+| [V4](V4.md) | Machine kinematic simulation of posted code (R3) | verification | safety-critical | milestone 1 done (3-axis Haas, engine only; not yet in the web app); milestone 2 open |
 | [V5](V5.md) | Interpreter: rotary axes, tilted plane, TCP (R3) | verification | safety-critical | open |
 | [V6](V6.md) | Haas dialect interpreter for any program (hsim) | verification | safety-critical | in progress (subprograms, cutter comp done) |
 | [V7](V7.md) | Shop setup: machine, offsets, tools, fixtures (hsim) | verification | safety-critical | done except real shop data (placeholders, H5) |
 | [V8](V8.md) | Cycle time with acceleration (hsim) | verification | light | open |
-| [V9](V9.md) | hsim qualification and release gate | verification | safety-critical | in progress (fault set, runner, procedure done; 5/20 detected) |
+| [V9](V9.md) | hsim qualification and release gate | verification | safety-critical | in progress (9/20 in the runner; V4's own test finds its 9 targets) |
 | [A4](A4.md) | hsim web app and WebAssembly engine build | app | light / safety-critical | in progress (wasm build, playback, issues done) |
 | [A1](A1.md) | Project file and CLI skeleton | app | light | open |
 | [A2](A2.md) | Tool library and speeds/feeds | app | automatic | done (pending CI) |
