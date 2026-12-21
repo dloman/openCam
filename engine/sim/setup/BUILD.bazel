@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Package V7: hsim shop setup. Machine and job file readers and writers
+# (docs/formats/hsim-setup.md), pre-run validation, and simulation inputs for the interpreter
+# and the machine model.
+cc_library(
+    name = "setup",
+    srcs = [
+        "hsim_setup.cc",
+        "hsim_setup_writer.cc",
+        "json_text.cc",
+        "json_text.h",
+        "prerun_check.cc",
+    ],
+    hdrs = [
+        "hsim_setup.h",
+        "prerun_check.h",
+    ],
+    deps = [
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/tools:json_doc",
+        "//engine/tools:tool_library",
+        "//engine/types",
+    ],
+)
+
+cc_test(
+    name = "setup_test",
+    srcs = [
+        "hsim_setup_test.cc",
+        "prerun_check_test.cc",
+        "setup_test_data.cc",
+        "setup_test_data.h",
+    ],
+    data = ["//fixtures/hsim:files"],
+    deps = [
+        ":setup",
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/testing",
+        "//engine/types",
+    ],
+)

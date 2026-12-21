@@ -11,7 +11,7 @@ cc_library(
     hdrs = ["json_doc.h"],
     deps = ["//engine/types"],
     # Also read by the exchange bundle importer (task X1).
-    visibility = ["//app/cad_import:__pkg__"],
+    visibility = ["//app/cad_import:__pkg__", "//engine/sim/setup:__pkg__"],
 )
 
 cc_library(

@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The cam contributors
+//
+// Package V7: checks a loaded setup against the program before hsim runs it (tasks/V7.md
+// "Validation"), and builds the interpreter options and tool assemblies from the setup.
+//
+// Fail closed (decision 0009 rule 1): every issue here is either an error (the run would crash
+// or alarm, or the setup is wrong) or "cannot verify" (the check could not decide). A run may be
+// reported "verified" only when prerunCheck() returns no issues.
+//
+//   ProgramUsage usage = scanProgramUsage(mainText, "O1001", profile.blockDelete);
+//   mergeUsage(usage, scanProgramUsage(subText, "O1000", profile.blockDelete));
+//   std::vector<Issue> issues = prerunCheck(setup, usage);
+//   auto inputs = buildSimulationInputs(setup, subprogramTexts);
+#pragma once
+
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "engine/sim/interp/gcode_interpreter.h"
+#include "engine/sim/setup/hsim_setup.h"
+#include "engine/types/result.h"
+#include "engine/types/tool.h"
+
+namespace cam::sim::setup {
+
+struct Setup {
+  MachineFile machine;
+  JobFile job;
+};
+
+// --- What the program uses ------------------------------------------------------------------
+
+struct WordUse {
+  std::string program;        // program name given to scanProgramUsage
+  int line = 0;               // 1-based line in that program's text
+  int value = 0;              // T, H, or D number
+  int activeTool = 0;         // tool in the spindle at that block by file order; 0 = not known
+};
+
+struct WorkOffsetUse {
+  std::string program;
+  int line = 0;
+  std::string code;           // "G54".."G59", "G154 P<n>"
+};
+
+struct ScanProblem {
+  std::string program;
+  int line = 0;
+  std::string reason;
+};
+
+struct ProgramUsage {
+  std::vector<WordUse> toolCalls;        // every T word
+  std::vector<WordUse> lengthOffsets;    // every non-zero H word
+  std::vector<WordUse> diameterOffsets;  // every non-zero D word
+  std::vector<WorkOffsetUse> workOffsets;
+  std::vector<ScanProblem> problems;     // lines the scan could not read: "cannot verify"
+};
+
+// Token-level scan of NC text for T, H, D and work offset words, tokenized as the interpreter
+// does (comments in parentheses or after ';', '%' lines, block delete per `blockDelete`). The
+// tool in the spindle follows T ... M6 in file order. It is unknown (0) at the start of every
+// text (the control keeps whatever tool the last program left) and again after M30, M2, or M99,
+// because blocks after those run only from M97 / M98 calls. Macro syntax (#, [ ]), G10, G154
+// without P1..P99, and work offset codes other than G54-G59 / G154 P are recorded as problems.
+ProgramUsage scanProgramUsage(std::string_view text, const std::string& program, bool blockDelete);
+void mergeUsage(ProgramUsage& into, const ProgramUsage& more);
+
+// --- Pre-run check --------------------------------------------------------------------------
+
+enum class Severity { kError, kCannotVerify };
+
+enum class IssueKind {
+  kMachineInvalid,            // validate() failed, or an STL body has no mesh
+  kMachineMismatch,           // job.machineId != machine.id
+  kPlaceholderData,           // the machine file has values that are not measured
+  kUnsupportedProfile,        // a controller profile value the interpreter cannot honour
+  kUnknownTool,               // T called by the program, not in the job
+  kToolNumberOutOfRange,      // job tool number above the machine's tool capacity
+  kFluteLengthMissing,        // tool without a flute length (non-flute contact needs it)
+  kToolGeometryMissing,       // shank, overall length, stick-out, gauge length, or holder missing
+  kMissingLengthOffset,       // H used, register not set or zero
+  kMissingDiameterOffset,     // D used, register not set or zero
+  kLengthOffsetNotTool,       // shop rule: H must equal the tool in the spindle
+  kDiameterOffsetNotTool,     // shop rule: D must equal the tool in the spindle
+  kMissingWorkOffset,         // work offset used by the program, not in the job
+  kWorkOffsetOutsideTravel,   // work offset X/Y, or Z0 with an H, outside machine travel
+  kProgramScan,               // the program scan could not read a line
+};
+
+struct Issue {
+  Severity severity = Severity::kError;
+  IssueKind kind = IssueKind::kMachineInvalid;
+  std::string program;        // empty for setup-only issues
+  int line = 0;               // 0 for setup-only issues
+  std::string message;
+};
+
+const char* issueKindName(IssueKind kind);    // e.g. "unknown_tool"
+const char* severityName(Severity severity);  // "error" | "cannot_verify"
+
+// Every issue, setup issues first (in the order of IssueKind), then program issues by program,
+// line, and kind. Deterministic.
+std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage);
+
+// --- Simulation inputs ------------------------------------------------------------------------
+
+struct SimulationInputs {
+  InterpOptions options;                     // profile values, D table (geometry + wear),
+                                             // subprograms
+  std::map<int, ToolAssembly> assemblies;    // T number -> cutter, shank, holder
+};
+
+// Builds what the interpreter and the machine model need. `subprogramTexts` must hold exactly
+// the job's subprograms (O number -> text). Errors: kUnsupported when the profile asks for
+// behaviour the interpreter does not model (power-up in inch), kNotFound / kInvalidArgument
+// when subprogram texts are missing or not listed in the job.
+Result<SimulationInputs> buildSimulationInputs(const Setup& setup,
+                                               const std::map<int, std::string>& subprogramTexts);
+
+}  // namespace cam::sim::setup
