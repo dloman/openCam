@@ -29,8 +29,9 @@ Any failed gate blocks the release. There is no partial release and no waiver fo
 
 ## 2. Fault-injection set (G1)
 
-The set lives in `tests/hsim/manifest.json` with one program per fault in `tests/hsim/faults/`
-and setups in `tests/hsim/setups/` (format in `tests/hsim/README.md`). It covers every fault
+The set lives in `tests/hsim/manifest.json` with one program per fault in `tests/hsim/faults/`,
+run on the V7 machine and job files in `fixtures/hsim/` (`docs/formats/hsim-setup.md`; manifest
+format in `tests/hsim/README.md`). It covers every fault
 class in tasks/V9.md: rapid into stock, rapid through a vise jaw and a clamp, holder into a deep
 pocket wall, shank rubbing above the flutes, spindle nose into the vise, Z over-travel from a
 wrong H, X over-travel from a wrong G54, G43 without H, wrong D on cutter comp, comp gouge on a
@@ -52,8 +53,10 @@ Rules:
    case before the next release.
 6. Case programs are hand-written and never run on a machine. They are test inputs only.
 
-Status at this slice: 5 of 20 cases detected today (F01, F04, F13, F15, F20); 15 pending on V4,
-V6 and V7, of which 9 pass silently today. See the status table in `tests/hsim/README.md`.
+Status after the switch to V7 setups (2026-12-21): 7 of 20 cases detected (F01, F04, F10, F13,
+F15, F19, F20); 13 pending on V4 and V6, of which 8 pass silently today. F10 is detected by the V7
+pre-run shop rule (D must equal the tool), not by a model of the gouge. See the status table in
+`tests/hsim/README.md`.
 
 ## 3. Clean set (G2)
 
@@ -183,30 +186,32 @@ Checklist (extend it whenever a card adds a feature):
 | A1 | Unknown G or M code | stops with the line | interpreter rejects unsupported codes (F20) | | |
 | A2 | Unknown address letter, malformed number, unbalanced comment | stops with the line | rejected by the parser | | |
 | A3 | Words the active plane or code does not use (J in G18, P on G01) | stops, or the control's documented behaviour from the profile | ignored silently today (F16 fails closed only through V2) | | |
-| A4 | Settings-dependent behaviour (G28, P units, peck clearances, arc tolerance, inch/metric default, Setting 40) | read from the machine profile, none hard-coded | hard-coded defaults in `InterpOptions` today | | |
+| A4 | Settings-dependent behaviour (G28, P units, peck clearances, arc tolerance, inch/metric default, Setting 40) | read from the machine profile, none hard-coded | V7 machine file `controller_profile` feeds block delete, G73/G83 clearances, arc tolerance, nesting limit, Setting 40, comp start-up (`buildSimulationInputs`; web app and runner); `unset` values make the codes that need them stop; power-up inch is "cannot verify". G28 behaviour and dwell P units are not from the profile yet | | |
 | A5 | Macro variables `#`, G65 | "cannot verify" until a macro card exists | `#` rejected as an unknown letter | | |
-| A6 | Subprograms M98/M97/M99 | modelled, or "cannot verify" when not loaded | M98 rejected (F19) | | |
-| A7 | Block delete `/` | the switch state is part of the setup and shown in the result | always skipped today (`blockDelete = true`) | | |
+| A6 | Subprograms M98/M97/M99 | modelled, or "cannot verify" when not loaded | V6 models M97/M98/M99; an M98 program the job does not supply stops on its line (F19 detected). Web app: a job subprogram whose file is not opened is "cannot verify"; any M97/M98 call makes the run "cannot verify" because G43/H is not tracked through calls yet | | |
+| A7 | Block delete `/` | the switch state is part of the setup and shown in the result | read from the machine file (`block_delete`); not yet shown in the result | | |
 | A8 | Optional stop M01, program stop M00 | no effect on motion; justified | ignored | | |
 | A9 | Positions unknown after power-up or G28 | motions from an unknown position are modelled (machine home known, V7) or "cannot verify" | V3 skips **rapids** with an unknown position without an issue; feeds are reported | | |
 | A10 | G28 / home motions | modelled through the intermediate point to machine home | skipped by V3 | | |
-| A11 | Tool not in the setup | stops before the run (V7) | reported per motion (`unknown_tool`) | | |
-| A12 | H or D register missing or not matching the tool | stops before the run (V7) | H and D values not used today (F07, F09, F10) | | |
-| A13 | G43 without H; G49 / no length comp when moving | profile behaviour, flagged | accepted silently (F09) | | |
-| A14 | Cutter compensation | modelled as the control does it, alarms reproduced | G41/G42 rejected (F10, F11) | | |
+| A11 | Tool not in the setup | stops before the run (V7) | V7 pre-run `unknown_tool` error on the T line; the web app then says "cannot verify" | | |
+| A12 | H or D register missing or not matching the tool | stops before the run (V7) | V7 pre-run: H/D register not set or zero, H and D not equal to the spindle tool (shop rules; F10 detected), work offset Z0 with each H outside Z travel (F07 refused as a setup issue). The H value is not compared with the tool's length | | |
+| A13 | G43 without H; G49 / no length comp when moving | profile behaviour, flagged | runner: accepted silently (F09). Web app: a Z move without G43 or with H not equal to the tool is "cannot verify" (lexical check, main program without calls) | | |
+| A14 | Cutter compensation | modelled as the control does it, alarms reproduced | V6 models G41/G42 with Setting 40 and the start-up type from the machine file; the inside-arc interference alarm stops on line 18 of F11 (kind not yet `comp_interference`) | | |
 | A15 | Arcs outside XY, helices | modelled or "cannot verify" | V2 refuses non-XY arcs, which fails closed | | |
-| A16 | Motions outside the stock box | checked against fixtures and machine bodies (V4) | the height map sees only cells over the stock; fixtures not modelled (F02, F03, F06) | | |
+| A16 | Motions outside the stock box | checked against fixtures and machine bodies (V4) | the height map sees only cells over the stock. The job file carries the fixtures (V7) and the web app lists them, but nothing checks them yet (F02, F03, F06, F18); the web app's "verified" says so in its assumptions | | |
 | A17 | Non-flute contact (shank, holder profile, spindle nose) | V4 contact with the real geometry | holder as one cylinder only; no shank or nose check (F05, F06) | | |
-| A18 | Axis travel in machine coordinates | V4 with V7 offsets | not checked (F07, F08) | | |
-| A19 | Work coordinate changes G10, G52, G92, G54.1/G154, G51, G68 | modelled or "cannot verify" | rejected as unsupported except G54-G59 | | |
-| A20 | Inch/metric G20/G21 against the control setting | compared with the profile | G20 accepted and scaled silently (F17) | | |
+| A18 | Axis travel in machine coordinates | V4 with V7 offsets | V7 pre-run checks every work offset's X/Y and the gauge line at program Z0 for each H used (F07, F08 refused as setup issues); travel during motion not checked (V4) | | |
+| A19 | Work coordinate changes G10, G52, G92, G54.1/G154, G51, G68 | modelled or "cannot verify" | rejected as unsupported except G54-G59; V7 pre-run marks G10 and G154 without P "cannot verify". Web app: a motion in any work offset other than the job's `setup_wcs` is "cannot verify" | | |
+| A20 | Inch/metric G20/G21 against the control setting | compared with the profile | power-up units come from the machine file (inch: "cannot verify"); G20 in the program is still accepted and scaled silently (F17) | | |
 | A21 | Spindle stopped or reversed while cutting | flagged | not checked (F12) | | |
 | A22 | Feed rate zero or missing; F in G93/G95 | stops | G01 without feed stops (F13); G93/G95 rejected | | |
 | A23 | Program without M30/M02, or text after M30 | warning shown; text after the end not silently dropped | warning only; lines after M30 ignored | | |
 | A24 | Errors inside a check (library limits, resolution) | the whole result becomes "cannot verify", never a partial pass | V3 returns an error, so the runner reports `cannot_verify` | | |
-| A25 | Crash, out-of-memory, or timeout in the WebAssembly build | the UI shows "cannot verify", never a stale result | A4 | | |
-| A26 | Result screen | "verified" only with zero issues, zero "cannot verify", and blocks modelled = blocks in the file, both counts shown | A4 | | |
-| A27 | Height-map limits (cell size, bottom of stock) | stated in the result; no false "verified" from resolution | V2 counts a cell at the stock bottom as material (F18 artifact) | | |
+| A25 | Crash, out-of-memory, or timeout in the WebAssembly build | the UI shows "cannot verify", never a stale result | A4: the engine is built with wasm exception handling, so an exception becomes "cannot verify"; an abort is reported by the worker as "cannot verify"; results of superseded runs are dropped; a result with another API version is refused | | |
+| A26 | Result screen | "verified" only with zero issues, zero "cannot verify", and blocks modelled = blocks in the file, both counts shown | A4: "verified" needs zero pre-run issues (any pre-run error is "cannot verify"), zero simulation issues, and every motion accounted for; counts not yet shown on screen | | |
+| A27 | Height-map limits (cell size, bottom of stock) | stated in the result; no false "verified" from resolution | cell size (0.5 mm) stated in the web app's assumptions; the stock-bottom artifact is fixed in V2 | | |
+| A28 | Machine data that is not measured | every run "cannot verify" until each value is measured and reviewed | V7 `placeholders` give one `placeholder_data` issue each; the web app shows the list and "cannot verify" for the shop Haas file | | |
+| A29 | Machine bodies from STL files | loaded and checked, or "cannot verify" | the web app has no STL reader yet: any STL body is "cannot verify" | | |
 
 ## 6. Determinism across browsers (G5)
 

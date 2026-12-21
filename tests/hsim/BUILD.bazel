@@ -8,7 +8,6 @@ filegroup(
     srcs = ["manifest.json"] + glob([
         "faults/*.nc",
         "clean/*.nc",
-        "setups/*.json",
     ]),
 )
 
@@ -25,6 +24,7 @@ cc_library(
     ],
     deps = [
         "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/setup",
         "//engine/sim/verify:posted_program_check",
         "//engine/stock/heightmap:heightmap_stock",
         "//engine/types",
@@ -34,7 +34,10 @@ cc_library(
 cc_test(
     name = "fault_set_test",
     srcs = ["fault_set_test.cc"],
-    data = [":assets"],
+    data = [
+        ":assets",
+        "//fixtures/hsim:files",
+    ],
     deps = [
         ":fault_set",
         "//engine/testing",

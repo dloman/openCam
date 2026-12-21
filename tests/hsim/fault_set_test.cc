@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 //
-// hsim release-gate runner (task V9). Loads tests/hsim/manifest.json and:
+// hsim release-gate runner (task V9). Loads tests/hsim/manifest.json (with the V7 machine and job
+// files it names) and:
 // - checks the manifest covers every fault class V9 names and every case is well formed;
 // - runs every *available* fault case (all cards in `needs` are linked here) and fails unless the
 //   expected issue is reported on the expected line;
@@ -10,6 +11,7 @@
 // - fails if any clean program reports an issue;
 // - checks that results are identical when run twice.
 // A pending case never counts as a pass: the V9 gate needs zero pending cases.
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -65,11 +67,11 @@ CAM_TEST(HsimFaultSet, EverySetupLoads) {
   const Manifest* m = manifest();
   CAM_ASSERT(m != nullptr);
   for (const auto& c : m->faults) {
-    auto s = loadSetupForCase(&readWorkspaceFile, c);
+    auto s = loadSetupForCase(&readWorkspaceFile, *m, c);
     if (!s.ok()) fail(c.id + ": " + s.error().message);
   }
   for (const auto& c : m->clean) {
-    auto s = loadSetup(&readWorkspaceFile, c.setup);
+    auto s = loadSetup(&readWorkspaceFile, m->machine, c.job);
     if (!s.ok()) fail(c.id + ": " + s.error().message);
   }
 }
@@ -81,7 +83,7 @@ CAM_TEST(HsimFaultSet, AvailableFaultsAreDetectedOnTheirLine) {
   for (const auto& c : m->faults) {
     if (!c.available()) continue;
     ++available;
-    auto setup = loadSetupForCase(&readWorkspaceFile, c);
+    auto setup = loadSetupForCase(&readWorkspaceFile, *m, c);
     if (!setup.ok()) { fail(c.id + ": " + setup.error().message); continue; }
     const auto findings = runToday(c.programText, setup.value());
     if (matches(findings, c.expect)) {
@@ -106,7 +108,7 @@ CAM_TEST(HsimFaultSet, PendingFaultsAreListedAndStillFailClosedWhereStated) {
   for (const auto& c : m->faults) {
     if (c.available()) continue;
     ++pending;
-    auto setup = loadSetupForCase(&readWorkspaceFile, c);
+    auto setup = loadSetupForCase(&readWorkspaceFile, *m, c);
     if (!setup.ok()) { fail(c.id + ": " + setup.error().message); continue; }
     const auto findings = runToday(c.programText, setup.value());
     std::string today;
@@ -131,7 +133,7 @@ CAM_TEST(HsimFaultSet, CleanProgramsReportNoIssues) {
   const Manifest* m = manifest();
   CAM_ASSERT(m != nullptr);
   for (const auto& c : m->clean) {
-    auto setup = loadSetup(&readWorkspaceFile, c.setup);
+    auto setup = loadSetup(&readWorkspaceFile, m->machine, c.job);
     if (!setup.ok()) { fail(c.id + ": " + setup.error().message); continue; }
     const auto findings = runToday(c.programText, setup.value());
     std::printf("  CLEAN    %s %-44s %s\n", c.id.c_str(), c.title.c_str(), describe(findings).c_str());
@@ -143,10 +145,32 @@ CAM_TEST(HsimFaultSet, ResultsAreDeterministic) {
   const Manifest* m = manifest();
   CAM_ASSERT(m != nullptr);
   for (const auto& c : m->faults) {
-    auto setup = loadSetupForCase(&readWorkspaceFile, c);
+    auto setup = loadSetupForCase(&readWorkspaceFile, *m, c);
     if (!setup.ok()) continue;  // reported by EverySetupLoads
     if (!(runToday(c.programText, setup.value()) == runToday(c.programText, setup.value())))
       fail(c.id + ": findings differ between two runs");
+  }
+}
+
+CAM_TEST(HsimFaultSet, OverridesEditTheParsedJobAndAliasesAreTodayKinds) {
+  const Manifest* m = manifest();
+  CAM_ASSERT(m != nullptr);
+  for (const auto& c : m->faults) {
+    if (c.id != "F07" && c.id != "F08") continue;
+    auto base = loadSetup(&readWorkspaceFile, m->machine, c.job);
+    auto edited = loadSetupForCase(&readWorkspaceFile, *m, c);
+    CAM_ASSERT(base.ok() && edited.ok());
+    if (c.id == "F07") {
+      CAM_EXPECT_NEAR(edited.value().job.lengthOffsets.at(1).geometry, 950.0, 0.0);
+      CAM_EXPECT_NEAR(base.value().job.lengthOffsets.at(1).geometry, 95.0, 0.0);
+    } else {
+      CAM_EXPECT_NEAR(edited.value().job.workOffsets.at(0).value.x, -850.0, 0.0);
+      CAM_EXPECT_NEAR(base.value().job.workOffsets.at(0).value.x, -350.0, 0.0);
+    }
+  }
+  for (const auto& [from, to] : kKindAliases) {
+    CAM_EXPECT(std::find(kFutureKinds.begin(), kFutureKinds.end(), from) != kFutureKinds.end());
+    CAM_EXPECT(std::find(kTodayKinds.begin(), kTodayKinds.end(), to) != kTodayKinds.end());
   }
 }
 

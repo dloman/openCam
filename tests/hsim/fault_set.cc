@@ -3,17 +3,21 @@
 #include "tests/hsim/fault_set.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdlib>
 #include <set>
 #include <tuple>
 
+#include "engine/sim/interp/gcode_interpreter.h"
+#include "engine/sim/setup/hsim_setup.h"
 #include "engine/sim/verify/posted_program_check.h"
 #include "engine/stock/heightmap/heightmap_stock.h"
-#include "engine/types/units.h"
 
 namespace cam::hsim {
 namespace {
+
+namespace su = ::cam::sim::setup;
 
 constexpr const char* kBase = "tests/hsim/";
 constexpr double kStockResolution = 0.5;  // mm, height-map cell size for every case
@@ -60,20 +64,6 @@ Result<std::array<double, 3>> vec3(const Json& v, const std::string& where) {
   return out;
 }
 
-Result<Box3> box(const Json& o, const std::string& where) {
-  const Json* lo = o.find("min");
-  const Json* hi = o.find("max");
-  if (!lo || !hi) return bad(where, "box needs 'min' and 'max'");
-  auto a = vec3(*lo, where + ".min");
-  if (!a.ok()) return a.error();
-  auto b = vec3(*hi, where + ".max");
-  if (!b.ok()) return b.error();
-  Box3 out{{a.value()[0], a.value()[1], a.value()[2]}, {b.value()[0], b.value()[1], b.value()[2]}};
-  if (!(out.min.x < out.max.x && out.min.y < out.max.y && out.min.z < out.max.z))
-    return bad(where, "box min must be below max on every axis");
-  return out;
-}
-
 Result<int> intKey(const std::string& key, const std::string& where) {
   int v = 0;
   auto [p, ec] = std::from_chars(key.data(), key.data() + key.size(), v);
@@ -81,115 +71,16 @@ Result<int> intKey(const std::string& key, const std::string& where) {
   return v;
 }
 
-Status registers(const Json& o, std::map<int, double>& out, const std::string& where) {
-  if (!o.isObject()) return bad(where, "expected an object of register -> value");
-  for (const auto& [k, v] : o.members) {
-    auto n = intKey(k, where);
-    if (!n.ok()) return n.error();
-    if (!v.isNumber()) return bad(where, "register " + k + " must be a number");
-    out[n.value()] = v.number;
-  }
-  return Status::Ok();
-}
-
-Status workOffsets(const Json& o, std::map<std::string, std::array<double, 3>>& out, const std::string& where) {
-  if (!o.isObject()) return bad(where, "expected an object of offset -> [x, y, z]");
-  for (const auto& [k, v] : o.members) {
-    auto p = vec3(v, where + "." + k);
-    if (!p.ok()) return p.error();
-    out[k] = p.value();
-  }
-  return Status::Ok();
-}
-
-Result<CutterShape> shapeOf(const std::string& s, const std::string& where) {
-  static const std::map<std::string, CutterShape> kShapes = {
-      {"flat", CutterShape::kFlat},        {"ball", CutterShape::kBall},
-      {"bull", CutterShape::kBull},        {"chamfer", CutterShape::kChamfer},
-      {"spot_drill", CutterShape::kSpotDrill}, {"drill", CutterShape::kDrill},
-      {"tap", CutterShape::kTap},          {"thread_mill", CutterShape::kThreadMill},
-      {"face_mill", CutterShape::kFaceMill}};
-  auto it = kShapes.find(s);
-  if (it == kShapes.end()) return bad(where, "unknown cutter shape '" + s + "'");
-  return it->second;
-}
-
-Result<SetupTool> tool(const Json& o, const std::string& where) {
-  if (auto st = onlyKeys(o, {"t", "h", "d", "description", "cutter", "stickOut", "gaugeLength", "holder"}, where); !st.ok())
-    return st.error();
-  SetupTool out;
-  auto t = num(o, "t", where), h = num(o, "h", where), d = num(o, "d", where);
-  if (!t.ok()) return t.error();
-  if (!h.ok()) return h.error();
-  if (!d.ok()) return d.error();
-  out.t = static_cast<int>(t.value());
-  out.h = static_cast<int>(h.value());
-  out.d = static_cast<int>(d.value());
-  auto desc = str(o, "description", where, false);
-  if (!desc.ok()) return desc.error();
-  out.description = desc.value();
-
-  const Json* c = o.find("cutter");
-  if (!c) return bad(where, "missing 'cutter'");
-  const std::string cw = where + ".cutter";
-  if (auto st = onlyKeys(*c, {"shape", "diameter", "fluteLength", "shankDiameter", "overallLength", "cornerRadius",
-                              "tipAngleDeg", "tipDiameter"}, cw);
-      !st.ok())
-    return st.error();
-  auto shape = str(*c, "shape", cw);
-  if (!shape.ok()) return shape.error();
-  auto sh = shapeOf(shape.value(), cw);
-  if (!sh.ok()) return sh.error();
-  Cutter& cut = out.assembly.cutter;
-  cut.shape = sh.value();
-  auto dia = num(*c, "diameter", cw), flute = num(*c, "fluteLength", cw), shank = num(*c, "shankDiameter", cw),
-       overall = num(*c, "overallLength", cw);
-  if (!dia.ok()) return dia.error();
-  if (!flute.ok()) return bad(cw, "fluteLength is required: non-flute contact depends on it");
-  if (!shank.ok()) return shank.error();
-  if (!overall.ok()) return overall.error();
-  cut.diameter = dia.value();
-  cut.fluteLength = flute.value();
-  cut.shankDiameter = shank.value();
-  cut.overallLength = overall.value();
-  if (const Json* v = c->find("cornerRadius"); v && v->isNumber()) cut.cornerRadius = v->number;
-  if (const Json* v = c->find("tipDiameter"); v && v->isNumber()) cut.tipDiameter = v->number;
-  if (const Json* v = c->find("tipAngleDeg"); v && v->isNumber()) cut.tipAngle = degToRad(v->number);
-  if (cut.diameter <= 0.0 || cut.fluteLength <= 0.0) return bad(cw, "diameter and fluteLength must be > 0");
-
-  auto stick = num(o, "stickOut", where), gauge = num(o, "gaugeLength", where);
-  if (!stick.ok()) return stick.error();
-  if (!gauge.ok()) return gauge.error();
-  out.assembly.stickOut = stick.value();
-  out.assembly.gaugeLength = gauge.value();
-  if (out.assembly.stickOut <= 0.0 || out.assembly.gaugeLength <= out.assembly.stickOut)
-    return bad(where, "need 0 < stickOut < gaugeLength");
-
-  const Json* hold = o.find("holder");
-  if (!hold) return bad(where, "missing 'holder'");
-  const std::string hw = where + ".holder";
-  if (auto st = onlyKeys(*hold, {"name", "profile"}, hw); !st.ok()) return st.error();
-  auto hn = str(*hold, "name", hw);
-  if (!hn.ok()) return hn.error();
-  out.assembly.holder.name = hn.value();
-  const Json* prof = hold->find("profile");
-  if (!prof || !prof->isArray() || prof->elements.empty()) return bad(hw, "missing 'profile'");
-  for (const Json& p : prof->elements) {
-    if (!p.isArray() || p.elements.size() != 2 || !p.elements[0].isNumber() || !p.elements[1].isNumber())
-      return bad(hw, "profile points are [radius, distance below gauge line]");
-    out.assembly.holder.profile.push_back({p.elements[0].number, p.elements[1].number});
-  }
-  return out;
-}
-
-Result<Expectation> expectation(const Json& o, const std::string& where, const std::string& programText) {
+Result<Expectation> expectation(const Json& o, const std::string& where, const std::string& programText,
+                                bool allowSetupLine) {
   if (auto st = onlyKeys(o, {"kind", "line", "lineText", "messageContains", "bodies", "axis"}, where); !st.ok())
     return st.error();
   Expectation e;
   auto kind = str(o, "kind", where);
   if (!kind.ok()) return kind.error();
   e.kind = kind.value();
-  if (!contains(kAllKinds, e.kind)) return bad(where, "unknown issue kind '" + e.kind + "'");
+  if (!contains(kTodayKinds, e.kind) && !contains(kFutureKinds, e.kind))
+    return bad(where, "unknown issue kind '" + e.kind + "'");
   auto line = num(o, "line", where);
   if (!line.ok()) return line.error();
   e.line = static_cast<int>(line.value());
@@ -206,6 +97,11 @@ Result<Expectation> expectation(const Json& o, const std::string& where, const s
       if (!s.isString()) return bad(where, "'bodies' must hold strings");
       e.bodies.push_back(s.string);
     }
+  }
+  // Line 0: a setup issue, allowed only where the caller says so (in `today`), without lineText.
+  if (e.line == 0 && allowSetupLine) {
+    if (!e.lineText.empty()) return bad(where, "line 0 (a setup issue) cannot have 'lineText'");
+    return e;
   }
   // The stated line must exist and hold lineText, so edits that shift lines are caught.
   int n = 1;
@@ -231,11 +127,16 @@ Status cards(const Json& o, FaultCase& c, const std::string& where) {
   const Json* needs = o.find("needs");
   if (!needs || !needs->isArray() || needs->elements.empty()) return bad(where, "missing 'needs'");
   for (const Json& n : needs->elements) {
-    if (!n.isString() || !contains(kKnownCards, n.string)) return bad(where, "unknown card in 'needs'");
+    if (!n.isString() || !(contains(kKnownCards, n.string) || contains(kKnownCardParts, n.string)))
+      return bad(where, "unknown card in 'needs'");
     c.needs.push_back(n.string);
   }
   if (!contains(kKnownCards, c.detectedBy)) return bad(where, "unknown card '" + c.detectedBy + "'");
-  if (!contains(c.needs, c.detectedBy)) return bad(where, "'needs' must include 'detectedBy'");
+  // detectedBy must be needed, as the whole card or as one of its parts ("V6" for "V6.subprograms").
+  const bool needed = std::any_of(c.needs.begin(), c.needs.end(), [&](const std::string& n) {
+    return n == c.detectedBy || n.rfind(c.detectedBy + ".", 0) == 0;
+  });
+  if (!needed) return bad(where, "'needs' must include 'detectedBy' (or a part of it)");
   return Status::Ok();
 }
 
@@ -256,12 +157,15 @@ Result<Manifest> loadManifest(const FileReader& readFile) {
   auto doc = parseJson(text);
   if (!doc.ok()) return doc.error();
   const Json& root = doc.value();
-  if (auto st = onlyKeys(root, {"schema", "note", "faults", "clean"}, "manifest"); !st.ok()) return st.error();
+  if (auto st = onlyKeys(root, {"schema", "note", "machine", "faults", "clean"}, "manifest"); !st.ok()) return st.error();
   auto schema = str(root, "schema", "manifest");
   if (!schema.ok()) return schema.error();
-  if (schema.value() != "hsim.faults/0-provisional") return bad("manifest", "unknown schema '" + schema.value() + "'");
+  if (schema.value() != "hsim.faults/1") return bad("manifest", "unknown schema '" + schema.value() + "'");
 
   Manifest m;
+  auto machine = str(root, "machine", "manifest");
+  if (!machine.ok()) return machine.error();
+  m.machine = machine.value();
   std::set<std::string> ids;
   const Json* faults = root.find("faults");
   if (!faults || !faults->isArray()) return bad("manifest", "missing 'faults'");
@@ -272,32 +176,32 @@ Result<Manifest> loadManifest(const FileReader& readFile) {
     c.id = id.value();
     const std::string where = "manifest " + c.id;
     if (!ids.insert(c.id).second) return bad(where, "duplicate id");
-    if (auto st = onlyKeys(f, {"id", "fault", "title", "program", "setup", "overrides", "expect", "detectedBy", "needs",
+    if (auto st = onlyKeys(f, {"id", "fault", "title", "program", "job", "overrides", "expect", "detectedBy", "needs",
                                "today", "notes"}, where);
         !st.ok())
       return st.error();
     auto fault = str(f, "fault", where), title = str(f, "title", where), prog = str(f, "program", where),
-         setup = str(f, "setup", where), notes = str(f, "notes", where, false);
-    for (auto* r : {&fault, &title, &prog, &setup, &notes})
+         job = str(f, "job", where), notes = str(f, "notes", where, false);
+    for (auto* r : {&fault, &title, &prog, &job, &notes})
       if (!r->ok()) return r->error();
     c.fault = fault.value();
     c.title = title.value();
     c.program = prog.value();
-    c.setup = setup.value();
+    c.job = job.value();
     c.notes = notes.value();
     c.programText = readFile(kBase + c.program);
     if (c.programText.empty()) return bad(where, "cannot read program " + c.program);
     if (auto st = cards(f, c, where); !st.ok()) return st.error();
     const Json* ex = f.find("expect");
     if (!ex) return bad(where, "missing 'expect'");
-    auto e = expectation(*ex, where + ".expect", c.programText);
+    auto e = expectation(*ex, where + ".expect", c.programText, false);
     if (!e.ok()) return e.error();
     c.expect = e.value();
-    if (c.available() && !contains(kTodayKinds, c.expect.kind))
+    if (c.available() && !contains(kTodayKinds, c.expect.kind) && !kKindAliases.count(c.expect.kind))
       return bad(where, "available case expects '" + c.expect.kind + "', which today's pipeline cannot report");
     if (const Json* t = f.find("today")) {
       if (c.available()) return bad(where, "'today' is only for pending cases");
-      auto te = expectation(*t, where + ".today", c.programText);
+      auto te = expectation(*t, where + ".today", c.programText, true);
       if (!te.ok()) return te.error();
       if (!contains(kTodayKinds, te.value().kind)) return bad(where, "'today' must use a kind today's pipeline reports");
       c.today = te.value();
@@ -319,13 +223,13 @@ Result<Manifest> loadManifest(const FileReader& readFile) {
     c.id = id.value();
     const std::string where = "manifest " + c.id;
     if (!ids.insert(c.id).second) return bad(where, "duplicate id");
-    if (auto st = onlyKeys(f, {"id", "title", "program", "setup"}, where); !st.ok()) return st.error();
-    auto title = str(f, "title", where), prog = str(f, "program", where), setup = str(f, "setup", where);
-    for (auto* r : {&title, &prog, &setup})
+    if (auto st = onlyKeys(f, {"id", "title", "program", "job"}, where); !st.ok()) return st.error();
+    auto title = str(f, "title", where), prog = str(f, "program", where), job = str(f, "job", where);
+    for (auto* r : {&title, &prog, &job})
       if (!r->ok()) return r->error();
     c.title = title.value();
     c.program = prog.value();
-    c.setup = setup.value();
+    c.job = job.value();
     c.programText = readFile(kBase + c.program);
     if (c.programText.empty()) return bad(where, "cannot read program " + c.program);
     m.clean.push_back(std::move(c));
@@ -333,156 +237,101 @@ Result<Manifest> loadManifest(const FileReader& readFile) {
   return m;
 }
 
-Result<Setup> loadSetup(const FileReader& readFile, const std::string& relativePath) {
-  const std::string where = relativePath;
-  const std::string text = readFile(kBase + relativePath);
-  if (text.empty()) return makeError(ErrorCode::kNotFound, "cannot read setup " + relativePath);
-  auto doc = parseJson(text);
-  if (!doc.ok()) return makeError(ErrorCode::kParse, where + ": " + doc.error().message);
-  const Json& r = doc.value();
-  if (auto st = onlyKeys(r, {"schema", "description", "units", "machine", "workOffsets", "lengthOffsets",
-                             "diameterOffsets", "stock", "fixtures", "tools"}, where);
-      !st.ok())
-    return st.error();
-  Setup s;
-  s.path = relativePath;
-  auto schema = str(r, "schema", where), desc = str(r, "description", where, false), units = str(r, "units", where);
-  for (auto* v : {&schema, &desc, &units})
-    if (!v->ok()) return v->error();
-  if (schema.value() != "hsim.setup/0-provisional") return bad(where, "unknown schema '" + schema.value() + "'");
-  if (units.value() != "mm") return bad(where, "setup units must be \"mm\"");
-  s.description = desc.value();
-  s.units = units.value();
-
-  const Json* mach = r.find("machine");
-  if (!mach) return bad(where, "missing 'machine'");
-  if (auto st = onlyKeys(*mach, {"name", "travel", "spindleNose", "control"}, where + ".machine"); !st.ok())
-    return st.error();
-  const Json* travel = mach->find("travel");
-  if (!travel) return bad(where, "missing machine.travel");
-  auto tb = box(*travel, where + ".machine.travel");
-  if (!tb.ok()) return tb.error();
-  s.travel = tb.value();
-  const Json* nose = mach->find("spindleNose");
-  if (!nose) return bad(where, "missing machine.spindleNose");
-  auto nd = num(*nose, "diameter", where + ".machine.spindleNose"), nl = num(*nose, "length", where + ".machine.spindleNose");
-  if (!nd.ok()) return nd.error();
-  if (!nl.ok()) return nl.error();
-  s.spindleNoseDiameter = nd.value();
-  s.spindleNoseLength = nl.value();
-  const Json* ctl = mach->find("control");
-  if (!ctl) return bad(where, "missing machine.control");
-  const std::string cw = where + ".machine.control";
-  if (auto st = onlyKeys(*ctl, {"units", "diameterOffsets", "peckClearance", "chipBreakRetract"}, cw); !st.ok())
-    return st.error();
-  auto cu = str(*ctl, "units", cw), dm = str(*ctl, "diameterOffsets", cw);
-  auto pc = num(*ctl, "peckClearance", cw), cb = num(*ctl, "chipBreakRetract", cw);
-  if (!cu.ok()) return cu.error();
-  if (!dm.ok()) return dm.error();
-  if (!pc.ok()) return pc.error();
-  if (!cb.ok()) return cb.error();
-  if (cu.value() != "mm" && cu.value() != "inch") return bad(cw, "units must be \"mm\" or \"inch\"");
-  if (dm.value() != "diameter" && dm.value() != "radius") return bad(cw, "diameterOffsets must be \"diameter\" or \"radius\"");
-  s.diameterOffsetMode = dm.value();
-  s.control.peckClearance = pc.value();
-  s.control.chipBreakRetract = cb.value();
-
-  if (const Json* w = r.find("workOffsets"); !w) return bad(where, "missing 'workOffsets'");
-  else if (auto st = workOffsets(*w, s.workOffsets, where + ".workOffsets"); !st.ok()) return st.error();
-  if (const Json* l = r.find("lengthOffsets"); !l) return bad(where, "missing 'lengthOffsets'");
-  else if (auto st = registers(*l, s.lengthOffsets, where + ".lengthOffsets"); !st.ok()) return st.error();
-  if (const Json* d = r.find("diameterOffsets"); !d) return bad(where, "missing 'diameterOffsets'");
-  else if (auto st = registers(*d, s.diameterOffsets, where + ".diameterOffsets"); !st.ok()) return st.error();
-
-  const Json* stock = r.find("stock");
-  if (!stock) return bad(where, "missing 'stock'");
-  if (auto st = onlyKeys(*stock, {"min", "max"}, where + ".stock"); !st.ok()) return st.error();
-  auto sb = box(*stock, where + ".stock");
-  if (!sb.ok()) return sb.error();
-  s.stock = sb.value();
-
-  const Json* fixtures = r.find("fixtures");
-  if (!fixtures || !fixtures->isArray()) return bad(where, "missing 'fixtures'");
-  static const std::vector<std::string> kFixtureKinds = {"vise_jaw", "vise_body", "parallel", "clamp", "plate", "table"};
-  for (const Json& f : fixtures->elements) {
-    const std::string fw = where + ".fixtures";
-    if (auto st = onlyKeys(f, {"name", "kind", "min", "max"}, fw); !st.ok()) return st.error();
-    SetupFixture fx;
-    auto n = str(f, "name", fw), k = str(f, "kind", fw);
-    if (!n.ok()) return n.error();
-    if (!k.ok()) return k.error();
-    if (!contains(kFixtureKinds, k.value())) return bad(fw, "unknown fixture kind '" + k.value() + "'");
-    auto b = box(f, fw + "." + n.value());
-    if (!b.ok()) return b.error();
-    fx.name = n.value();
-    fx.kind = k.value();
-    fx.box = b.value();
-    s.fixtures.push_back(fx);
-  }
-
-  const Json* tools = r.find("tools");
-  if (!tools || !tools->isArray()) return bad(where, "missing 'tools'");
-  std::set<int> numbers;
-  for (const Json& t : tools->elements) {
-    auto st = tool(t, where + ".tools");
-    if (!st.ok()) return st.error();
-    if (!numbers.insert(st.value().t).second) return bad(where, "tool T" + std::to_string(st.value().t) + " listed twice");
-    s.tools.push_back(st.value());
-  }
-  return s;
+Result<su::Setup> loadSetup(const FileReader& readFile, const std::string& machinePath, const std::string& jobPath) {
+  const std::string machineText = readFile(machinePath);
+  if (machineText.empty()) return makeError(ErrorCode::kNotFound, "cannot read machine file " + machinePath);
+  const std::string jobText = readFile(jobPath);
+  if (jobText.empty()) return makeError(ErrorCode::kNotFound, "cannot read job file " + jobPath);
+  auto machine = su::parseMachineFile(machineText);
+  if (!machine.ok()) return makeError(machine.error().code, machinePath + ": " + machine.error().message);
+  auto job = su::parseJobFile(jobText);
+  if (!job.ok()) return makeError(job.error().code, jobPath + ": " + job.error().message);
+  return su::Setup{std::move(machine).value(), std::move(job).value()};
 }
 
-Result<Setup> loadSetupForCase(const FileReader& readFile, const FaultCase& c) {
-  auto s = loadSetup(readFile, c.setup);
+Result<su::Setup> loadSetupForCase(const FileReader& readFile, const Manifest& m, const FaultCase& c) {
+  auto s = loadSetup(readFile, m.machine, c.job);
   if (!s.ok()) return s.error();
-  Setup out = s.value();
+  su::Setup out = std::move(s).value();
   const std::string where = "manifest " + c.id + ".overrides";
   if (const Json* w = c.overrides.find("workOffsets")) {
-    for (const auto& [k, v] : w->members)
-      if (!out.workOffsets.count(k)) return bad(where, "override of " + k + ", which the setup does not define");
-    if (auto st = workOffsets(*w, out.workOffsets, where); !st.ok()) return st.error();
+    if (!w->isObject()) return bad(where, "workOffsets must be an object of code -> [x, y, z]");
+    for (const auto& [code, v] : w->members) {
+      auto it = std::find_if(out.job.workOffsets.begin(), out.job.workOffsets.end(),
+                             [&](const su::WorkOffset& o) { return o.code == code; });
+      if (it == out.job.workOffsets.end()) return bad(where, "override of " + code + ", which the job does not define");
+      auto p = vec3(v, where + "." + code);
+      if (!p.ok()) return p.error();
+      it->value = {p.value()[0], p.value()[1], p.value()[2]};
+    }
   }
   for (const char* key : {"lengthOffsets", "diameterOffsets"}) {
-    if (const Json* r = c.overrides.find(key)) {
-      std::map<int, double> extra;
-      if (auto st = registers(*r, extra, where); !st.ok()) return st.error();
-      auto& target = std::string(key) == "lengthOffsets" ? out.lengthOffsets : out.diameterOffsets;
-      for (const auto& [reg, value] : extra) {
-        if (!target.count(reg)) return bad(where, "override of register " + std::to_string(reg) + ", which the setup does not define");
-        target[reg] = value;
-      }
+    const Json* r = c.overrides.find(key);
+    if (!r) continue;
+    if (!r->isObject()) return bad(where, std::string(key) + " must be an object of register -> value");
+    auto& table = std::string(key) == "lengthOffsets" ? out.job.lengthOffsets : out.job.diameterOffsets;
+    for (const auto& [k, v] : r->members) {
+      auto n = intKey(k, where);
+      if (!n.ok()) return n.error();
+      if (!v.isNumber()) return bad(where, "register " + k + " must be a number");
+      auto it = table.find(n.value());
+      if (it == table.end()) return bad(where, "override of register " + k + ", which the job does not define");
+      it->second.geometry = v.number;  // as typed on the offset page; wear kept
     }
   }
   return out;
 }
 
-std::vector<Finding> runToday(std::string_view program, const Setup& setup) {
+std::vector<Finding> runToday(std::string_view program, const su::Setup& setup) {
   std::vector<Finding> out;
   auto lineOf = [](const std::string& msg) {
-    // Interpreter and check errors start with "line N: ".
+    // Interpreter and check errors in the main program start with "line N: ".
     if (msg.rfind("line ", 0) != 0) return 0;
     return std::atoi(msg.c_str() + 5);
   };
-  auto interp = sim::interpret(program, setup.control);
-  if (!interp.ok()) {
-    out.push_back({"program_error", lineOf(interp.error().message), interp.error().message});
+  auto finish = [&out]() {
+    std::stable_sort(out.begin(), out.end(), [](const Finding& a, const Finding& b) {
+      return std::tie(a.line, a.kind) < std::tie(b.line, b.kind);
+    });
     return out;
+  };
+
+  // V7 pre-run checks. The fault and clean programs call no subprograms from the job.
+  const su::ProgramUsage usage = su::scanProgramUsage(program, "", setup.machine.profile.blockDelete);
+  for (const su::Issue& i : su::prerunCheck(setup, usage)) out.push_back({su::issueKindName(i.kind), i.line, i.message});
+
+  // V1/V6 interpreter with the V7 simulation inputs.
+  auto inputs = su::buildSimulationInputs(setup, {});
+  if (!inputs.ok()) {
+    out.push_back({"cannot_verify", 0, "simulation inputs: " + inputs.error().message});
+    return finish();
+  }
+  const sim::InterpOptions& options = inputs.value().options;
+  auto interp = sim::interpret(program, options);
+  if (!interp.ok()) {
+    const std::string& msg = interp.error().message;
+    // The interpreter's message for an M98 whose program the job does not supply (V6).
+    const bool notSupplied = msg.find(": M98: program O") != std::string::npos &&
+                             msg.find(" was not supplied with the job") != std::string::npos;
+    out.push_back({notSupplied ? "subprogram_not_found" : "program_error", lineOf(msg), msg});
+    return finish();
   }
   stock::HeightMapStock stockModel(kStockResolution);
-  auto base = stockModel.createBox(setup.stock);
+  auto base = stockModel.createBox(setup.job.stock);
   if (!base.ok()) {
     out.push_back({"cannot_verify", 0, "stock: " + base.error().message});
-    return out;
+    return finish();
   }
-  const sim::ToolLookup lookup = [&setup](int t) -> std::optional<ToolAssembly> {
-    for (const SetupTool& st : setup.tools)
-      if (st.t == t) return st.assembly;
-    return std::nullopt;
+  const std::map<int, ToolAssembly>& assemblies = inputs.value().assemblies;
+  const sim::ToolLookup lookup = [&assemblies](int t) -> std::optional<ToolAssembly> {
+    auto it = assemblies.find(t);
+    if (it == assemblies.end()) return std::nullopt;
+    return it->second;
   };
-  auto check = sim::checkPostedProgram(program, stockModel, base.value(), lookup, setup.control);
+  auto check = sim::checkPostedProgram(program, stockModel, base.value(), lookup, options);
   if (!check.ok()) {
     out.push_back({"cannot_verify", lineOf(check.error().message), check.error().message});
-    return out;
+    return finish();
   }
   for (const sim::ProgramIssue& i : check.value().issues) {
     std::string kind;
@@ -494,15 +343,13 @@ std::vector<Finding> runToday(std::string_view program, const Setup& setup) {
     }
     out.push_back({kind, i.line, i.message});
   }
-  std::stable_sort(out.begin(), out.end(), [](const Finding& a, const Finding& b) {
-    return std::tie(a.line, a.kind) < std::tie(b.line, b.kind);
-  });
-  return out;
+  return finish();
 }
 
 bool matches(const std::vector<Finding>& findings, const Expectation& e) {
+  auto alias = kKindAliases.find(e.kind);
   for (const Finding& f : findings)
-    if (f.kind == e.kind && f.line == e.line &&
+    if ((f.kind == e.kind || (alias != kKindAliases.end() && f.kind == alias->second)) && f.line == e.line &&
         (e.messageContains.empty() || f.message.find(e.messageContains) != std::string::npos))
       return true;
   return false;
