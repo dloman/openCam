@@ -52,6 +52,10 @@ Vendored source (third_party/)
 Ported code (translated into this tree)
 ---------------------------------------
 
+* freecad-cam-heights
+    License: LGPL-2.1-or-later
+    Version: 9c2b215db1fd53729ce759051586c13718c8c50d
+    Derived from: FreeCAD src/Mod/CAM/Path/Op/Base.py (updateDepths, checkDepths), src/Mod/CAM/PathScripts/PathUtils.py (depth_params), src/Mod/CAM/Path/Base/SetupSheet.py (default height offsets), src/Mod/CAM/Path/Op/Profile.py (side offset sign) at commit 9c2b215
 * freecad-haas-post
     License: LGPL-2.1-or-later
     Version: 9c2b215db1fd53729ce759051586c13718c8c50d
