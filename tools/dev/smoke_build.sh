@@ -33,10 +33,11 @@ build types_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/types/types_t
 build cldata_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" engine/ports/cldata_test.cc
 build fakes_test "${TYPES[@]}" "${TESTING[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${FAKES[@]}" "${CONFORMANCE[@]}" engine/fakes/fakes_test.cc
 CODEC=(engine/cldata/json.cc engine/cldata/jsonl_codec.cc)
-INTERP=(engine/sim/interp/gcode_interpreter.cc)
+INTERP=(engine/sim/interp/cutter_comp.cc engine/sim/interp/gcode_interpreter.cc)
 HEIGHTMAP=(engine/stock/heightmap/heightmap_stock.cc)
 build jsonl_codec_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${CODEC[@]}" engine/cldata/jsonl_codec_test.cc
 build gcode_interpreter_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" engine/sim/interp/gcode_interpreter_test.cc
+build haas_dialect_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" engine/sim/interp/haas_dialect_test.cc
 build heightmap_stock_test "${TYPES[@]}" "${TESTING[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${HEIGHTMAP[@]}" engine/conformance/stock_model_conformance.cc engine/stock/heightmap/heightmap_stock_test.cc
 build posted_program_check_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" "${HEIGHTMAP[@]}" engine/sim/verify/posted_program_check.cc engine/sim/verify/posted_program_check_test.cc
 TOOLS=(engine/tools/json_doc.cc engine/tools/tool_library_file.cc engine/tools/importers.cc engine/tools/feeds.cc)
@@ -62,7 +63,7 @@ build cad_import_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/fakes/fa
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0
-for t in types_test cldata_test fakes_test fake_core_test cad_import_test heights_test jsonl_codec_test gcode_interpreter_test heightmap_stock_test posted_program_check_test tools_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
+for t in types_test cldata_test fakes_test fake_core_test cad_import_test heights_test jsonl_codec_test gcode_interpreter_test haas_dialect_test heightmap_stock_test posted_program_check_test tools_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
   echo "== $t"
   "$OUT/$t" | tail -1 || status=1
 done

@@ -2,6 +2,8 @@
 // Copyright (C) 2026 The cam contributors
 #include "engine/sim/interp/gcode_interpreter.h"
 
+#include "engine/sim/interp/cutter_comp.h"
+
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -10,6 +12,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <utility>
 
 namespace cam::sim {
 namespace {
@@ -29,9 +32,7 @@ struct Block {
   }
 };
 
-Error lineError(int line, const std::string& msg) {
-  return makeError(ErrorCode::kParse, "line " + std::to_string(line) + ": " + msg);
-}
+Error lineError(int line, const std::string& msg) { return detail::locatedError("", line, msg); }
 
 // Strip comments and parse words. Returns an empty Block for blank / comment-only lines.
 Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt, bool* skipped) {
@@ -54,7 +55,7 @@ Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt
     ++i;
   }
   Block b;
-  static const std::string kLetters = "GMNOTSFHDXYZIJKRQP";
+  static const std::string kLetters = "GMNOTSFHDLXYZIJKRQP";
   while (i < s.size()) {
     const char ch = static_cast<char>(std::toupper(static_cast<unsigned char>(s[i])));
     if (std::isspace(static_cast<unsigned char>(ch))) { ++i; continue; }
@@ -86,18 +87,33 @@ Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt
   return b;
 }
 
+// Program flow requested by a block (executed after the block's motion).
+struct Flow {
+  enum class Kind { kNone, kCallLocal, kCallExternal, kReturn } kind = Kind::kNone;
+  int target = 0;   // N label (M97) or program number (M98)
+  int repeat = 1;   // L
+};
+
+bool isInteger(double v) { return std::fabs(v - std::round(v)) < 1e-9 && std::fabs(v) < 1e9; }
+
 class Machine {
  public:
   explicit Machine(const InterpOptions& o) : opt_(o) {}
 
-  Status execute(const Block& b, int line, InterpResult& out) {
+  Status execute(const Block& b, const std::string& program, int line, InterpResult& out, Flow& flow) {
     line_ = line;
+    program_ = program;
     out_ = &out;
+    flow = Flow{};
     if (auto o = b.get('O')) out.programNumber = std::to_string(static_cast<long long>(*o));
+    const Plane planeBefore = plane_;
+    const double scaleBefore = scale_;
+    const std::string wcsBefore = wcs_;
 
     // 1. Modal G codes.
     std::optional<int> motionG;
-    bool home = false, dwell = false;
+    bool home = false, dwell = false, g40 = false;
+    int compRequest = 0;  // +1 G41, -1 G42
     for (double g : b.g) {
       const int gi = static_cast<int>(std::lround(g * 10));  // G code x10 (G43.4 -> 434)
       switch (gi) {
@@ -111,8 +127,9 @@ class Machine {
         case 200: scale_ = 25.4; break;
         case 210: scale_ = 1.0; break;
         case 280: home = true; break;
-        case 400: break;                                    // cutter comp off
-        case 410: case 420: return err("cutter compensation (G41/G42) is not supported");
+        case 400: g40 = true; break;                        // cutter comp off
+        case 410: compRequest = 1; break;
+        case 420: compRequest = -1; break;
         case 430: lengthComp_ = true; break;
         case 490: lengthComp_ = false; break;
         case 540: case 550: case 560: case 570: case 580: case 590:
@@ -126,6 +143,22 @@ class Machine {
       }
     }
 
+    if (g40 && compRequest) return err("G40 and G41/G42 in the same block");
+    if (comp_.active()) {
+      if (compRequest) return err("G41/G42 while cutter compensation is already active (cannot verify)");
+      if (plane_ != planeBefore) return err("plane change while cutter compensation is active");
+      if (scale_ != scaleBefore) return err("G20/G21 change while cutter compensation is active");
+      if (wcs_ != wcsBefore) return err("work offset change while cutter compensation is active");
+    }
+    if (auto d = b.get('D')) {
+      if (!isInteger(*d) || *d < 0) return err("D must be a non-negative integer");
+      const int dv = static_cast<int>(std::lround(*d));
+      if (comp_.active() && dv != compD_)
+        return err("D changed while cutter compensation is active (cannot verify)");
+      dRegister_ = dv;
+    }
+    if (b.get('L') && !hasM(b, 97) && !hasM(b, 98)) return err("L word without M97/M98 (cannot verify)");
+
     // 2. Feed, spindle, tool selection.
     if (auto f = b.get('F')) feed_ = *f * scale_;
     if (auto s = b.get('S')) rpm_ = *s;
@@ -136,11 +169,35 @@ class Machine {
       const int mi = static_cast<int>(std::lround(m));
       switch (mi) {
         case 0: case 1: break;
-        case 2: case 30: out.reachedEnd = true; break;
+        case 2: case 30:
+          if (comp_.active()) return err("program end with cutter compensation active (G40 missing)");
+          out.reachedEnd = true;
+          break;
         case 3: case 4: spindleOn_ = true; break;
         case 5: spindleOn_ = false; break;
-        case 6: tool_ = selectedTool_; break;
+        case 6:
+          if (comp_.active()) return err("tool change with cutter compensation active");
+          tool_ = selectedTool_;
+          break;
         case 8: case 9: break;
+        case 97: case 98: {
+          if (flow.kind != Flow::Kind::kNone) return err("more than one M97/M98/M99 in a block");
+          auto p = b.get('P');
+          if (!p || !isInteger(*p) || *p <= 0) return err("M" + std::to_string(mi) + " needs P<positive integer>");
+          const double l = b.get('L').value_or(1.0);
+          if (!isInteger(l) || l < 1) return err("L must be a positive integer");
+          if (dwell || (motionG && isCycle(*motionG)) || (isCycle(motion_) && (b.get('X') || b.get('Y') || b.get('Z'))))
+            return err("P word used by both a call and a dwell/cycle in the same block");
+          flow.kind = mi == 97 ? Flow::Kind::kCallLocal : Flow::Kind::kCallExternal;
+          flow.target = static_cast<int>(std::lround(*p));
+          flow.repeat = static_cast<int>(std::lround(l));
+          break;
+        }
+        case 99:
+          if (flow.kind != Flow::Kind::kNone) return err("more than one M97/M98/M99 in a block");
+          if (b.get('P')) return err("M99 P (return to a label) is not supported (cannot verify)");
+          flow.kind = Flow::Kind::kReturn;
+          break;
         default: return err("unsupported M code M" + fmt(m));
       }
     }
@@ -156,34 +213,123 @@ class Machine {
       }
     }
     const bool hasAxis = b.get('X') || b.get('Y') || b.get('Z');
-    if (home) return doHome(b);
+    const bool xyWords = b.get('X') || b.get('Y');
+    if (home) {
+      if (comp_.active() || compRequest) return err("G28 with cutter compensation active");
+      return doHome(b);
+    }
+    if (compRequest) {
+      if (!hasAxis || !xyWords || (motion_ != 0 && motion_ != 1))
+        return err("G41/G42 must be on a G0/G1 block with an XY move (start-up; not on an arc)");
+      if (auto st = armComp(compRequest); !st.ok()) return st;
+    }
+    if (g40 && comp_.active()) {
+      if (!xyWords || (motion_ != 0 && motion_ != 1))
+        return err("G40 must be on a G0/G1 block with an XY move (lead-out; not on an arc)");
+      compCancelling_ = true;
+    }
     if (!hasAxis) {
       if (motionG && (*motionG == 2 || *motionG == 3) && (b.get('I') || b.get('J') || b.get('K')))
         return err("arc without end point");
       return Status::Ok();
     }
-    if (isCycle(motion_)) return doCycle(b);
+    if (isCycle(motion_)) {
+      if (comp_.active()) return err("canned cycle with cutter compensation active");
+      return doCycle(b);
+    }
     if (motion_ == 80) return err("axis words with G80 active and no motion mode");
     Vec3 target = targetOf(b);
-    if (motion_ == 0) { emit(MotionKind::kRapid, pos_, target); pos_ = target; return Status::Ok(); }
+    if (motion_ == 0) {
+      const Vec3 from = pos_;
+      pos_ = target;
+      return emitMove(MotionKind::kRapid, from, target);
+    }
     if (motion_ == 1) {
       if (feed_ <= 0.0) return err("G1 without feed rate");
-      emit(MotionKind::kLinear, pos_, target, feed_);
+      const Vec3 from = pos_;
       pos_ = target;
-      return Status::Ok();
+      return emitMove(MotionKind::kLinear, from, target, feed_);
     }
     if (motion_ == 2 || motion_ == 3) return doArc(b, target, motion_ == 3);
     return err("no motion mode");
   }
 
+  // End of the whole run.
+  Status finish(int line) {
+    line_ = line;
+    if (comp_.active()) return err("program ends with cutter compensation active (G40 missing)");
+    return Status::Ok();
+  }
+
  private:
   static bool isCycle(int g) { return g == 73 || g == 81 || g == 82 || g == 83 || g == 84 || g == 85; }
+  static bool hasM(const Block& b, int code) {
+    return std::any_of(b.m.begin(), b.m.end(), [&](double m) { return std::lround(m) == code; });
+  }
   static std::string fmt(double v) {
     char buf[32];
     std::snprintf(buf, sizeof buf, "%g", v);
     return buf;
   }
-  Error err(const std::string& msg) const { return lineError(line_, msg); }
+  Error err(const std::string& msg) const { return detail::locatedError(program_, line_, msg); }
+
+  // Checks the machine-profile values and the D register, then arms comp for this block's move.
+  Status armComp(int side) {
+    if (plane_ != Plane::kXY) return err("cutter compensation in G18/G19 (cannot verify)");
+    if (opt_.dOffsetMeasure == DOffsetMeasure::kUnset)
+      return err("cutter compensation needs the D-register measure (Setting 40: radius or diameter) in the machine profile");
+    if (opt_.compStartup == CompStartup::kUnset)
+      return err("cutter compensation needs the start-up type (Setting 58) in the machine profile");
+    if (dRegister_ < 0) return err("G41/G42 without a D register");
+    auto it = opt_.dOffsets.find(dRegister_);
+    if (it == opt_.dOffsets.end()) return err("no value for D" + std::to_string(dRegister_) + " in the offset table");
+    if (!(it->second >= 0.0)) return err("negative or invalid D" + std::to_string(dRegister_) + " value (cannot verify)");
+    compSettings_.radius = opt_.dOffsetMeasure == DOffsetMeasure::kDiameter ? it->second / 2 : it->second;
+    compSettings_.side = side;
+    compSettings_.style = opt_.compStartup;
+    compSettings_.maxNonPlaneBlocks = opt_.compMaxNonPlaneBlocks;
+    compD_ = dRegister_;
+    compStarting_ = true;
+    return Status::Ok();
+  }
+
+  Motion makeMotion(MotionKind k, Vec3 from, Vec3 to, double feed, bool cycle) const {
+    Motion m;
+    m.kind = k;
+    m.from = from;
+    m.to = to;
+    m.feed = feed;
+    m.line = line_;
+    m.program = program_;
+    m.tool = tool_;
+    m.spindleRpm = rpm_;
+    m.spindleOn = spindleOn_;
+    m.fromCycle = cycle;
+    m.wcs = wcs_;
+    m.programmedTo = to;
+    return m;
+  }
+
+  // Programmed G0/G1/G2/G3 motion: through cutter compensation when it is active.
+  Status emitMove(MotionKind k, Vec3 from, Vec3 to, double feed = 0.0, Vec3 center = {}, bool ccw = false) {
+    Motion m = makeMotion(k, from, to, feed, false);
+    if (k == MotionKind::kArc) {
+      m.center = center;
+      m.plane = plane_;
+      m.ccw = ccw;
+    }
+    if (compStarting_) {
+      compStarting_ = false;
+      return comp_.start(compSettings_, m);
+    }
+    if (compCancelling_) {
+      compCancelling_ = false;
+      return comp_.cancel(m, out_->motions);
+    }
+    if (comp_.active()) return comp_.add(m, out_->motions);
+    out_->motions.push_back(m);
+    return Status::Ok();
+  }
 
   double len(double v) const { return v * scale_; }
 
@@ -198,19 +344,9 @@ class Machine {
     return t;
   }
 
+  // Cycle and return motions (never compensated: comp is rejected around them).
   void emit(MotionKind k, Vec3 from, Vec3 to, double feed = 0.0, bool cycle = false) {
-    Motion m;
-    m.kind = k;
-    m.from = from;
-    m.to = to;
-    m.feed = feed;
-    m.line = line_;
-    m.tool = tool_;
-    m.spindleRpm = rpm_;
-    m.spindleOn = spindleOn_;
-    m.fromCycle = cycle;
-    m.wcs = wcs_;
-    out_->motions.push_back(m);
+    out_->motions.push_back(makeMotion(k, from, to, feed, cycle));
   }
 
   Status doHome(const Block& b) {
@@ -269,14 +405,11 @@ class Machine {
       case Plane::kXZ: center = {cv, sw, cu}; break;
       case Plane::kYZ: center = {sw, cu, cv}; break;
     }
-    emit(MotionKind::kArc, pos_, target, feed_);
-    out_->motions.back().center = center;
-    out_->motions.back().plane = plane_;
-    out_->motions.back().ccw = ccw;
     (void)sw;
     (void)ew;
+    const Vec3 from = pos_;
     pos_ = target;
-    return Status::Ok();
+    return emitMove(MotionKind::kArc, from, target, feed_, center, ccw);
   }
 
   Status doCycle(const Block& b) {
@@ -346,6 +479,7 @@ class Machine {
   const InterpOptions& opt_;
   InterpResult* out_ = nullptr;
   int line_ = 0;
+  std::string program_;
   Vec3 pos_{kNaN, kNaN, kNaN};
   Plane plane_ = Plane::kXY;
   double scale_ = 1.0;
@@ -360,29 +494,157 @@ class Machine {
   std::string wcs_ = "G54";
   bool cycleActive_ = false;
   double initialZ_ = kNaN, cycleZ_ = kNaN, cycleR_ = kNaN, cycleQ_ = kNaN;
+  int dRegister_ = -1;
+  int compD_ = -1;
+  bool compStarting_ = false, compCancelling_ = false;
+  detail::CompSettings compSettings_;
+  detail::CutterComp comp_;
 };
+
+// One program text, parsed up front (a parse error anywhere in it is an error, as before).
+struct ParsedProgram {
+  std::string name;
+  std::vector<std::pair<int, Block>> lines;    // (1-based line, block); blank lines are empty blocks
+  std::map<long long, std::vector<std::size_t>> labels;  // N value -> indices into lines
+};
+
+Result<ParsedProgram> parseProgram(std::string_view text, std::string name, const InterpOptions& options) {
+  ParsedProgram prog;
+  prog.name = std::move(name);
+  int line = 0;
+  std::size_t start = 0;
+  while (start <= text.size()) {
+    std::size_t end = text.find('\n', start);
+    if (end == std::string_view::npos) end = text.size();
+    std::string_view raw = text.substr(start, end - start);
+    if (!raw.empty() && raw.back() == '\r') raw.remove_suffix(1);
+    ++line;
+    bool skipped = false;
+    auto block = parseLine(raw, line, options, &skipped);
+    if (!block.ok()) return detail::locatedError(prog.name, line, block.error().message.substr(block.error().message.find(": ") + 2));
+    if (auto n = block.value().get('N'); n && isInteger(*n))
+      prog.labels[std::llround(*n)].push_back(prog.lines.size());
+    prog.lines.emplace_back(line, std::move(block).value());
+    if (end == text.size()) break;
+    start = end + 1;
+  }
+  return prog;
+}
 
 }  // namespace
 
 Result<InterpResult> interpret(std::string_view program, const InterpOptions& options) {
   InterpResult out;
   Machine machine(options);
-  int line = 0;
-  std::size_t start = 0;
-  while (start <= program.size()) {
-    std::size_t end = program.find('\n', start);
-    if (end == std::string_view::npos) end = program.size();
-    std::string_view raw = program.substr(start, end - start);
-    if (!raw.empty() && raw.back() == '\r') raw.remove_suffix(1);
-    ++line;
-    bool skipped = false;
-    auto block = parseLine(raw, line, options, &skipped);
-    if (!block.ok()) return block.error();
-    if (!block.value().empty() && !out.reachedEnd) {
-      if (auto st = machine.execute(block.value(), line, out); !st.ok()) return st.error();
+
+  auto mainProg = parseProgram(program, options.mainProgramName, options);
+  if (!mainProg.ok()) return mainProg.error();
+  std::map<int, ParsedProgram> externals;  // parsed on first call
+
+  struct Frame {
+    const ParsedProgram* caller;
+    std::size_t returnIndex;   // index in caller to resume at
+    int callLine;              // caller's line (for messages)
+    const ParsedProgram* callee;
+    std::size_t startIndex;    // where a repeat restarts
+    int remaining;             // repeats still to run after the current pass
+  };
+  std::vector<Frame> stack;
+  const ParsedProgram* cur = &mainProg.value();
+  std::size_t idx = 0;
+  long long executed = 0;
+  int lastLine = 0;
+
+  // Appends the call chain to an error raised inside a subprogram.
+  auto withTrace = [&](Error e) {
+    for (auto it = stack.rbegin(); it != stack.rend(); ++it)
+      e.message += std::string(" [called from ") + (it->caller->name.empty() ? "" : it->caller->name + " ") +
+                   "line " + std::to_string(it->callLine) + "]";
+    return e;
+  };
+
+  while (!out.reachedEnd) {
+    if (idx >= cur->lines.size()) {
+      if (stack.empty()) break;  // end of the main program text
+      int lastBlockLine = 0;
+      for (const auto& [l, blk] : cur->lines)
+        if (!blk.empty()) lastBlockLine = l;
+      return withTrace(detail::locatedError(cur->name, lastBlockLine, "subprogram ends without M99"));
     }
-    if (end == program.size()) break;
-    start = end + 1;
+    const auto& [line, block] = cur->lines[idx];
+    lastLine = line;
+    ++idx;
+    if (block.empty()) continue;
+    if (++executed > options.maxBlocks)
+      return withTrace(detail::locatedError(cur->name, line, "more than " + std::to_string(options.maxBlocks) +
+                                                              " blocks executed (runaway repeat count?)"));
+    Block b = block;
+    if (cur != &mainProg.value()) b.words.erase('O');  // a subprogram's O header is not the job's number
+    Flow flow;
+    if (auto st = machine.execute(b, cur->name, line, out, flow); !st.ok()) return withTrace(st.error());
+    if (out.reachedEnd) break;
+    switch (flow.kind) {
+      case Flow::Kind::kNone: break;
+      case Flow::Kind::kCallLocal:
+      case Flow::Kind::kCallExternal: {
+        if (static_cast<int>(stack.size()) >= options.maxSubprogramNesting)
+          return withTrace(detail::locatedError(cur->name, line, "subprogram nesting deeper than " +
+                                                                     std::to_string(options.maxSubprogramNesting) + " levels"));
+        const ParsedProgram* callee = cur;
+        std::size_t startIndex = 0;
+        if (flow.kind == Flow::Kind::kCallLocal) {
+          auto it = cur->labels.find(flow.target);
+          if (it == cur->labels.end())
+            return withTrace(detail::locatedError(cur->name, line, "M97: no block N" + std::to_string(flow.target) + " in this program"));
+          if (it->second.size() > 1)
+            return withTrace(detail::locatedError(cur->name, line, "M97: label N" + std::to_string(flow.target) +
+                                                                       " appears more than once (cannot verify)"));
+          startIndex = it->second.front();
+        } else {
+          auto pit = externals.find(flow.target);
+          if (pit == externals.end()) {
+            auto text = options.subprograms.find(flow.target);
+            if (text == options.subprograms.end())
+              return withTrace(detail::locatedError(cur->name, line, "M98: program O" + std::to_string(flow.target) +
+                                                                         " was not supplied with the job"));
+            auto parsed = parseProgram(text->second, "O" + std::to_string(flow.target), options);
+            if (!parsed.ok()) return withTrace(parsed.error());
+            // The O header, if present, must name the program it was supplied as.
+            for (const auto& [l, blk] : parsed.value().lines) {
+              if (blk.empty()) continue;
+              if (auto o = blk.get('O'); o && std::llround(*o) != flow.target)
+                return withTrace(detail::locatedError(parsed.value().name, l, "program header O" +
+                                     std::to_string(std::llround(*o)) + " does not match the M98 P number"));
+              break;
+            }
+            pit = externals.emplace(flow.target, std::move(parsed).value()).first;
+          }
+          callee = &pit->second;
+        }
+        stack.push_back(Frame{cur, idx, line, callee, startIndex, flow.repeat - 1});
+        cur = callee;
+        idx = startIndex;
+        break;
+      }
+      case Flow::Kind::kReturn: {
+        if (stack.empty())
+          return detail::locatedError(cur->name, line,
+                                      "M99 in the main program (the control would loop back to the start; cannot verify)");
+        Frame& f = stack.back();
+        if (f.remaining > 0) {
+          --f.remaining;
+          idx = f.startIndex;
+        } else {
+          cur = f.caller;
+          idx = f.returnIndex;
+          stack.pop_back();
+        }
+        break;
+      }
+    }
+  }
+  if (out.reachedEnd || stack.empty()) {
+    if (auto st = machine.finish(lastLine); !st.ok()) return st.error();
   }
   if (!out.reachedEnd) out.warnings.push_back("program has no M30/M2");
   return out;

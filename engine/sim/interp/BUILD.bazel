@@ -2,10 +2,10 @@
 # Copyright (C) 2026 The cam contributors
 package(default_visibility = ["//visibility:public"])
 
-# Package V1: G-code interpreter for the Haas/Fanuc subset.
+# Packages V1 and V6: G-code interpreter for the Haas (Fanuc-style) dialect.
 cc_library(
     name = "gcode_interpreter",
-    srcs = ["gcode_interpreter.cc"],
+    srcs = ["cutter_comp.cc", "cutter_comp.h", "gcode_interpreter.cc"],
     hdrs = ["gcode_interpreter.h"],
     deps = ["//engine/types"],
 )
@@ -15,4 +15,11 @@ cc_test(
     srcs = ["gcode_interpreter_test.cc"],
     data = ["//fixtures:gcode"],
     deps = [":gcode_interpreter", "//engine/fixtures", "//engine/testing"],
+)
+
+cc_test(
+    name = "haas_dialect_test",
+    srcs = ["haas_dialect_test.cc"],
+    data = ["//fixtures/gcode/haas_corpus:programs"],
+    deps = [":gcode_interpreter", "//engine/testing"],
 )
