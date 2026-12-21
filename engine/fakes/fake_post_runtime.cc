@@ -35,7 +35,7 @@ Result<PostOutput> FakePostRuntime::run(const cldata::Stream& stream, const Mach
                    [&](const ProgramStart& p) { out << "PROGRAM " << p.programName << "\n"; },
                    [&](const SectionStart& s) { out << "SECTION " << s.operationId << "\n"; },
                    [&](const ToolChange& t) { out << "TOOL " << t.toolNumber << "\n"; },
-                   [&](const Spindle& s) { out << "SPINDLE " << fmt(s.rpm) << "\n"; },
+                   [&](const cldata::Spindle& s) { out << "SPINDLE " << fmt(s.rpm) << "\n"; },
                    [&](const CoolantRecord&) { out << "COOLANT\n"; },
                    [&](const Rapid& m) { out << "RAPID " << xyz(m.to) << "\n"; },
                    [&](const Linear& m) { out << "LINEAR " << xyz(m.to) << " F" << fmt(m.feed) << "\n"; },

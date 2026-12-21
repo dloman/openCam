@@ -14,7 +14,7 @@ FLAGS=(-std=c++23 -O2 -Wall -Wextra -Werror -I. "${EXTRA[@]}")
 OUT=build-smoke
 mkdir -p "$OUT"
 
-TYPES=(engine/types/curve2d.cc engine/types/mesh.cc engine/types/region2d.cc engine/types/result.cc)
+TYPES=(engine/types/curve2d.cc engine/types/machine.cc engine/types/mesh.cc engine/types/region2d.cc engine/types/result.cc)
 TESTING=(engine/testing/cam_test.cc engine/testing/data_file_smoke.cc)  # data_file.cc needs Bazel runfiles
 MAIN=(engine/testing/cam_test_main.cc)
 CLDATA=(engine/ports/cldata.cc)
@@ -29,7 +29,7 @@ CONFORMANCE=(engine/conformance/region2d_ops_conformance.cc
 
 build() { local name=$1; shift; echo "build $name"; "$CXX" "${FLAGS[@]}" "$@" -o "$OUT/$name"; }
 
-build types_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/types/types_test.cc
+build types_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" engine/types/types_test.cc
 build cldata_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" engine/ports/cldata_test.cc
 build fakes_test "${TYPES[@]}" "${TESTING[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${FAKES[@]}" "${CONFORMANCE[@]}" engine/fakes/fakes_test.cc
 CODEC=(engine/cldata/json.cc engine/cldata/jsonl_codec.cc)
