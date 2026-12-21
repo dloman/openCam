@@ -124,7 +124,12 @@ class Machine {
         case 170: plane_ = Plane::kXY; break;
         case 180: plane_ = Plane::kXZ; break;
         case 190: plane_ = Plane::kYZ; break;
-        case 200: scale_ = 25.4; break;
+        case 200:
+          if (!opt_.allowInchPrograms)
+            return err("G20 (inch) on a control set up in mm: offsets and settings would be read in "
+                       "different units (cannot verify)");
+          scale_ = 25.4;
+          break;
         case 210: scale_ = 1.0; break;
         case 280: home = true; break;
         case 400: g40 = true; break;                        // cutter comp off
@@ -380,6 +385,16 @@ class Machine {
     double cu, cv;
     const char iu = plane_ == Plane::kXY ? 'I' : plane_ == Plane::kXZ ? 'K' : 'J';
     const char iv = plane_ == Plane::kXY ? 'J' : plane_ == Plane::kXZ ? 'I' : 'K';
+    // The centre word along the plane normal has no meaning here (K in G17, J in G18, I in G19);
+    // seeing one usually means the program was written for another plane. Controls differ
+    // (alarm or ignore), so it is "cannot verify" rather than silently dropped.
+    const char normal = plane_ == Plane::kXY ? 'K' : plane_ == Plane::kXZ ? 'J' : 'I';
+    if (b.get(normal))
+      return err(std::string(1, normal) + " is not a centre word for an arc in " +
+                 (plane_ == Plane::kXY ? "G17" : plane_ == Plane::kXZ ? "G18" : "G19") +
+                 " (wrong plane?) (cannot verify)");
+    if (b.get('R') && (b.get(iu) || b.get(iv)))
+      return err("arc with both R and I/J/K centre words (cannot verify)");
     if (auto r = b.get('R')) {
       const double rr = len(*r);
       const double dx = eu - su, dy = ev - sv, d = std::hypot(dx, dy);

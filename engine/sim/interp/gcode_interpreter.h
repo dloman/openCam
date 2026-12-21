@@ -60,6 +60,11 @@ struct InterpOptions {
   double chipBreakRetract = 0.5;     // G73: retract after each peck
   double arcRadiusTolerance = 0.002; // |start-center| vs |end-center| mismatch allowed, mm
   bool blockDelete = true;           // skip lines starting with '/'
+  // G20 converts the program's inches to mm. Off by default: on a control whose offsets and
+  // settings are in mm, G20 changes how the control reads them too, which is not modelled, so G20
+  // is "cannot verify" (an error with the line). Turn on only when every offset and the machine
+  // profile are in the program's units.
+  bool allowInchPrograms = false;
 
   // Subprograms for M98 P<n>: program number -> program text (as stored on the control).
   std::map<int, std::string> subprograms;

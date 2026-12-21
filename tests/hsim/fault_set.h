@@ -17,6 +17,8 @@
 //                     "diameter_offset_not_tool"); line 0 for setup issues
 //     program_error   the interpreter stopped at a line (an alarm or an unsupported code)
 //     subprogram_not_found  the interpreter stopped at an M98 whose program the job does not supply
+//     arc_plane_words the interpreter stopped at an arc with a centre word outside its plane
+//     units_mismatch  the interpreter stopped at G20 on a control set up in mm
 //     cannot_verify   the check stopped (for example the height map cannot sweep the motion),
 //                     a motion could not be simulated, or the simulation inputs could not be built
 //     rapid_into_stock, holder_contact, unknown_tool   issues from checkPostedProgram
@@ -37,14 +39,16 @@ namespace cam::hsim {
 
 // What `needs` may name: a card ("V4"), or a part of a card that has landed before the whole card
 // ("V6.subprograms": M97/M98/M99 in the interpreter). Update when a card or a part lands.
-inline const std::vector<std::string> kAvailableCards = {"V1", "V3", "V7", "V6.subprograms"};
+inline const std::vector<std::string> kAvailableCards = {"V1", "V3", "V7", "V6.subprograms", "V6.plane_words",
+                                                         "V6.units"};
 // Every card a case may name, and the card parts.
 inline const std::vector<std::string> kKnownCards = {"V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "A4"};
-inline const std::vector<std::string> kKnownCardParts = {"V6.subprograms"};
+inline const std::vector<std::string> kKnownCardParts = {"V6.subprograms", "V6.plane_words", "V6.units"};
 
 // Issue kinds today's pipeline can report (see runToday).
 inline const std::vector<std::string> kTodayKinds = {
     "program_error", "cannot_verify", "rapid_into_stock", "holder_contact", "unknown_tool", "subprogram_not_found",
+    "arc_plane_words", "units_mismatch",
     // V7 pre-run kinds (engine/sim/setup issueKindName); "unknown_tool" is shared with V3.
     "machine_invalid", "machine_mismatch", "placeholder_data", "unsupported_profile", "tool_number_out_of_range",
     "flute_length_missing", "tool_geometry_missing", "missing_length_offset", "missing_diameter_offset",

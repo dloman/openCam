@@ -96,13 +96,46 @@ CAM_TEST(GcodeInterpreter, PeckDrillMatchesCLDataCycle) {
 }
 
 CAM_TEST(GcodeInterpreter, InchAndIncremental) {
-  auto r = interpret("G20 G90 G0 X1. Y0 Z0.5\nG91 G1 X1. F10.\nM30\n");
+  InterpOptions inch;
+  inch.allowInchPrograms = true;
+  auto r = interpret("G20 G90 G0 X1. Y0 Z0.5\nG91 G1 X1. F10.\nM30\n", inch);
   CAM_ASSERT(r.ok());
   const auto& m = r.value().motions;
   CAM_ASSERT(m.size() == 2);
   CAM_EXPECT(nearlyEqual(m[0].to, Vec3{25.4, 0, 12.7}, 1e-12));
   CAM_EXPECT(nearlyEqual(m[1].to, Vec3{50.8, 0, 12.7}, 1e-12));
   CAM_EXPECT_NEAR(m[1].feed, 254.0, 1e-12);
+}
+
+// Fail closed (hsim F17): by default G20 is refused with its line, because on a control set up in
+// mm the offsets would be read in different units than the program.
+CAM_TEST(GcodeInterpreter, InchRefusedByDefault) {
+  auto r = interpret("G90 G17\nG20\nG0 X1. Y0 Z0.5\nM30\n");
+  CAM_ASSERT(!r.ok());
+  CAM_EXPECT(r.error().message.find("line 2") != std::string::npos);
+  CAM_EXPECT(r.error().message.find("G20") != std::string::npos);
+  auto g21 = interpret("G90 G17 G21\nG0 X1. Y0 Z0.5\nM30\n");
+  CAM_EXPECT(g21.ok());
+}
+
+// Fail closed (hsim F16): a centre word along the plane normal, or R together with I/J/K, stops
+// the run with the line instead of being ignored.
+CAM_TEST(GcodeInterpreter, ArcCentreWordsMustMatchThePlane) {
+  auto g18j = interpret("G90 G18 G0 X10 Y0 Z0\nG2 X0 Z10 I-10 J5 F100\nM30\n");
+  CAM_ASSERT(!g18j.ok());
+  CAM_EXPECT(g18j.error().message.find("line 2") != std::string::npos);
+  CAM_EXPECT(g18j.error().message.find("J is not a centre word") != std::string::npos);
+  auto g17k = interpret("G90 G17 G0 X10 Y0 Z0\nG3 X0 Y10 I-10 K1 F100\nM30\n");
+  CAM_EXPECT(!g17k.ok());
+  auto g19i = interpret("G90 G19 G0 X0 Y10 Z0\nG3 Y0 Z10 J-10 I1 F100\nM30\n");
+  CAM_EXPECT(!g19i.ok());
+  auto both = interpret("G90 G17 G0 X10 Y0 Z0\nG3 X0 Y10 R10 I-10 F100\nM30\n");
+  CAM_ASSERT(!both.ok());
+  CAM_EXPECT(both.error().message.find("both R and I/J/K") != std::string::npos);
+  // The right words for each plane still work.
+  CAM_EXPECT(interpret("G90 G17 G0 X10 Y0 Z0\nG3 X0 Y10 I-10 J0 F100\nM30\n").ok());
+  CAM_EXPECT(interpret("G90 G18 G0 X10 Y0 Z0\nG3 X0 Z10 I-10 K0 F100\nM30\n").ok());
+  CAM_EXPECT(interpret("G90 G19 G0 X0 Y10 Z0\nG3 Y0 Z10 J-10 K0 F100\nM30\n").ok());
 }
 
 CAM_TEST(GcodeInterpreter, RFormatArcs) {

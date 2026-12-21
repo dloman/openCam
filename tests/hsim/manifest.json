@@ -105,22 +105,23 @@
     {
       "id": "F15", "fault": "arc_wrong_plane", "title": "Arc in the wrong plane (end point alarm)",
       "program": "faults/f15_arc_wrong_plane_alarm.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
-      "expect": {"kind": "program_error", "line": 17, "lineText": "G02 X50. Y40.", "messageContains": "arc radius mismatch"},
-      "detectedBy": "V1", "needs": ["V1"]
+      "expect": {"kind": "arc_plane_words", "line": 17, "lineText": "G02 X50. Y40.", "messageContains": "J is not a centre word"},
+      "detectedBy": "V6", "needs": ["V6.plane_words"],
+      "notes": "Until 2026-12-21 V1 stopped here with an arc radius mismatch; the J word in G18 is now refused first, on the same line."
     },
     {
       "id": "F16", "fault": "arc_wrong_plane", "title": "Arc in the wrong plane (valid in G18)",
       "program": "faults/f16_arc_wrong_plane_valid_xz.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "arc_plane_words", "line": 18, "lineText": "G02 X60. Y30."},
-      "detectedBy": "V6", "needs": ["V6"],
-      "today": {"kind": "cannot_verify", "line": 18, "messageContains": "outside XY"},
-      "notes": "Today it fails closed only because the height map cannot sweep XZ arcs. When it can, V6 must flag J in G18 (or the control's behaviour) before this case can pass."
+      "detectedBy": "V6", "needs": ["V6.plane_words"],
+      "notes": "The J word in G18 is refused on this line (since 2026-12-21). Before that the case failed closed only because the height map cannot sweep XZ arcs, and V4 reported it as verified."
     },
     {
       "id": "F17", "fault": "inch_program_metric_setup", "title": "Inch program on a metric setup",
       "program": "faults/f17_inch_program_metric_setup.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "units_mismatch", "line": 9, "lineText": "G20"},
-      "detectedBy": "V6", "needs": ["V6", "V7"]
+      "detectedBy": "V6", "needs": ["V6.units", "V7"],
+      "notes": "G20 is refused on a control set up in mm (since 2026-12-21). Before that the interpreter converted the program to mm while the offsets stayed mm, and V4 reported the case as verified."
     },
     {
       "id": "F18", "fault": "peck_past_hole_bottom", "title": "Peck depth past the hole bottom",
