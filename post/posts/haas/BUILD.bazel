@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Package O3: the Haas mill post processor (Python, run by //engine/adapters/wasmtime) and its
+# unit tests. Nothing here is compiled. Golden outputs and the test that regenerates them live
+# in //tests/golden/haas.
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["haas_post.py"])
+
+# Unit tests, run on a host Python or inside the sandbox by //tests/golden/haas.
+filegroup(
+    name = "unit_tests",
+    srcs = glob(["tests/*.py"]),
+)

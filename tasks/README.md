@@ -13,7 +13,7 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [P2](P2.md) | Linking v1 | toolpath | safety-critical | open |
 | [O1](O1.md) | CLData codec | output | automatic | done |
 | [O2](O2.md) | Post runtime | output | safety-critical | done (pending CI and review) |
-| [O3](O3.md) | Haas (or Fanuc) post | output | safety-critical | open |
+| [O3](O3.md) | Haas (or Fanuc) post | output | safety-critical | done (pending machinist review) |
 | [V1](V1.md) | G-code interpreter (Haas/Fanuc subset) | verification | light | done (M1 subset) |
 | [LIC1](LIC1.md) | License text and compliance setup | infra | light | done |
 | [R1](R1.md) | Vendor libadaptive behind Adaptive2D | toolpath | light | open |
