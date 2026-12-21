@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Task A4: hsim C API (hsim_api.h) over the V1 interpreter, V2 height-map stock and V3 posted-
+# program check. Built natively for tests and to WebAssembly for the browser (//tools/wasm).
+package(default_visibility = ["//visibility:public"])
+
+cc_library(
+    name = "hsim_api",
+    srcs = [
+        "hsim_api.cc",
+        "setup_json.cc",
+        "setup_json.h",
+    ],
+    hdrs = ["hsim_api.h"],
+    deps = [
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/verify:posted_program_check",
+        "//engine/stock/heightmap:heightmap_stock",
+        "//engine/types",
+    ],
+)
+
+cc_test(
+    name = "hsim_api_test",
+    size = "small",
+    srcs = ["hsim_api_test.cc"],
+    data = [
+        "//app/web:examples",
+        "//fixtures:gcode",
+    ],
+    deps = [
+        ":hsim_api",
+        "//engine/testing",
+    ],
+)

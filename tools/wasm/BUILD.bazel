@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Task A4: WebAssembly build of the hsim engine and the servable web app folder.
+#
+# Every target here is tagged "wasm" and skipped by plain `bazel build|test //...` (see
+# .bazelrc), so native builds never download Emscripten or Node.js. Build and test with:
+#   bazel build --config=wasm //tools/wasm:hsim_site
+#   bazel test  --config=wasm //tools/wasm:hsim_wasm_test
+load("@emsdk//emscripten_toolchain:wasm_rules.bzl", "wasm_cc_binary")
+load(":defs.bzl", "hsim_site", "node_test")
+
+# Engine entry point for Emscripten. Only buildable for wasm32 (wasm_cc_binary transitions to it).
+cc_binary(
+    name = "hsim_engine",
+    linkopts = [
+        "-sMODULARIZE=1",
+        "-sEXPORT_ES6=1",
+        "-sEXPORT_NAME=createHsimEngine",
+        "-sENVIRONMENT=web,worker,node",
+        "-sALLOW_MEMORY_GROWTH=1",
+        "-sMAXIMUM_MEMORY=4GB",
+        "-sSTACK_SIZE=1048576",
+        "-sFILESYSTEM=0",
+        "-sINCOMING_MODULE_JS_API=wasmBinary",
+        "-sEXPORTED_FUNCTIONS=_hsim_run,_hsim_api_version,_hsim_release,_malloc,_free",
+        "-sEXPORTED_RUNTIME_METHODS=stringToNewUTF8,UTF8ToString",
+    ],
+    tags = ["wasm"],
+    target_compatible_with = ["@platforms//cpu:wasm32"],
+    deps = ["//app/core_api/web:hsim_api"],
+)
+
+wasm_cc_binary(
+    name = "hsim_wasm",
+    cc_target = ":hsim_engine",
+    outputs = [
+        "hsim_engine.js",
+        "hsim_engine.wasm",
+    ],
+    tags = ["wasm"],
+)
+
+# Static site: serve this folder (see app/web/README section in tools/wasm/serve.sh).
+hsim_site(
+    name = "hsim_site",
+    files = {
+        "//app/web:site_files": "",
+        "//app/web:examples": "examples",
+        ":hsim_wasm": "engine",
+        "//app/adapters/three:three_renderer": "adapters/three",
+        "//app/adapters/three:three_runtime": "vendor/three",
+        "//fixtures:gcode": "examples",
+    },
+    tags = ["wasm"],
+)
+
+# Runs the WebAssembly engine under Node.js on the fixture programs.
+node_test(
+    name = "hsim_wasm_test",
+    size = "small",
+    data = [
+        ":hsim_wasm",
+        "//app/web:examples",
+        "//app/web:path_model.js",
+        "//app/web:playback.js",
+        "//fixtures:gcode",
+    ],
+    entry = "hsim_wasm_test.js",
+    tags = ["wasm"],
+)

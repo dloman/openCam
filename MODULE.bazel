@@ -67,3 +67,30 @@ http_archive(
     sha256 = "b8a63559c56760bbdc310dedb74fd69d10bcbafae26b705bea0ad353ad256888",
     build_file = "//third_party/cpython_wasi:cpython_wasi.BUILD",
 )
+
+# Task A4 (hsim): Emscripten toolchain for the WebAssembly build of the engine
+# (//tools/wasm). Version verified against the Bazel Central Registry on 2026-12-21; emsdk
+# 7.0.5 pins Emscripten 7.0.5. Build tool, like toolchains_llvm: used only by targets built
+# with --config=wasm (see .bazelrc); native builds never fetch it. Note for the registry: the
+# Emscripten runtime (JS glue, musl libc: MIT; libc++/compiler-rt: Apache-2.0 WITH
+# LLVM-exception) is linked into the shipped hsim_engine.js/.wasm.
+bazel_dep(name = "emsdk", version = "7.0.5")
+
+# Node.js (MIT) to run the WebAssembly engine in tests (//tools/wasm:hsim_wasm_test). Test-only
+# build tool; nothing is shipped.
+bazel_dep(name = "rules_nodejs", version = "6.7.3")
+
+node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
+node.toolchain(node_version = "20.18.0")
+use_repo(node, "nodejs_toolchains")
+
+# Task A4: three.js (MIT) for the hsim viewer, used only through //app/adapters/three. npm
+# tarball; sha256 checked and the npm sha512 integrity matched on 2026-12-21. Keep in sync with
+# tools/deps_registry/registry.yaml.
+http_archive(
+    name = "three_js",
+    urls = ["https://registry.npmjs.org/three/-/three-0.188.0.tgz"],
+    sha256 = "6a831e501974e52888e996ef7f02dd6e4d964e469717f3171249a14049d8b8d9",
+    strip_prefix = "package",
+    build_file = "//third_party/three:three.BUILD",
+)
