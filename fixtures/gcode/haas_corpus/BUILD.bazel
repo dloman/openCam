@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Hand-written Haas-dialect programs for the V6 interpreter (see README.md). Not verified on a
+# machine.
+filegroup(name = "programs", srcs = glob(["*.nc"]))
