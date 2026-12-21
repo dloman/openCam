@@ -56,3 +56,10 @@ button:hover, .button:hover { background: #343a44; }
 .count { background: #343a44; border-radius: 8px; padding: 0 6px; color: var(--text); }
 details { padding: 6px 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .caution { margin: 0; padding: 6px 10px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+.setup-info { padding: 4px 10px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.setup-info:empty { display: none; }
+.placeholders { padding: 6px 10px; font-size: 12px; background: #3a2a00; border-bottom: 1px solid var(--line);
+  max-height: 30%; overflow: auto; }
+.placeholders ul { margin: 4px 0 0; padding-left: 18px; }
+.placeholders code { color: var(--cv); }
+.panel h2 select { margin-left: 8px; padding: 0 4px; font-size: 12px; text-transform: none; }

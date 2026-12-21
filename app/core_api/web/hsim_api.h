@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2026 The cam contributors */
 /* hsim C API: the boundary between the browser simulator (app/web, through WebAssembly) and the
- * engine's NC program check (V1 interpreter, V2 height-map stock, V3 posted-program check).
+ * engine's NC program check: V7 setup files and pre-run checks, V1/V6 interpreter, V2 height-map
+ * stock, V3 posted-program check.
  *
  * Separate from app/core_api/cam_core.h on purpose: cam_core.h is the project/operation API of the
  * main application and is frozen at version 1. hsim needs a stateless "check this NC file against
@@ -9,46 +10,61 @@
  * simulator calls are folded into cam_core.h (A4 scope, through the core_api versioning rules),
  * this header becomes a thin compatibility shim.
  *
+ * Version 2 (this header): inputs are the V7 files of docs/formats/hsim-setup.md (machine file
+ * "hsim.machine/1" and job file "hsim.job/1"), the main program, and the subprogram files the
+ * job lists. Version 1 (one provisional "setup JSON") is retired.
+ *
  * Contract
  *   - All strings are UTF-8, NUL-terminated.
- *   - hsim_run() never returns NULL and never throws. The returned JSON is owned by the library
- *     and valid until the next hsim_run() or hsim_release() call. Not thread safe: one caller
- *     (the Web Worker) at a time.
- *   - Fail closed. "status" is "verified" only when every motion of the program was modelled and
- *     no issue was found. Anything the engine does not understand (unknown code, malformed setup,
- *     unknown tool, unestablished position, unsupported work offset, internal error) gives
- *     "cannot verify" with the line, never a silent pass.
+ *   - hsim_run() never returns NULL. The returned JSON is owned by the library and valid until the
+ *     next hsim_run() or hsim_release() call. Not thread safe: one caller (the Web Worker) at a
+ *     time.
+ *   - Fail closed. "status" is "verified" only when the pre-run checks (V7 prerunCheck) report
+ *     nothing, every motion of the program was modelled, and no issue was found. Any pre-run issue
+ *     (error or cannot verify, including every placeholder in the machine file), anything the
+ *     engine does not understand (unknown code, malformed file, missing subprogram file, STL body,
+ *     unestablished position, other work offset, internal error) gives "cannot verify", never a
+ *     silent pass.
  *   - Deterministic: the same inputs give byte-identical output.
  *
- * Setup JSON (version 1). Lengths in mm, angles in degrees. Unknown keys are an error.
- *   {
- *     "version": 1,
- *     "wcs": "G54",                        // the only work offset the program may use
- *     "workOffset": [x, y, z],             // machine coordinates of that WCS zero (shown with issues)
- *     "stock": {"min": [x,y,z], "max": [x,y,z]},   // in WCS (program) coordinates
- *     "resolution": 0.5,                   // optional height-map cell size, default 0.5
- *     "tools": [{
- *       "number": 1, "shape": "flat",      // flat | ball | bull | drill | spot_drill | tap | chamfer
- *       "diameter": 10, "cornerRadius": 0, "tipAngle": 118, "fluteLength": 22,
- *       "stickout": 35,                    // tip below the holder nose
- *       "holder": {"diameter": 40, "length": 60}
- *     }]
- *   }
+ * Subprogram files: subprogram_names[i] is the file name the user opened (a path is allowed; only
+ * its last component is used) and subprogram_texts[i] its text. Each job entry {"number", "path"}
+ * is matched to the one loaded file whose name equals the last component of "path" (exact, case
+ * sensitive). A job entry without a file, or matched by two files, gives "cannot verify"; a loaded
+ * file the job does not list is not used and gives a warning. The arrays may be NULL when
+ * subprogram_count is 0.
  *
- * Result JSON (version 1):
+ * STL machine bodies are not loaded in version 2 (no STL reader yet): a machine file with an "stl"
+ * body gives "cannot verify".
+ *
+ * Result JSON (version 2):
  *   {
- *     "apiVersion": 1,
+ *     "apiVersion": 2,
  *     "status": "verified" | "issues found" | "cannot verify",
  *     "summary": "...",
  *     "programNumber": "1001",
+ *     "programs": ["", "O1000", ...],      // "" = the main program; motion field "program"
+ *                                           // indexes this list
  *     "motionCount": N, "simulatedMotions": M,
  *     "motionFields": ["kind","line","tool","feed","x0","y0","z0","x1","y1","z1",
- *                      "cx","cy","cz","plane","ccw","cycle"],
- *     "motions": [[...16 numbers or null...], ...],  // kind 0 rapid, 1 feed, 2 arc, 3 home;
- *                                                    // plane 0 XY, 1 XZ, 2 YZ; null = unknown
- *     "issues": [{"kind": "...", "severity": "error" | "cannot_verify" | "warning",
- *                 "line": 6, "message": "...", "wcs": "G54", "workOffset": [x,y,z]}],
- *     "stock": {"min": [...], "max": [...]}
+ *                      "cx","cy","cz","plane","ccw","cycle","program"],
+ *     "motions": [[...17 numbers or null...], ...],  // kind 0 rapid, 1 feed, 2 arc, 3 home;
+ *                                                    // plane 0 XY, 1 XZ, 2 YZ; null = unknown;
+ *                                                    // coordinates in the job's setup_wcs
+ *     "issues": [{"stage": "input" | "prerun" | "simulation",
+ *                 "kind": "...",                     // prerun kinds are V7 issueKindName()
+ *                 "severity": "error" | "cannot_verify" | "warning",
+ *                 "program": "",                     // "" main program or setup, "O1000", ...
+ *                 "line": 6,                         // 0 = not tied to a line
+ *                 "message": "..."}],                // sorted by stage, program, line, kind
+ *     "assumptions": ["..."],
+ *     "setup": {                                     // present when both files were read
+ *       "machineId": "...", "machineName": "...", "jobDescription": "...",
+ *       "setupWcs": "G54", "workOffset": [x, y, z],
+ *       "placeholders": [{"field": "...", "note": "..."}],   // non-empty: placeholder machine
+ *       "fixtures": [{"name": "...", "kind": "vise_jaw", "shape": "box", "min": [...], "max": [...]}]
+ *     },
+ *     "stock": {"min": [...], "max": [...]}          // in setup_wcs coordinates
  *   }
  */
 #ifndef CAM_HSIM_API_H_
@@ -60,12 +76,15 @@
 extern "C" {
 #endif
 
-#define HSIM_API_VERSION 1
+#define HSIM_API_VERSION 2
 
 int32_t hsim_api_version(void);
 
-/* Checks `program` (NC text as the control reads it) against `setup_json`. Returns result JSON. */
-const char* hsim_run(const char* program, const char* setup_json);
+/* Checks `program` (NC text as the control reads it) against the machine and job files, with the
+ * subprogram files the job lists. Returns result JSON. */
+const char* hsim_run(const char* machine_json, const char* job_json, const char* program,
+                     int32_t subprogram_count, const char* const* subprogram_names,
+                     const char* const* subprogram_texts);
 
 /* Frees the last result early (optional). */
 void hsim_release(void);

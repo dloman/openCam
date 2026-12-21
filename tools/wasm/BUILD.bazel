@@ -12,6 +12,8 @@ load(":defs.bzl", "hsim_site", "node_test")
 # Engine entry point for Emscripten. Only buildable for wasm32 (wasm_cc_binary transitions to it).
 cc_binary(
     name = "hsim_engine",
+    # Wasm exception handling, as //app/core_api/web:hsim_api and the FCL adapter need.
+    features = ["wasm_exceptions"],
     linkopts = [
         "-sMODULARIZE=1",
         "-sEXPORT_ES6=1",
@@ -23,7 +25,7 @@ cc_binary(
         "-sFILESYSTEM=0",
         "-sINCOMING_MODULE_JS_API=wasmBinary",
         "-sEXPORTED_FUNCTIONS=_hsim_run,_hsim_api_version,_hsim_release,_malloc,_free",
-        "-sEXPORTED_RUNTIME_METHODS=stringToNewUTF8,UTF8ToString",
+        "-sEXPORTED_RUNTIME_METHODS=stringToNewUTF8,UTF8ToString,setValue",
     ],
     tags = ["wasm"],
     target_compatible_with = ["@platforms//cpu:wasm32"],
@@ -45,7 +47,7 @@ hsim_site(
     name = "hsim_site",
     files = {
         "//app/web:site_files": "",
-        "//app/web:examples": "examples",
+        "//fixtures/hsim:files": "examples",
         ":hsim_wasm": "engine",
         "//app/adapters/three:three_renderer": "adapters/three",
         "//app/adapters/three:three_runtime": "vendor/three",
@@ -60,10 +62,11 @@ node_test(
     size = "small",
     data = [
         ":hsim_wasm",
-        "//app/web:examples",
+        "//app/web:hsim_call.js",
         "//app/web:path_model.js",
         "//app/web:playback.js",
         "//fixtures:gcode",
+        "//fixtures/hsim:files",
     ],
     entry = "hsim_wasm_test.js",
     tags = ["wasm"],

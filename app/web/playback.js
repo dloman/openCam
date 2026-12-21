@@ -8,18 +8,20 @@ import { motionAt } from "./path_model.js";
 const kEps = 1e-9;
 const kMaxSeconds = 3; // "max" plays the whole program in about this long
 
-// Consecutive motions with the same source line form one block.
+// Consecutive motions with the same source line in the same program form one block. `program`
+// indexes result.programs (0 = main program; older results without the field count as main).
 export function blocksOf(result, path) {
   const motions = (result && result.motions) || [];
   const blocks = [];
   for (let i = 0; i < motions.length; ++i) {
     const line = motions[i][1];
+    const program = motions[i][16] ?? 0;
     const last = blocks[blocks.length - 1];
-    if (last && last.line === line) {
+    if (last && last.line === line && last.program === program) {
       last.lastMotion = i;
       last.endTime = path.motionTime[i + 1];
     } else {
-      blocks.push({ line, firstMotion: i, lastMotion: i, startTime: path.motionTime[i], endTime: path.motionTime[i + 1] });
+      blocks.push({ line, program, firstMotion: i, lastMotion: i, startTime: path.motionTime[i], endTime: path.motionTime[i + 1] });
     }
   }
   return blocks;
@@ -123,10 +125,13 @@ export function createPlayback({ onFrame }) {
       playing = false;
       seek(total, blocks.length - 1);
     },
-    // Moves to the end of the first block at or after `line`. Returns false if none.
-    jumpToLine(line) {
+    // Moves to the end of the first block of `line` in `program` (default: main program), or if
+    // that line has no motion, of the first later block of that program. Returns true only for an
+    // exact line; false (and no move) if there is no such block.
+    jumpToLine(line, program = 0) {
       playing = false;
-      const c = blocks.findIndex((x) => x.line >= line);
+      let c = blocks.findIndex((x) => x.program === program && x.line === line);
+      if (c < 0) c = blocks.findIndex((x) => x.program === program && x.line >= line);
       if (c < 0) return false;
       seek(blocks[c].endTime, c);
       return blocks[c].line === line;

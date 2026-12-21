@@ -8,6 +8,7 @@ filegroup(
     name = "site_files",
     srcs = [
         "app.js",
+        "hsim_call.js",
         "index.html",
         "path_model.js",
         "playback.js",
@@ -18,12 +19,9 @@ filegroup(
     ],
 )
 
-filegroup(
-    name = "examples",
-    srcs = glob(["examples/*.json"]),
-)
-
+# Examples in the site come from //fixtures/hsim:files (machine and job files) and //fixtures:gcode.
 exports_files([
+    "hsim_call.js",
     "path_model.js",
     "playback.js",
 ])
