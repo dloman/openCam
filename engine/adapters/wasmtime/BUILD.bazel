@@ -34,6 +34,18 @@ filegroup(
     ],
 )
 
+# The interpreter files by label, for tests outside this package that run real posts
+# (packages other than adapters may not name //third_party).
+alias(
+    name = "python_wasm",
+    actual = "//third_party/cpython_wasi:python_wasm",
+)
+
+alias(
+    name = "stdlib_marker",
+    actual = "//third_party/cpython_wasi:stdlib_marker",
+)
+
 cc_test(
     name = "wasmtime_post_runtime_test",
     size = "medium",

@@ -32,6 +32,13 @@ Linked libraries
     Status: not yet in a released build
     License files: none in this repository yet
 
+* wasmtime
+    License: Apache-2.0 WITH LLVM-exception
+    Version: 48.0.10
+    Package: //third_party/wasmtime
+    Status: not yet in a released build
+    License files: none in this repository yet
+
 Vendored source (third_party/)
 ------------------------------
 
@@ -41,15 +48,16 @@ Vendored source (third_party/)
     Package: //third_party/nist_pmi_models
     Status: not yet in a released build
     License files: third_party/nist_pmi_models/LICENSE
-* wasmtime
-    License: Apache-2.0 WITH LLVM-exception
-    Version: 48.0.10
-    Package: //third_party/wasmtime
-    Status: not yet in a released build
-    License files: none in this repository yet
 
 Ported code (translated into this tree)
 ---------------------------------------
+
+* freecad-haas-post
+    License: LGPL-2.1-or-later
+    Version: 9c2b215db1fd53729ce759051586c13718c8c50d
+    Derived from: FreeCAD src/Mod/CAM/Path/Post/scripts/fanuc_legacy_post.py and haas_post.py at commit 9c2b215db1fd53729ce759051586c13718c8c50d
+    Status: not yet in a released build
+    License files: none in this repository yet
 
 * libarea-fitarcs
     License: BSD-3-Clause
