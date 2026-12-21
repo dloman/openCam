@@ -322,6 +322,6 @@ CAM_TEST(WasmtimePost, RunawayRecursionIsReported) {
 int main(int argc, char** argv) {
   cam::conformance::registerPostRuntimeSuite(
       "wasmtime", [] { return std::unique_ptr<cam::PostRuntime>(cam::compiled().share()); },
-      cam::testPost("trivial_post.py"));
+      cam::testPost("trivial_post.py"), cam::testPost("machine_echo_post.py"));
   return cam::testing::runAllTests(argc, argv);
 }

@@ -39,6 +39,50 @@ Value axisJson(const LinearAxisLimits& a) {
   return Object{{"min", a.min}, {"max", a.max}, {"max_feed", a.maxFeed}, {"rapid_rate", a.rapidRate}};
 }
 
+Value vecJson(const Vec3& v) { return Array{v.x, v.y, v.z}; }
+
+const char* jointTypeName(JointType t) {
+  switch (t) {
+    case JointType::kFixed: return "fixed";
+    case JointType::kLinear: return "linear";
+    case JointType::kRotary: return "rotary";
+  }
+  return "unknown";
+}
+
+const char* kinematicTypeName(KinematicType t) {
+  switch (t) {
+    case KinematicType::kUnspecified: return "unspecified";
+    case KinematicType::kThreeAxis: return "three_axis";
+    case KinematicType::kFourAxisTable: return "four_axis_table";
+    case KinematicType::kTableTable: return "table_table";
+    case KinematicType::kHeadHead: return "head_head";
+    case KinematicType::kHeadTable: return "head_table";
+  }
+  return "unknown";
+}
+
+// RFC 0007 kinematics, in definition order. Rotary values stay in radians (rad/min for rates).
+// Bodies are not sent: posts do not need meshes.
+Value linksJson(const std::vector<Link>& links) {
+  Array out;
+  for (const Link& l : links) {
+    const Joint& j = l.joint;
+    out.push_back(Object{{"name", l.name},
+                         {"parent", l.parent},
+                         {"address", l.address},
+                         {"joint", Object{{"type", jointTypeName(j.type)},
+                                          {"axis", vecJson(j.axis)},
+                                          {"origin", vecJson(j.origin)},
+                                          {"min", j.min},
+                                          {"max", j.max},
+                                          {"continuous", j.continuous},
+                                          {"max_feed", j.maxFeed},
+                                          {"rapid_rate", j.rapidRate}}}});
+  }
+  return out;
+}
+
 Value machineJson(const MachineDefinition& m) {
   Array cycles;
   for (const std::string& c : m.capabilities.cycles) cycles.push_back(c);
@@ -53,7 +97,17 @@ Value machineJson(const MachineDefinition& m) {
       {"capabilities", Object{{"cycles", cycles},
                               {"cutter_compensation", m.capabilities.cutterCompensation},
                               {"arcs_ijk_incremental", m.capabilities.arcsIJKIncremental},
-                              {"max_arc_sweep", m.capabilities.maxArcSweepRad}}},
+                              {"max_arc_sweep", m.capabilities.maxArcSweepRad},
+                              {"tilted_plane", m.capabilities.tiltedPlane},
+                              {"tool_center_point", m.capabilities.toolCenterPoint},
+                              {"inverse_time_feed", m.capabilities.inverseTimeFeed}}},
+      {"links", linksJson(m.links)},
+      {"spindle", Object{{"link", m.spindle.link},
+                         {"gauge_point", vecJson(m.spindle.gaugePoint)},
+                         {"tool_direction", vecJson(m.spindle.toolDirection)}}},
+      {"workpiece_link", m.workpieceLink},
+      {"kinematic_type", kinematicTypeName(m.kinematicType)},
+      {"tool_change_position", m.toolChangePosition ? vecJson(*m.toolChangePosition) : Value()},
   };
 }
 

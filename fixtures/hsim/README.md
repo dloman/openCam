@@ -1,0 +1,23 @@
+# hsim setup fixtures (task V7)
+
+Machine and job files in the formats of `docs/formats/hsim-setup.md`.
+
+> **No number here is a measurement of the shop's machine.** Do not treat any of these files as
+> proof that a program is safe to run.
+
+| file | what it is |
+|---|---|
+| `machines/shop_haas_vmc.machine.json` | The shop's Haas, **PLACEHOLDER**. The structure (table carries X on the saddle, saddle carries Y, head carries Z) is final; every number is listed in its `placeholders` array until the founder supplies the model, travels, rates, controller settings, and measured geometry. While any placeholder remains, `prerunCheck` reports `placeholder_data` ("cannot verify") for every run. Unknown controller settings (Setting 40 D measure, Setting 58 comp start-up, dwell P units) are `"unset"`, so the interpreter refuses the codes that need them. |
+| `machines/test_vmc.machine.json` | Synthetic test machine for `tests/hsim` (V9). Travels and spindle nose copy the V9 provisional setups. Invented numbers, no placeholders, so test runs can be "verified". Never use it for a real program. |
+| `jobs/vise_basic.job.json`, `jobs/vise_tall.job.json`, `jobs/clamps_plate.job.json` | The three V9 provisional setups (`tests/hsim/setups/*.json`) converted to `hsim.job/1`, for `test_vmc`. Each job keeps the table as a fixture box, as V9 had it. |
+
+## What the founder needs to supply for the shop machine
+
+From the machine and its documents: model, X/Y/Z travel in machine coordinates (read at each
+limit), feed and rapid rates, spindle limit, pocket count, tool-change position, and the table,
+spindle nose, and spindle head measured (or a drawing). From the control's settings pages:
+control generation and software version, Setting 9 (units), Setting 40 (D as radius or
+diameter), Setting 58 (cutter comp type), the G73 retract and G83 clearance settings, how
+P without a decimal point is read, the arc end-point tolerance, the nesting limit for M97/M98,
+and the shop's rules for H and D numbers. Replace each value, delete its `placeholders` entry,
+and have the founder review the file.

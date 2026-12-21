@@ -14,7 +14,7 @@ FLAGS=(-std=c++23 -O2 -Wall -Wextra -Werror -I. "${EXTRA[@]}")
 OUT=build-smoke
 mkdir -p "$OUT"
 
-TYPES=(engine/types/curve2d.cc engine/types/mesh.cc engine/types/region2d.cc engine/types/result.cc)
+TYPES=(engine/types/curve2d.cc engine/types/machine.cc engine/types/mesh.cc engine/types/region2d.cc engine/types/result.cc)
 TESTING=(engine/testing/cam_test.cc engine/testing/data_file_smoke.cc)  # data_file.cc needs Bazel runfiles
 MAIN=(engine/testing/cam_test_main.cc)
 CLDATA=(engine/ports/cldata.cc)
@@ -29,7 +29,7 @@ CONFORMANCE=(engine/conformance/region2d_ops_conformance.cc
 
 build() { local name=$1; shift; echo "build $name"; "$CXX" "${FLAGS[@]}" "$@" -o "$OUT/$name"; }
 
-build types_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/types/types_test.cc
+build types_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" engine/types/types_test.cc
 build cldata_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" engine/ports/cldata_test.cc
 build fakes_test "${TYPES[@]}" "${TESTING[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${FAKES[@]}" "${CONFORMANCE[@]}" engine/fakes/fakes_test.cc
 CODEC=(engine/cldata/json.cc engine/cldata/jsonl_codec.cc)
@@ -60,10 +60,14 @@ build heights_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/fakes/fake_
 CAD_IMPORT=(app/cad_import/bundle.cc app/cad_import/face_naming.cc)
 build cad_import_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/fakes/fake_geometry_kernel.cc \
   engine/tools/json_doc.cc "${CAD_IMPORT[@]}" app/cad_import/cad_import_test.cc
+SETUP=(engine/sim/setup/hsim_setup.cc engine/sim/setup/hsim_setup_writer.cc engine/sim/setup/json_text.cc
+       engine/sim/setup/prerun_check.cc engine/tools/json_doc.cc engine/tools/tool_library_file.cc)
+build setup_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" "${SETUP[@]}" \
+  engine/sim/setup/setup_test_data.cc engine/sim/setup/hsim_setup_test.cc engine/sim/setup/prerun_check_test.cc
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0
-for t in types_test cldata_test fakes_test fake_core_test cad_import_test heights_test jsonl_codec_test gcode_interpreter_test haas_dialect_test heightmap_stock_test posted_program_check_test tools_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
+for t in types_test cldata_test fakes_test fake_core_test cad_import_test heights_test jsonl_codec_test gcode_interpreter_test haas_dialect_test heightmap_stock_test posted_program_check_test tools_test setup_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
   echo "== $t"
   "$OUT/$t" | tail -1 || status=1
 done

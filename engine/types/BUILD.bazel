@@ -8,6 +8,7 @@ cc_library(
     name = "types",
     srcs = [
         "curve2d.cc",
+        "machine.cc",
         "mesh.cc",
         "region2d.cc",
         "result.cc",
@@ -34,6 +35,7 @@ cc_test(
     srcs = ["types_test.cc"],
     deps = [
         ":types",
+        "//engine/fixtures",
         "//engine/testing",
     ],
 )

@@ -1,0 +1,36 @@
+{
+  "schema": "hsim.job/1",
+  "units": "mm",
+  "description": "100 x 60 x 20 plate clamped straight to the table with two strap clamps over its left and right ends. Converted from tests/hsim/setups/clamps_plate.json (V9); all G-code and numbers are test data, not measurements of the shop's machine.",
+  "machine_id": "test-vmc-synthetic",
+  "work_offsets": {
+    "G54": [-350.0, -200.0, -400.0]
+  },
+  "length_offsets": {
+    "1": {"geometry": 95.0, "wear": 0.0}
+  },
+  "diameter_offsets": {
+    "1": {"geometry": 10.0, "wear": 0.0}
+  },
+  "tool_library": {
+    "schema": "cam.tools/1",
+    "units": "mm",
+    "tools": [
+      {"id": "t1", "number": 1, "length_offset": 1, "diameter_offset": 1,
+       "description": "10 mm 3FL flat end mill",
+       "cutter": {"shape": "flat", "diameter": 10.0, "flute_length": 22.0, "shank_diameter": 10.0, "overall_length": 75.0},
+       "holder": {"name": "CT40 ER32 collet chuck", "profile": [[22.0, 0.0], [31.75, 15.0], [31.75, 35.0], [20.0, 60.0]]},
+       "stick_out": 35.0, "gauge_length": 95.0}
+    ]
+  },
+  "setup_wcs": "G54",
+  "stock": {"min": [0.0, 0.0, -20.0], "max": [100.0, 60.0, 0.0]},
+  "fixtures": [
+    {"name": "left clamp", "kind": "clamp", "do_not_cut": true, "shape": "box", "min": [-40.0, 24.0, 0.0], "max": [15.0, 36.0, 12.0]},
+    {"name": "left clamp stud", "kind": "clamp", "do_not_cut": true, "shape": "box", "min": [-30.0, 27.0, -20.0], "max": [-24.0, 33.0, 20.0]},
+    {"name": "right clamp", "kind": "clamp", "do_not_cut": true, "shape": "box", "min": [85.0, 24.0, 0.0], "max": [140.0, 36.0, 12.0]},
+    {"name": "right clamp stud", "kind": "clamp", "do_not_cut": true, "shape": "box", "min": [124.0, 27.0, -20.0], "max": [130.0, 33.0, 20.0]},
+    {"name": "table", "kind": "table", "do_not_cut": true, "shape": "box", "min": [-300.0, -150.0, -60.0], "max": [400.0, 210.0, -20.0]}
+  ],
+  "subprograms": []
+}
