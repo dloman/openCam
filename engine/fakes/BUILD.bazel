@@ -6,6 +6,14 @@ package(default_visibility = ["//visibility:public"])
 # Test-only: never linked into the shipped product.
 
 cc_library(
+    name = "fake_collision_world",
+    testonly = True,
+    srcs = ["fake_collision_world.cc"],
+    hdrs = ["fake_collision_world.h"],
+    deps = ["//engine/ports:collision_world", "//engine/types"],
+)
+
+cc_library(
     name = "fake_geometry_kernel",
     testonly = True,
     srcs = ["fake_geometry_kernel.cc"],
@@ -57,12 +65,14 @@ cc_test(
     name = "fakes_test",
     srcs = ["fakes_test.cc"],
     deps = [
+        ":fake_collision_world",
         ":fake_geometry_kernel",
         ":fake_operation",
         ":fake_post_runtime",
         ":fake_region2d_ops",
         ":fake_stock_model",
         ":fake_tool_library",
+        "//engine/conformance:collision_world_conformance",
         "//engine/conformance:geometry_kernel_conformance",
         "//engine/conformance:post_runtime_conformance",
         "//engine/conformance:region2d_ops_conformance",
