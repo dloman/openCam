@@ -21,11 +21,11 @@ Wave-1 packages can run in parallel after the spine (build-plan/13). Each card l
 | [V3](V3.md) | Verification checks on posted code | verification | safety-critical | in progress |
 | [V4](V4.md) | Machine kinematic simulation of posted code (R3) | verification | safety-critical | open (needs RFC 0007, 0008) |
 | [V5](V5.md) | Interpreter: rotary axes, tilted plane, TCP (R3) | verification | safety-critical | open |
-| [V6](V6.md) | Haas dialect interpreter for any program (hsim) | verification | safety-critical | open |
+| [V6](V6.md) | Haas dialect interpreter for any program (hsim) | verification | safety-critical | in progress (subprograms, cutter comp done) |
 | [V7](V7.md) | Shop setup: machine, offsets, tools, fixtures (hsim) | verification | safety-critical | open |
 | [V8](V8.md) | Cycle time with acceleration (hsim) | verification | light | open |
-| [V9](V9.md) | hsim qualification and release gate | verification | safety-critical | open |
-| [A4](A4.md) | hsim web app and WebAssembly engine build | app | light / safety-critical | open |
+| [V9](V9.md) | hsim qualification and release gate | verification | safety-critical | in progress (fault set, runner, procedure done; 5/20 detected) |
+| [A4](A4.md) | hsim web app and WebAssembly engine build | app | light / safety-critical | in progress (wasm build, playback, issues done) |
 | [A1](A1.md) | Project file and CLI skeleton | app | light | open |
 | [A2](A2.md) | Tool library and speeds/feeds | app | automatic | done (pending CI) |
 | [A3](A3.md) | Viewer prototype and viewport spike | app | automatic | open |
