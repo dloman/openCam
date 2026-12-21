@@ -1,7 +1,8 @@
 # 0007 Machine kinematics and geometry in MachineDefinition
 
-Status: proposed (revised 2026-12-21: general link tree instead of two fixed chains, at the
-founder's request). Date: 2026-12-18. Author: Claude Code session, for the founder.
+Status: accepted. Date: 2026-12-18 (revised 2026-12-21: general link tree instead of two fixed
+chains, at the founder's request). Author: Claude Code session, for the founder. Accepted by the
+founder 2026-12-21.
 
 ## Problem
 
@@ -248,4 +249,4 @@ sub-spindle). The tree holds them; picking the active spindle and workpiece per 
 
 ## Decision
 
-Pending founder review.
+Accepted by the founder on 2026-12-21, as revised (general link tree).
