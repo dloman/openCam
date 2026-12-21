@@ -1,6 +1,7 @@
 # 0008 CollisionWorld port
 
-Status: proposed. Date: 2026-12-18. Author: Claude Code session, for the founder.
+Status: accepted. Date: 2026-12-18. Author: Claude Code session, for the founder. Accepted by the
+founder 2026-12-21.
 
 ## Problem
 
@@ -148,4 +149,4 @@ Rules:
 
 ## Decision
 
-Pending founder review.
+Accepted by the founder on 2026-12-21, as proposed.
