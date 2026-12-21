@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Task V9: hsim fault-injection set, clean set, and the release-gate runner.
+filegroup(
+    name = "assets",
+    srcs = ["manifest.json"] + glob([
+        "faults/*.nc",
+        "clean/*.nc",
+        "setups/*.json",
+    ]),
+)
+
+cc_library(
+    name = "fault_set",
+    testonly = True,
+    srcs = [
+        "fault_set.cc",
+        "hsim_json.cc",
+    ],
+    hdrs = [
+        "fault_set.h",
+        "hsim_json.h",
+    ],
+    deps = [
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/verify:posted_program_check",
+        "//engine/stock/heightmap:heightmap_stock",
+        "//engine/types",
+    ],
+)
+
+cc_test(
+    name = "fault_set_test",
+    srcs = ["fault_set_test.cc"],
+    data = [":assets"],
+    deps = [
+        ":fault_set",
+        "//engine/testing",
+    ],
+)

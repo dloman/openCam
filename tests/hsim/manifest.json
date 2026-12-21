@@ -1,0 +1,149 @@
+{
+  "schema": "hsim.faults/0-provisional",
+  "note": "Fault-injection and clean sets for hsim (task V9). All programs are hand-written and unverified on a machine. Format: tests/hsim/README.md.",
+  "faults": [
+    {
+      "id": "F01", "fault": "rapid_into_stock", "title": "Rapid into stock",
+      "program": "faults/f01_rapid_into_stock.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "rapid_into_stock", "line": 15, "lineText": "G00 Z-3."},
+      "detectedBy": "V3", "needs": ["V3"]
+    },
+    {
+      "id": "F02", "fault": "rapid_through_vise_jaw", "title": "Rapid through a vise jaw",
+      "program": "faults/f02_rapid_through_vise_jaw.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "fixture_contact", "line": 15, "lineText": "G00 X50.", "bodies": ["tool", "fixed jaw"]},
+      "detectedBy": "V4", "needs": ["V4", "V7"]
+    },
+    {
+      "id": "F03", "fault": "rapid_through_clamp", "title": "Rapid through a clamp",
+      "program": "faults/f03_rapid_through_clamp.nc", "setup": "setups/clamps_plate.json",
+      "expect": {"kind": "fixture_contact", "line": 14, "lineText": "G00 X50.", "bodies": ["tool", "left clamp"]},
+      "detectedBy": "V4", "needs": ["V4", "V7"]
+    },
+    {
+      "id": "F04", "fault": "holder_into_pocket_wall", "title": "Holder into a deep pocket wall",
+      "program": "faults/f04_holder_into_pocket_wall.nc", "setup": "setups/vise_tall.json",
+      "expect": {"kind": "holder_contact", "line": 31, "lineText": "G01 Z-40.", "bodies": ["holder", "stock"]},
+      "detectedBy": "V3", "needs": ["V3"],
+      "notes": "V3 finds it with the height map's conservative holder cylinder; V4 must find it again with the real holder profile."
+    },
+    {
+      "id": "F05", "fault": "shank_above_flutes", "title": "Shank rubbing above the flutes",
+      "program": "faults/f05_shank_above_flutes.nc", "setup": "setups/vise_tall.json",
+      "expect": {"kind": "shank_contact", "line": 16, "lineText": "G01 X-3.", "bodies": ["shank", "stock"]},
+      "detectedBy": "V4", "needs": ["V4", "V7"],
+      "notes": "The height map treats the whole cutter as cutting and has no flute length, so V3 cannot see this."
+    },
+    {
+      "id": "F06", "fault": "spindle_nose_into_vise", "title": "Spindle nose into the vise",
+      "program": "faults/f06_spindle_nose_into_vise.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "spindle_contact", "line": 15, "lineText": "G01 Z-80.", "bodies": ["spindle nose", "fixed jaw"]},
+      "detectedBy": "V4", "needs": ["V4", "V7"]
+    },
+    {
+      "id": "F07", "fault": "z_overtravel_wrong_h", "title": "Z over-travel from a wrong H",
+      "program": "faults/f07_z_overtravel_wrong_h.nc", "setup": "setups/vise_basic.json",
+      "overrides": {"lengthOffsets": {"1": 950.0}},
+      "expect": {"kind": "axis_overtravel", "line": 12, "lineText": "G43 H01 Z25.", "axis": "Z"},
+      "detectedBy": "V4", "needs": ["V4", "V7"]
+    },
+    {
+      "id": "F08", "fault": "x_overtravel_wrong_g54", "title": "X over-travel from a wrong G54",
+      "program": "faults/f08_x_overtravel_wrong_g54.nc", "setup": "setups/vise_basic.json",
+      "overrides": {"workOffsets": {"G54": [-850.0, -200.0, -400.0]}},
+      "expect": {"kind": "axis_overtravel", "line": 11, "lineText": "G00 G90 G54 X50.", "axis": "X"},
+      "detectedBy": "V4", "needs": ["V4", "V7"]
+    },
+    {
+      "id": "F09", "fault": "g43_without_h", "title": "G43 without H",
+      "program": "faults/f09_g43_without_h.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "missing_length_offset", "line": 13, "lineText": "G43 Z25."},
+      "detectedBy": "V6", "needs": ["V6", "V7"],
+      "notes": "What the control does with G43 and no H must come from the machine profile (alarm, H0, or the last H)."
+    },
+    {
+      "id": "F10", "fault": "wrong_d_on_comp", "title": "Wrong D on cutter compensation",
+      "program": "faults/f10_wrong_d_on_comp.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "wrong_diameter_offset", "line": 16, "lineText": "G41 D11"},
+      "detectedBy": "V6", "needs": ["V6", "V7"],
+      "today": {"kind": "program_error", "line": 16, "messageContains": "cutter compensation"}
+    },
+    {
+      "id": "F11", "fault": "comp_gouge_inside_corner", "title": "Cutter comp gouge on a small inside corner",
+      "program": "faults/f11_comp_gouge_inside_corner.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "comp_interference", "line": 18, "lineText": "G03 X70. Y18."},
+      "detectedBy": "V6", "needs": ["V6", "V7"],
+      "today": {"kind": "program_error", "line": 15, "messageContains": "cutter compensation"},
+      "notes": "With look-ahead the real control may raise the alarm while reading the block before the arc; V6 records which line the control names."
+    },
+    {
+      "id": "F12", "fault": "spindle_off_feeding", "title": "Spindle off while feeding",
+      "program": "faults/f12_spindle_off_feeding.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "spindle_off_feed", "line": 15, "lineText": "G01 Z-2."},
+      "detectedBy": "V4", "needs": ["V4"],
+      "notes": "The interpreter already records spindle state per motion (Motion::spindleOn); no check reads it yet."
+    },
+    {
+      "id": "F13", "fault": "feed_missing", "title": "Feed missing (F never set before G1)",
+      "program": "faults/f13_feed_missing.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "program_error", "line": 14, "lineText": "G01 Z-2.", "messageContains": "without feed rate"},
+      "detectedBy": "V1", "needs": ["V1"]
+    },
+    {
+      "id": "F14", "fault": "g91_left_on", "title": "G91 left on",
+      "program": "faults/f14_g91_left_on.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "axis_overtravel", "line": 23, "lineText": "G43 H02 Z5.", "axis": "Z"},
+      "detectedBy": "V4", "needs": ["V4", "V6", "V7"],
+      "today": {"kind": "cannot_verify", "line": 24},
+      "notes": "Today Z is unknown after G28, so the first feed move after it cannot be simulated. With machine home known (V7) the G43 block itself over-travels."
+    },
+    {
+      "id": "F15", "fault": "arc_wrong_plane", "title": "Arc in the wrong plane (end point alarm)",
+      "program": "faults/f15_arc_wrong_plane_alarm.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "program_error", "line": 17, "lineText": "G02 X50. Y40.", "messageContains": "arc radius mismatch"},
+      "detectedBy": "V1", "needs": ["V1"]
+    },
+    {
+      "id": "F16", "fault": "arc_wrong_plane", "title": "Arc in the wrong plane (valid in G18)",
+      "program": "faults/f16_arc_wrong_plane_valid_xz.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "arc_plane_words", "line": 18, "lineText": "G02 X60. Y30."},
+      "detectedBy": "V6", "needs": ["V6"],
+      "today": {"kind": "cannot_verify", "line": 18, "messageContains": "outside XY"},
+      "notes": "Today it fails closed only because the height map cannot sweep XZ arcs. When it can, V6 must flag J in G18 (or the control's behaviour) before this case can pass."
+    },
+    {
+      "id": "F17", "fault": "inch_program_metric_setup", "title": "Inch program on a metric setup",
+      "program": "faults/f17_inch_program_metric_setup.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "units_mismatch", "line": 9, "lineText": "G20"},
+      "detectedBy": "V6", "needs": ["V6", "V7"]
+    },
+    {
+      "id": "F18", "fault": "peck_past_hole_bottom", "title": "Peck depth past the hole bottom",
+      "program": "faults/f18_peck_past_hole_bottom.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "fixture_contact", "line": 14, "lineText": "G83 Z-45.", "bodies": ["tool", "vise base"]},
+      "detectedBy": "V4", "needs": ["V4", "V7"],
+      "today": {"kind": "rapid_into_stock", "line": 14},
+      "notes": "Today's report is an artifact: the height map counts a cell lowered to the stock bottom as material, so the G83 rapid back down to the last depth plus clearance, below the bottom of the through hole, reads as a rapid into stock. If V2 fixes that, this case passes silently until V4 lands; update 'today' in the same change."
+    },
+    {
+      "id": "F19", "fault": "subprogram_not_found", "title": "Subprogram not found",
+      "program": "faults/f19_subprogram_not_found.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "subprogram_not_found", "line": 14, "lineText": "M98 P2000"},
+      "detectedBy": "V6", "needs": ["V6"],
+      "today": {"kind": "program_error", "line": 14, "messageContains": "M98"}
+    },
+    {
+      "id": "F20", "fault": "unknown_code", "title": "Unknown code",
+      "program": "faults/f20_unknown_code.nc", "setup": "setups/vise_basic.json",
+      "expect": {"kind": "program_error", "line": 11, "lineText": "G05.1", "messageContains": "unsupported G code"},
+      "detectedBy": "V1", "needs": ["V1"]
+    }
+  ],
+  "clean": [
+    {"id": "C01", "title": "Outside contour with arcs", "program": "clean/c01_outside_contour.nc", "setup": "setups/vise_basic.json"},
+    {"id": "C02", "title": "Spot and peck drill, G99/G98", "program": "clean/c02_spot_and_peck_drill.nc", "setup": "setups/vise_basic.json"},
+    {"id": "C03", "title": "Helical entry and circular pocket", "program": "clean/c03_helix_circular_pocket.nc", "setup": "setups/vise_basic.json"},
+    {"id": "C04", "title": "G82 dwell, G04, G73 chip break", "program": "clean/c04_chip_break_and_dwell.nc", "setup": "setups/vise_basic.json"},
+    {"id": "C05", "title": "Slots between strap clamps", "program": "clean/c05_slots_between_clamps.nc", "setup": "setups/clamps_plate.json"}
+  ]
+}

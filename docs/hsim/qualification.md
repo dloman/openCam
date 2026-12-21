@@ -1,0 +1,260 @@
+# hsim qualification and release gate
+
+Status: proposed (task V9, first slice, 2026-12-21). Needs founder review before it is used.
+Applies to: hsim, the browser simulator for the shop's 3-axis Haas (decision 0009).
+Owner: V9. Assets: `tests/hsim/` (fault set, clean set, runner).
+
+hsim may be used as **the first check before a program runs on the Haas** only after a release
+passes every gate below and the founder and the machinist sign the release record. Until then
+the shop keeps its current practice: air cut first, single block, feed and rapid override.
+Even after release, first runs of new programs still use single block and overrides
+(decision 0009, rule 6).
+
+## 1. The gates
+
+A release passes only when all of these hold for the exact build being released (same commit,
+same WebAssembly bundle):
+
+| # | gate | evidence |
+|---|---|---|
+| G1 | Every fault-injection case is detected on its line, and none is pending | CI log of `bazel test //tests/hsim/...` plus the same set run in the web build |
+| G2 | The clean set reports no issues, or each issue is explained and fixed | CI log; list of explained issues |
+| G3 | Air-cut correlation on the real Haas within 0.01 mm at every compared block, for at least ten programs | signed correlation sheets (section 4) |
+| G4 | Fail-closed audit reviewed, every path closed or justified | completed checklist (section 5) |
+| G5 | Identical results in Chrome, Firefox, Edge, and the native test build | hash table (section 6) |
+| G6 | Fuzzing of the interpreter (V6) finds no crash, hang, or silent acceptance | CI fuzz job log |
+| G7 | Founder and machinist sign the release record | section 7 |
+
+Any failed gate blocks the release. There is no partial release and no waiver for G1, G3 or G4.
+
+## 2. Fault-injection set (G1)
+
+The set lives in `tests/hsim/manifest.json` with one program per fault in `tests/hsim/faults/`
+and setups in `tests/hsim/setups/` (format in `tests/hsim/README.md`). It covers every fault
+class in tasks/V9.md: rapid into stock, rapid through a vise jaw and a clamp, holder into a deep
+pocket wall, shank rubbing above the flutes, spindle nose into the vise, Z over-travel from a
+wrong H, X over-travel from a wrong G54, G43 without H, wrong D on cutter comp, comp gouge on a
+small inside corner, spindle off while feeding, feed missing, G91 left on, arc in the wrong plane
+(two cases), inch program on a metric setup, peck depth past the hole bottom, subprogram not
+found, unknown code.
+
+Rules:
+
+1. Each case names the issue kind and the exact source line hsim must report. Detecting it on a
+   different line is a miss.
+2. The runner fails if any available case is missed, if a fault class is removed, or if a
+   pending case that fails closed today stops doing so.
+3. For release, the runner must report **zero pending cases**: every card the cases need (V4,
+   V6, V7) is done and linked.
+4. The same set must also pass in the web build (A4), loaded through the user interface's file
+   path, not only in the native test.
+5. When a crash or near miss happens in the shop that hsim should have caught, add it as a new
+   case before the next release.
+6. Case programs are hand-written and never run on a machine. They are test inputs only.
+
+Status at this slice: 5 of 20 cases detected today (F01, F04, F13, F15, F20); 15 pending on V4,
+V6 and V7, of which 9 pass silently today. See the status table in `tests/hsim/README.md`.
+
+## 3. Clean set (G2)
+
+The clean set is programs that are known to be good, so any issue hsim reports on them is a false
+alarm. It starts with the five programs in `tests/hsim/clean/` and grows to the V6 corpus: every
+real shop program the founder supplies that has run on the Haas without trouble, with its real
+setup (offsets, tools, workholding) entered through V7.
+
+- Each clean program must report no issues and no "cannot verify".
+- A false issue is not waived. It is explained (hsim bug, wrong setup data, a control setting
+  missing from the machine profile), fixed, and the program re-run. The explanation goes in the
+  release record.
+- A clean program that turns out to have a real problem moves to the fault set.
+
+## 4. Air-cut correlation on the real Haas (G3)
+
+Purpose: show that hsim puts the machine where the control puts it, block by block, with the
+shop's real offsets, on the shop's real control. This tests the interpreter, the machine
+profile (settings), the offsets path (G54 + H), canned-cycle expansion, and cutter
+compensation against the control itself.
+
+### 4.1 Choosing programs and blocks
+
+Use at least ten programs. Together they must include:
+
+- openCam output, hand-written programs, and other-CAM programs;
+- at least two tool changes with G43 H, and at least two work offsets (G54 plus one of G55-G59 or
+  G154 P);
+- G81/G82/G83/G73 cycles with G98 and G99, and G84 if the shop taps;
+- G02/G03 arcs in XY with I/J and with R, and a helix;
+- cutter compensation G41/G42 with lead-in and lead-out;
+- M98 subprograms and M97 local subroutines, if the shop uses them;
+- G28 returns, and a G91 section.
+
+In each program pick 10 to 20 compare blocks, chosen before the run and written on the
+correlation sheet:
+
+- the G43 block and the first feed block after every tool change;
+- the R level and the final Z of the first and last hole of each canned cycle;
+- the end of every arc and helix in the first contour of each tool;
+- the comp start-up block, one block mid-contour, and the comp cancel block;
+- the first block after every M98/M97 return and after every G28;
+- the first block after any change of work offset, G91/G90, or G20/G21;
+- the last cutting block of each tool.
+
+### 4.2 Preparing the comparison sheet
+
+1. Enter the job's real setup in hsim (machine profile, work offsets, H and D tables, tools,
+   stock, fixtures) exactly as on the control. Print the offset pages hsim used.
+2. Choose an **air gap** large enough that the deepest point of the program clears the stock and
+   every fixture with margin: at least the program's deepest Z below the part top plus 25 mm.
+   Record it.
+3. In hsim, raise G54 Z (and every other work offset used) by the air gap, run the program, and
+   confirm hsim reports **no contact of any kind** in the raised setup. If it reports any,
+   increase the air gap.
+4. Print the sheet: for each compare block, the source line, the block text, and hsim's position
+   at the end of the block in work coordinates and in machine coordinates, to 0.001 mm.
+
+### 4.3 Running on the machine
+
+Safety steps, in this order, every time:
+
+1. Two people: the machinist at the control, a second person reading and recording.
+2. Load the program and verify it is the same file hsim ran (compare program number and line
+   count; a checksum when the control can show one).
+3. Raise the work offsets by the recorded air gap: write the original G54 Z (and the others
+   used) on the sheet, add the air gap, and have the second person check the typed values.
+4. Rapid override at its lowest step (5 % on the Haas, or 25 % if the control has no 5 %), feed
+   override at 10 % to start; raise only when the first moves of each tool are confirmed.
+5. Coolant off. Spindle on at the programmed speed or the lowest safe speed the machinist
+   chooses, so the program runs as written (some controls alarm on feed moves with the spindle
+   stopped).
+6. **Single block on** for the whole first run. Hand on Feed Hold; E-stop in reach. Doors closed.
+7. Before each tool's first move, the machinist watches the Distance To Go page and confirms the
+   tool is heading where expected. If anything is unexpected: Feed Hold, then Reset, and stop the
+   correlation.
+
+### 4.4 Reading positions
+
+- At each compare block, press Cycle Start once in single block, wait until all motion stops and
+  Distance To Go reads zero on every axis, then read the position pages (POSIT on the Haas):
+  the **Work** page (G54 coordinates, which include the air gap) and the **Machine** page.
+- Read all three decimal places. Photograph the screen as well as writing the numbers.
+- In a canned cycle, note how the control stops in single block (after each hole, or after
+  each step of the cycle); record the control's behaviour on the sheet so V6's profile matches it.
+- After the run, restore the original work offsets and have the second person check them against
+  the values written on the sheet.
+
+### 4.5 Comparing
+
+- For each compare block and each axis, compute control minus hsim in work coordinates and in
+  machine coordinates (hsim's numbers from the raised setup).
+- **Pass:** every difference is within **0.01 mm**.
+- **Fail:** any difference above 0.01 mm, or any block where the control alarmed and hsim did not
+  (or the reverse). Stop correlating that program. Record the block, both positions, and the
+  likely cause (hsim bug, setup entry error, control setting missing from the profile). Fix and
+  repeat the whole program. A failure that is not explained and fixed blocks the release.
+- The machine-coordinate comparison is not optional: it is what proves the offset path
+  (G54 + H) that wrong-offset crashes depend on.
+
+### 4.6 Correlation sheet (one per program)
+
+```text
+Program: ____________  file checksum: ________  hsim build: ________  date: ________
+Setup file: __________  air gap: ______ mm
+Original G54 Z: ________  raised to: ________  restored and checked by: ________
+
+line | block text | hsim work X Y Z | control work X Y Z | hsim mach X Y Z | control mach X Y Z | max |diff| | ok
+-----+------------+-----------------+--------------------+-----------------+--------------------+------------+---
+     |            |                 |                    |                 |                    |            |
+
+Control behaviour noted (single block in cycles, alarms): ____________________________
+Result: PASS / FAIL        Machinist: __________________  Recorder: __________________
+```
+
+## 5. Fail-closed audit (G4)
+
+Decision 0009, rule 1: hsim says "verified" only when it modelled every block. This audit lists
+every path where hsim could say "verified" without having modelled something. Each item must be
+**closed** (hsim stops with "cannot verify" and the line, or models it exactly and has a test) or
+**justified** in review (why it cannot hide a crash), with the reviewer's initials.
+
+Checklist (extend it whenever a card adds a feature):
+
+| # | path | what to check | known state at this slice | closed / justified | reviewer |
+|---|---|---|---|---|---|
+| A1 | Unknown G or M code | stops with the line | interpreter rejects unsupported codes (F20) | | |
+| A2 | Unknown address letter, malformed number, unbalanced comment | stops with the line | rejected by the parser | | |
+| A3 | Words the active plane or code does not use (J in G18, P on G01) | stops, or the control's documented behaviour from the profile | ignored silently today (F16 fails closed only through V2) | | |
+| A4 | Settings-dependent behaviour (G28, P units, peck clearances, arc tolerance, inch/metric default, Setting 40) | read from the machine profile, none hard-coded | hard-coded defaults in `InterpOptions` today | | |
+| A5 | Macro variables `#`, G65 | "cannot verify" until a macro card exists | `#` rejected as an unknown letter | | |
+| A6 | Subprograms M98/M97/M99 | modelled, or "cannot verify" when not loaded | M98 rejected (F19) | | |
+| A7 | Block delete `/` | the switch state is part of the setup and shown in the result | always skipped today (`blockDelete = true`) | | |
+| A8 | Optional stop M01, program stop M00 | no effect on motion; justified | ignored | | |
+| A9 | Positions unknown after power-up or G28 | motions from an unknown position are modelled (machine home known, V7) or "cannot verify" | V3 skips **rapids** with an unknown position without an issue; feeds are reported | | |
+| A10 | G28 / home motions | modelled through the intermediate point to machine home | skipped by V3 | | |
+| A11 | Tool not in the setup | stops before the run (V7) | reported per motion (`unknown_tool`) | | |
+| A12 | H or D register missing or not matching the tool | stops before the run (V7) | H and D values not used today (F07, F09, F10) | | |
+| A13 | G43 without H; G49 / no length comp when moving | profile behaviour, flagged | accepted silently (F09) | | |
+| A14 | Cutter compensation | modelled as the control does it, alarms reproduced | G41/G42 rejected (F10, F11) | | |
+| A15 | Arcs outside XY, helices | modelled or "cannot verify" | V2 refuses non-XY arcs, which fails closed | | |
+| A16 | Motions outside the stock box | checked against fixtures and machine bodies (V4) | the height map sees only cells over the stock; fixtures not modelled (F02, F03, F06) | | |
+| A17 | Non-flute contact (shank, holder profile, spindle nose) | V4 contact with the real geometry | holder as one cylinder only; no shank or nose check (F05, F06) | | |
+| A18 | Axis travel in machine coordinates | V4 with V7 offsets | not checked (F07, F08) | | |
+| A19 | Work coordinate changes G10, G52, G92, G54.1/G154, G51, G68 | modelled or "cannot verify" | rejected as unsupported except G54-G59 | | |
+| A20 | Inch/metric G20/G21 against the control setting | compared with the profile | G20 accepted and scaled silently (F17) | | |
+| A21 | Spindle stopped or reversed while cutting | flagged | not checked (F12) | | |
+| A22 | Feed rate zero or missing; F in G93/G95 | stops | G01 without feed stops (F13); G93/G95 rejected | | |
+| A23 | Program without M30/M02, or text after M30 | warning shown; text after the end not silently dropped | warning only; lines after M30 ignored | | |
+| A24 | Errors inside a check (library limits, resolution) | the whole result becomes "cannot verify", never a partial pass | V3 returns an error, so the runner reports `cannot_verify` | | |
+| A25 | Crash, out-of-memory, or timeout in the WebAssembly build | the UI shows "cannot verify", never a stale result | A4 | | |
+| A26 | Result screen | "verified" only with zero issues, zero "cannot verify", and blocks modelled = blocks in the file, both counts shown | A4 | | |
+| A27 | Height-map limits (cell size, bottom of stock) | stated in the result; no false "verified" from resolution | V2 counts a cell at the stock bottom as material (F18 artifact) | | |
+
+## 6. Determinism across browsers (G5)
+
+1. Build the release bundle once (A4). Record the commit and the bundle's SHA-256.
+2. Run the full fault set, the clean set, and the correlation programs:
+   - in the native test build (`bazel test //tests/hsim/...` plus the result export tool A4
+     provides);
+   - in the current stable Chrome, Firefox and Edge on the shop PC (record each version), loading
+     the same files through the user interface.
+3. Export each run's results as the canonical JSON A4 defines (issues sorted by line, then kind,
+   then bodies; numbers printed with fixed precision) and compute SHA-256 per program.
+4. Every hash must match across the four columns. Any difference blocks the release until the
+   cause is found (typically floating-point contraction, a different library path, or iteration
+   order) and fixed.
+
+```text
+program | native | Chrome ____ | Firefox ____ | Edge ____ | same?
+```
+
+## 7. Release record (template)
+
+Copy this into `docs/hsim/releases/<version>.md` for every release and fill it in completely.
+
+```text
+hsim release record
+
+Version: ____________   Commit: ____________   Bundle SHA-256: ____________
+Date: ____________
+Machine: ____________ (control generation and software version: ____________)
+Machine profile file and version: ____________
+
+G1 Fault set: ___ of ___ cases detected on their line; pending: ___ (must be 0)
+   CI run: ____________   web build run: ____________
+G2 Clean set: ___ programs, ___ issues, all explained and fixed: yes / no
+   Explanations: ____________
+G3 Air-cut correlation: ___ programs, ___ compare blocks, max difference ______ mm (limit 0.01)
+   Sheets attached: yes / no
+G4 Fail-closed audit: ___ items, all closed or justified: yes / no   Reviewed by: ________
+G5 Determinism: native / Chrome ___ / Firefox ___ / Edge ___ all identical: yes / no
+G6 Fuzzing: CI job ____________, hours ______, findings: ____________
+
+Open limitations (things hsim does not check; shown to users in the app):
+  - ______________________________________________
+  - ______________________________________________
+
+Conditions of use: first runs of new programs still use single block, feed override and
+rapid override until the founder lifts this in writing.
+
+Founder:    ______________________   signature ______________   date ________
+Machinist:  ______________________   signature ______________   date ________
+```

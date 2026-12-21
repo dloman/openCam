@@ -1,0 +1,31 @@
+{
+  "schema": "hsim.setup/0-provisional",
+  "description": "100 x 60 x 50 block in a vise on 10 mm parallels. Jaws clamp in Y; jaw tops 10 mm below the part top.",
+  "units": "mm",
+  "machine": {
+    "name": "shop Haas mill, PLACEHOLDER numbers (not measured; V7 replaces them)",
+    "travel": {"min": [-762.0, -406.0, -508.0], "max": [0.0, 0.0, 0.0]},
+    "spindleNose": {"diameter": 140.0, "length": 120.0},
+    "control": {"units": "mm", "diameterOffsets": "diameter", "peckClearance": 1.0, "chipBreakRetract": 0.5}
+  },
+  "workOffsets": {"G54": [-350.0, -200.0, -400.0]},
+  "lengthOffsets": {"6": 95.0, "7": 100.0},
+  "diameterOffsets": {"6": 10.0, "7": 10.0},
+  "stock": {"min": [0.0, 0.0, -50.0], "max": [100.0, 60.0, 0.0]},
+  "fixtures": [
+    {"name": "fixed jaw", "kind": "vise_jaw", "min": [-30.0, -20.0, -130.0], "max": [130.0, 0.0, -10.0]},
+    {"name": "moving jaw", "kind": "vise_jaw", "min": [-30.0, 60.0, -130.0], "max": [130.0, 80.0, -10.0]},
+    {"name": "front parallel", "kind": "parallel", "min": [-10.0, 2.0, -60.0], "max": [110.0, 8.0, -50.0]},
+    {"name": "back parallel", "kind": "parallel", "min": [-10.0, 52.0, -60.0], "max": [110.0, 58.0, -50.0]},
+    {"name": "vise base", "kind": "vise_body", "min": [-30.0, 0.0, -130.0], "max": [130.0, 60.0, -60.0]},
+    {"name": "table", "kind": "table", "min": [-300.0, -150.0, -170.0], "max": [400.0, 210.0, -130.0]}
+  ],
+  "tools": [
+    {"t": 6, "h": 6, "d": 6, "description": "10 mm 3FL flat end mill, 32 mm flutes",
+     "cutter": {"shape": "flat", "diameter": 10.0, "fluteLength": 32.0, "shankDiameter": 10.0, "overallLength": 85.0},
+     "stickOut": 35.0, "gaugeLength": 95.0, "holder": {"name": "CT40 ER32 collet chuck", "profile": [[22.0, 0.0], [31.75, 15.0], [31.75, 35.0], [20.0, 60.0]]}},
+    {"t": 7, "h": 7, "d": 7, "description": "10 mm 3FL flat end mill, 12 mm flutes, long reach",
+     "cutter": {"shape": "flat", "diameter": 10.0, "fluteLength": 12.0, "shankDiameter": 10.0, "overallLength": 80.0},
+     "stickOut": 40.0, "gaugeLength": 100.0, "holder": {"name": "CT40 ER32 collet chuck", "profile": [[22.0, 0.0], [31.75, 15.0], [31.75, 35.0], [20.0, 60.0]]}}
+  ]
+}
