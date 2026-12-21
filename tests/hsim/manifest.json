@@ -122,8 +122,7 @@
       "program": "faults/f18_peck_past_hole_bottom.nc", "setup": "setups/vise_basic.json",
       "expect": {"kind": "fixture_contact", "line": 14, "lineText": "G83 Z-45.", "bodies": ["tool", "vise base"]},
       "detectedBy": "V4", "needs": ["V4", "V7"],
-      "today": {"kind": "rapid_into_stock", "line": 14},
-      "notes": "Today's report is an artifact: the height map counts a cell lowered to the stock bottom as material, so the G83 rapid back down to the last depth plus clearance, below the bottom of the through hole, reads as a rapid into stock. If V2 fixes that, this case passes silently until V4 lands; update 'today' in the same change."
+      "notes": "Passes with no issue today: nothing before V4 models the vise under the through hole. Until 2026-12-21 a V2 bug flagged it as a rapid into stock by accident; fixed, with a regression test in engine/stock/heightmap."
     },
     {
       "id": "F19", "fault": "subprogram_not_found", "title": "Subprogram not found",

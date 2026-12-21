@@ -205,6 +205,7 @@ Result<RemovalResult> HeightMapStock::remove(SnapshotId base, const Toolpath& tp
       holderCyl.diameter = 2.0 * hr;
       forCells(*g, hs, hr, [&](int i, int j) {
         if (lastHolderIssue == mi) return;
+        if (g->empty(i, j)) return;
         const double low = lowestAt(hs, g->center(i, j), holderCyl);
         if (low < g->at(i, j) - kEps) {
           out.issues.push_back({StockIssue::Kind::kHolderCollision, mi, s.a});
@@ -213,6 +214,7 @@ Result<RemovalResult> HeightMapStock::remove(SnapshotId base, const Toolpath& tp
       });
     }
     forCells(*g, s, R, [&](int i, int j) {
+      if (g->empty(i, j)) return;  // cut through: nothing left to hit or remove
       const double low = lowestAt(s, g->center(i, j), tool.cutter);
       double& h = g->at(i, j);
       if (low < h - kEps) {
@@ -237,7 +239,8 @@ Result<bool> HeightMapStock::isClear(SnapshotId snapshot, Vec3 a, Vec3 b, const 
   const Seg s{a, b};
   bool clear = true;
   forCells(g, s, 0.5 * tool.cutter.diameter, [&](int i, int j) {
-    if (clear && lowestAt(s, g.center(i, j), tool.cutter) < g.at(i, j) - kEps) clear = false;
+    if (clear && !g.empty(i, j) && lowestAt(s, g.center(i, j), tool.cutter) < g.at(i, j) - kEps)
+      clear = false;
   });
   return clear;
 }

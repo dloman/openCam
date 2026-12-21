@@ -42,6 +42,8 @@ class HeightMapStock final : public StockModel {
     double& at(int i, int j) { return h[static_cast<std::size_t>(j) * nx + i]; }
     double at(int i, int j) const { return h[static_cast<std::size_t>(j) * nx + i]; }
     Vec2 center(int i, int j) const { return origin + Vec2{(i + 0.5) * cell, (j + 0.5) * cell}; }
+    // A column cut down to the stock bottom holds no material (through holes, cut-offs).
+    bool empty(int i, int j) const { return at(i, j) <= bottom + 1e-9; }
   };
 
  private:

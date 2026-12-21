@@ -120,6 +120,36 @@ CAM_TEST(HeightMapStock, IsClear) {
   CAM_EXPECT(inSlot.value());
 }
 
+// Regression (found by the V9 fault set, F18): a column cut down to the stock bottom holds no
+// material, so a rapid back down inside a through hole, below the stock bottom, is not a rapid
+// into stock. Leaving the hole sideways into intact stock still is.
+CAM_TEST(HeightMapStock, ThroughHoleIsEmpty) {
+  HeightMapStock s(0.25);
+  auto base = s.createBox(Box3{{0, 0, -20}, {100, 60, 0}});
+  CAM_ASSERT(base.ok());
+  auto drilled = s.remove(base.value(), line({50, 30, 1}, {50, 30, -25}), flat10());
+  CAM_ASSERT(drilled.ok());
+  CAM_EXPECT(drilled.value().issues.empty());
+  const SnapshotId hole = drilled.value().snapshot;
+  CAM_EXPECT_NEAR(top(s, hole, {50, 30}), -20.0, 1e-12);
+
+  auto down = s.remove(hole, line({50, 30, 5}, {50, 30, -22}, MoveType::kRapid), flat10());
+  CAM_ASSERT(down.ok());
+  CAM_EXPECT(down.value().issues.empty());
+  auto clear = s.isClear(hole, {50, 30, 5}, {50, 30, -22}, flat10());
+  CAM_ASSERT(clear.ok());
+  CAM_EXPECT(clear.value());
+
+  auto sideways = s.remove(hole, line({50, 30, -15}, {70, 30, -15}, MoveType::kRapid), flat10());
+  CAM_ASSERT(sideways.ok());
+  bool rapid = false;
+  for (const auto& i : sideways.value().issues) rapid = rapid || i.kind == StockIssue::Kind::kRapidIntoStock;
+  CAM_EXPECT(rapid);
+  auto blocked = s.isClear(hole, {50, 30, -15}, {70, 30, -15}, flat10());
+  CAM_ASSERT(blocked.ok());
+  CAM_EXPECT(!blocked.value());
+}
+
 CAM_TEST(HeightMapStock, ArcsAndHelix) {
   HeightMapStock s(0.25);
   auto base = s.createBox(Box3{{0, 0, -20}, {100, 60, 0}});
