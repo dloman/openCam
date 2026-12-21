@@ -1,0 +1,40 @@
+{
+  "schema": "hsim.setup/0-provisional",
+  "description": "100 x 60 x 20 part in a 6 inch vise on 10 mm parallels. Jaws clamp in Y; jaw tops 5 mm below the part top.",
+  "units": "mm",
+  "machine": {
+    "name": "shop Haas mill, PLACEHOLDER numbers (not measured; V7 replaces them)",
+    "travel": {"min": [-762.0, -406.0, -508.0], "max": [0.0, 0.0, 0.0]},
+    "spindleNose": {"diameter": 140.0, "length": 120.0},
+    "control": {"units": "mm", "diameterOffsets": "diameter", "peckClearance": 1.0, "chipBreakRetract": 0.5}
+  },
+  "workOffsets": {"G54": [-350.0, -200.0, -400.0]},
+  "lengthOffsets": {"1": 95.0, "2": 90.0, "3": 115.0, "5": 60.0, "11": 75.0},
+  "diameterOffsets": {"1": 10.0, "2": 10.0, "3": 6.8, "5": 10.0, "11": 3.0},
+  "stock": {"min": [0.0, 0.0, -20.0], "max": [100.0, 60.0, 0.0]},
+  "fixtures": [
+    {"name": "fixed jaw", "kind": "vise_jaw", "min": [-30.0, -20.0, -100.0], "max": [130.0, 0.0, -5.0]},
+    {"name": "moving jaw", "kind": "vise_jaw", "min": [-30.0, 60.0, -100.0], "max": [130.0, 80.0, -5.0]},
+    {"name": "front parallel", "kind": "parallel", "min": [-10.0, 2.0, -30.0], "max": [110.0, 8.0, -20.0]},
+    {"name": "back parallel", "kind": "parallel", "min": [-10.0, 52.0, -30.0], "max": [110.0, 58.0, -20.0]},
+    {"name": "vise base", "kind": "vise_body", "min": [-30.0, 0.0, -100.0], "max": [130.0, 60.0, -30.0]},
+    {"name": "table", "kind": "table", "min": [-300.0, -150.0, -140.0], "max": [400.0, 210.0, -100.0]}
+  ],
+  "tools": [
+    {"t": 1, "h": 1, "d": 1, "description": "10 mm 3FL flat end mill",
+     "cutter": {"shape": "flat", "diameter": 10.0, "fluteLength": 22.0, "shankDiameter": 10.0, "overallLength": 75.0},
+     "stickOut": 35.0, "gaugeLength": 95.0, "holder": {"name": "CT40 ER32 collet chuck", "profile": [[22.0, 0.0], [31.75, 15.0], [31.75, 35.0], [20.0, 60.0]]}},
+    {"t": 2, "h": 2, "d": 2, "description": "10 mm 90 deg spot drill",
+     "cutter": {"shape": "spot_drill", "diameter": 10.0, "tipAngleDeg": 90.0, "fluteLength": 15.0, "shankDiameter": 10.0, "overallLength": 70.0},
+     "stickOut": 30.0, "gaugeLength": 90.0, "holder": {"name": "CT40 ER32 collet chuck", "profile": [[22.0, 0.0], [31.75, 15.0], [31.75, 35.0], [20.0, 60.0]]}},
+    {"t": 3, "h": 3, "d": 3, "description": "6.8 mm 140 deg carbide drill",
+     "cutter": {"shape": "drill", "diameter": 6.8, "tipAngleDeg": 140.0, "fluteLength": 50.0, "shankDiameter": 6.8, "overallLength": 90.0},
+     "stickOut": 55.0, "gaugeLength": 115.0, "holder": {"name": "CT40 ER32 collet chuck", "profile": [[22.0, 0.0], [31.75, 15.0], [31.75, 35.0], [20.0, 60.0]]}},
+    {"t": 5, "h": 5, "d": 5, "description": "10 mm stub end mill in a short holder",
+     "cutter": {"shape": "flat", "diameter": 10.0, "fluteLength": 15.0, "shankDiameter": 10.0, "overallLength": 50.0},
+     "stickOut": 20.0, "gaugeLength": 60.0, "holder": {"name": "CT40 ER16 short collet chuck", "profile": [[16.0, 0.0], [16.0, 25.0], [11.0, 40.0]]}},
+    {"t": 11, "h": 11, "d": 11, "description": "3 mm 2FL flat end mill",
+     "cutter": {"shape": "flat", "diameter": 3.0, "fluteLength": 8.0, "shankDiameter": 6.0, "overallLength": 50.0},
+     "stickOut": 15.0, "gaugeLength": 75.0, "holder": {"name": "CT40 ER32 collet chuck", "profile": [[22.0, 0.0], [31.75, 15.0], [31.75, 35.0], [20.0, 60.0]]}}
+  ]
+}
