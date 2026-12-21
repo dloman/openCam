@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# libccd 2.1 (BSD-3-Clause), from the Bazel Central Registry module `ccd` (MODULE.bazel), built
+# in double precision (CCD_DOUBLE). Used only by FCL (//third_party/fcl) for its GJK/EPA
+# narrow phase on primitive shapes; the CollisionWorld adapter itself uses only mesh queries.
+
+alias(
+    name = "ccd",
+    actual = "@ccd",
+    visibility = ["@fcl_src//:__pkg__"],
+)

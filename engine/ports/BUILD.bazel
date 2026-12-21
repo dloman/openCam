@@ -64,3 +64,10 @@ cc_test(
         "//engine/testing",
     ],
 )
+
+# RFC 0008: rigid-body proximity and contact queries (task V4, hsim).
+cc_library(
+    name = "collision_world",
+    hdrs = ["collision_world.h"],
+    deps = ["//engine/types"],
+)

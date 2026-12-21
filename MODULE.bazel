@@ -94,3 +94,22 @@ http_archive(
     strip_prefix = "package",
     build_file = "//third_party/three:three.BUILD",
 )
+
+# Task V4 / RFC 0008: FCL 0.7.0 (BSD-3-Clause) behind the CollisionWorld port, with Eigen
+# (MPL-2.0) and libccd (BSD-3-Clause) from the Bazel Central Registry. FCL comes as a pinned
+# archive with our own BUILD file because the BCR `fcl` module always links octomap. Versions
+# verified 2026-12-21: FCL 0.7.0 is the latest release (BCR integrity matches this sha256);
+# Eigen 3.4.1 is the latest 3.x (FCL 0.7.0 predates Eigen 5); libccd 2.1 is the latest release.
+# Keep in sync with tools/deps_registry/registry.yaml.
+bazel_dep(name = "eigen", version = "3.4.1.bcr.2")
+bazel_dep(name = "ccd", version = "2.1.0.bcr.2")
+
+http_archive(
+    name = "fcl_src",
+    urls = ["https://github.com/flexible-collision-library/fcl/archive/refs/tags/0.7.0.tar.gz"],
+    sha256 = "90409e940b24045987506a6b239424a4222e2daf648c86dd146cbcb692ebdcbc",
+    strip_prefix = "fcl-0.7.0",
+    patches = ["//third_party/fcl:add_assert_include.patch"],
+    patch_args = ["-p0"],
+    build_file = "//third_party/fcl:fcl.BUILD",
+)

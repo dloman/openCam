@@ -3,10 +3,12 @@
 #include <atomic>
 #include <cmath>
 
+#include "engine/conformance/collision_world_conformance.h"
 #include "engine/conformance/geometry_kernel_conformance.h"
 #include "engine/conformance/post_runtime_conformance.h"
 #include "engine/conformance/region2d_ops_conformance.h"
 #include "engine/conformance/stock_model_conformance.h"
+#include "engine/fakes/fake_collision_world.h"
 #include "engine/fakes/fake_geometry_kernel.h"
 #include "engine/fakes/fake_operation.h"
 #include "engine/fakes/fake_post_runtime.h"
@@ -124,6 +126,56 @@ CAM_TEST(FakeOperation, HonorsCancellation) {
   CAM_EXPECT(ok.ok() && ok.value().passes.passes.size() == 1);
 }
 
+// --- FakeCollisionWorld specifics (spheres, unsupported input) ------------------------
+
+CAM_TEST(FakeCollisionWorld, SpheresAreExact) {
+  fakes::FakeCollisionWorld w;
+  CollisionGeometry s;
+  s.mesh = conformance::sphereMesh({0, 0, 0}, 5);
+  auto a = w.addBody("ball", s, 0);
+  CAM_ASSERT(a.ok());
+  CollisionGeometry box;
+  box.mesh = conformance::boxMesh({8, -1, -1}, {9, 1, 1});
+  auto b = w.addBody("box", box, 0);
+  CAM_ASSERT(b.ok());
+  CollisionGeometry s2;
+  s2.mesh = conformance::sphereMesh({0, 20, 0}, 3);
+  auto c = w.addBody("ball2", s2, 0);
+  CAM_ASSERT(c.ok());
+  CollisionGeometry cyl;
+  cyl.mesh = conformance::cylinderMesh({0, -20, -5}, 4, 10);
+  auto d = w.addBody("cyl", cyl, 0);
+  CAM_ASSERT(d.ok());
+  auto r = w.query(1e6);
+  CAM_ASSERT(r.ok() && r.value().size() == 6);
+  CAM_EXPECT_NEAR(r.value()[0].distance, 3.0, 1e-9);                    // ball-box
+  CAM_EXPECT_NEAR(r.value()[1].distance, 12.0, 1e-9);                   // ball-ball2
+  CAM_EXPECT_NEAR(r.value()[2].distance, 11.0, 1e-9);                   // ball-cyl
+  CAM_EXPECT_NEAR(r.value()[0].pointOnFirst.x, 5.0, 1e-9);
+  // Sweep the ball into the box: contact at x = 3.
+  auto sw = w.sweep(a.value(), Frame{}, Frame::translation({10, 0, 0}), 0.0);
+  CAM_ASSERT(sw.ok() && sw.value().has_value());
+  CAM_EXPECT(sw.value()->t <= 0.3 && sw.value()->t >= 0.3 - 1e-9);
+  CAM_ASSERT(w.setPose(a.value(), Frame::translation({4, 0, 0})).ok());
+  auto pen = w.query(0.0);
+  CAM_ASSERT(pen.ok() && !pen.value().empty());
+  CAM_EXPECT(pen.value()[0].penetrating);
+}
+
+CAM_TEST(FakeCollisionWorld, UnsupportedInput) {
+  fakes::FakeCollisionWorld w;
+  CollisionGeometry tet;
+  tet.mesh.vertices = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+  tet.mesh.indices = {0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3};
+  auto r = w.addBody("tet", tet, 0);
+  CAM_EXPECT(!r.ok() && r.error().code == ErrorCode::kUnsupported);
+  CollisionGeometry cone;
+  cone.kind = CollisionGeometry::Kind::kRevolved;
+  cone.profile = {{0, 0}, {5, 10}, {0, 10}};
+  r = w.addBody("cone", cone, 0);
+  CAM_EXPECT(!r.ok() && r.error().code == ErrorCode::kUnsupported);
+}
+
 // --- Conformance suites against the fakes -------------------------------------------
 
 int main(int argc, char** argv) {
@@ -139,5 +191,6 @@ int main(int argc, char** argv) {
   });
   conformance::registerPostRuntimeSuite(
       "fake", [] { return std::make_unique<fakes::FakePostRuntime>(); }, "fake://any-post");
+  conformance::registerCollisionWorldSuite("fake", [] { return std::make_unique<fakes::FakeCollisionWorld>(); });
   return testing::runAllTests(argc, argv);
 }

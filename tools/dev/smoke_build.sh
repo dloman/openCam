@@ -21,11 +21,13 @@ CLDATA=(engine/ports/cldata.cc)
 FIXTURES=(engine/fixtures/fixtures.cc)
 FAKES=(engine/fakes/fake_geometry_kernel.cc engine/fakes/fake_region2d_ops.cc
        engine/fakes/fake_stock_model.cc engine/fakes/fake_post_runtime.cc
-       engine/fakes/fake_tool_library.cc engine/fakes/fake_operation.cc)
+       engine/fakes/fake_tool_library.cc engine/fakes/fake_operation.cc
+       engine/fakes/fake_collision_world.cc)
 CONFORMANCE=(engine/conformance/region2d_ops_conformance.cc
              engine/conformance/geometry_kernel_conformance.cc
              engine/conformance/stock_model_conformance.cc
-             engine/conformance/post_runtime_conformance.cc)
+             engine/conformance/post_runtime_conformance.cc
+             engine/conformance/collision_world_conformance.cc)
 
 build() { local name=$1; shift; echo "build $name"; "$CXX" "${FLAGS[@]}" "$@" -o "$OUT/$name"; }
 

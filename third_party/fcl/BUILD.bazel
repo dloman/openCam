@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# FCL 0.7.0 (BSD-3-Clause), the Flexible Collision Library, for the CollisionWorld port
+# (RFC 0008, task V4). Sources arrive via http_archive `fcl_src` in MODULE.bazel (version and
+# sha256 pinned there and in tools/deps_registry/registry.yaml) and are built by fcl.BUILD
+# without octomap. Depends on Eigen (//third_party/eigen) and libccd (//third_party/ccd).
+# Only the adapter may depend on it.
+
+alias(
+    name = "fcl",
+    actual = "@fcl_src//:fcl",
+    visibility = ["//engine/adapters/fcl:__pkg__"],
+)
+
+exports_files([
+    "fcl.BUILD",
+    "add_assert_include.patch",
+])
