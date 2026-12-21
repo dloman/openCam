@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+load("@emsdk//emscripten_toolchain:wasm_rules.bzl", "wasm_cc_binary")
+load("//tools/wasm:defs.bzl", "node_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# Task V4 / RFC 0008: CollisionWorld backed by FCL. The only package allowed to see FCL (and,
+# through FCL's headers, Eigen and libccd).
+cc_library(
+    name = "fcl",
+    srcs = ["fcl_collision_world.cc"],
+    hdrs = ["fcl_collision_world.h"],
+    # FCL's templates are instantiated here too: optimise even in fastbuild (see fcl.BUILD).
+    copts = ["-O2"],
+    # FCL throws C++ exceptions; the adapter catches them. Emscripten builds default to
+    # -fno-exceptions, so WebAssembly builds of this library (and of any binary linking it)
+    # need wasm exception handling. Ignored by native toolchains.
+    features = ["wasm_exceptions"],
+    deps = [
+        "//engine/ports:collision_world",
+        "//engine/types",
+        "//third_party/fcl",
+    ],
+)
+
+cc_test(
+    name = "fcl_collision_world_test",
+    size = "small",
+    srcs = ["fcl_collision_world_test.cc"],
+    deps = [
+        ":fcl",
+        "//engine/conformance:collision_world_conformance",
+        "//engine/fakes:fake_collision_world",
+        "//engine/testing:testing_no_main",
+        "//engine/types",
+    ],
+)
+
+# WebAssembly (task A4 pattern, tagged "wasm": skipped by plain builds, run with --config=wasm):
+# the whole conformance suite compiled with Emscripten and run under Node.js.
+#   bazel test --config=wasm //engine/adapters/fcl:fcl_collision_world_wasm_test
+cc_binary(
+    name = "fcl_collision_world_wasm_main",
+    testonly = True,
+    srcs = ["fcl_collision_world_wasm_main.cc"],
+    features = ["wasm_exceptions"],
+    linkopts = [
+        "-sENVIRONMENT=node",
+        "-sEXIT_RUNTIME=1",
+        "-sALLOW_MEMORY_GROWTH=1",
+        "-sSTACK_SIZE=1048576",
+    ],
+    tags = ["wasm"],
+    target_compatible_with = ["@platforms//cpu:wasm32"],
+    deps = [
+        ":fcl",
+        "//engine/conformance:collision_world_conformance",
+        "//engine/testing:testing_no_main",
+    ],
+)
+
+wasm_cc_binary(
+    name = "fcl_collision_world_wasm",
+    testonly = True,
+    cc_target = ":fcl_collision_world_wasm_main",
+    outputs = [
+        "fcl_collision_world_wasm_main.js",
+        "fcl_collision_world_wasm_main.wasm",
+    ],
+    tags = ["wasm"],
+)
+
+node_test(
+    name = "fcl_collision_world_wasm_test",
+    size = "small",
+    data = [":fcl_collision_world_wasm"],
+    entry = "fcl_collision_world_wasm_test.js",
+    tags = ["wasm"],
+)

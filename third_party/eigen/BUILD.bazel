@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Eigen 3.4.1 (MPL-2.0; a few files Apache-2.0 / BSD-3-Clause), from the Bazel Central Registry
+# module `eigen` (MODULE.bazel). The BCR target leaves out Eigen's LGPL files and defines
+# EIGEN_MPL2_ONLY, so any LGPL header fails to compile. No Eigen file is marked "Incompatible
+# With Secondary Licenses" (checked 2026-12-21). Used only by FCL (//third_party/fcl); the FCL
+# adapter is the only engine code that sees Eigen types, and only through FCL headers.
+
+alias(
+    name = "eigen",
+    actual = "@eigen",
+    visibility = ["@fcl_src//:__pkg__"],
+)
