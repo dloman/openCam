@@ -213,6 +213,19 @@ CAM_TEST(HsimApi, MissingToolIsAPrerunErrorAndCannotVerify) {
   CAM_EXPECT(has(out, "{\"stage\":\"prerun\",\"kind\":\"missing_length_offset\",\"severity\":\"error\",\"program\":\"\",\"line\":3,"));
 }
 
+// Programs saved on a Windows PC end lines with CRLF; the result must be the same as with LF.
+CAM_TEST(HsimApi, CrlfProgramGivesTheSameResult) {
+  const std::string lf = file("fixtures/gcode/haas_simple_contour.nc");
+  std::string crlf;
+  for (char c : lf) {
+    if (c == '\n') crlf += '\r';
+    crlf += c;
+  }
+  CAM_ASSERT(crlf.size() > lf.size());
+  CAM_EXPECT(run(lf) == run(crlf));
+  CAM_EXPECT(has(run(crlf), "\"status\":\"verified\""));
+}
+
 CAM_TEST(HsimApi, LengthOffsetNotSetIsAPrerunError) {
   const std::string job = edit(viseJob(), "\"5\": {\"geometry\": 60.0, \"wear\": 0.0},\n", "");
   const std::string out =
