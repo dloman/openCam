@@ -347,8 +347,9 @@ real tip by H - S - L, which the tool length check reports and the machine model
 ## Pre-run checks (`prerunCheck`)
 
 Run before every simulation, over the setup and the T, H, D, and work offset words of the
-program and its subprograms (`scanProgramUsage`). Each issue is an error or "cannot verify"; a run
-may be called verified only when there are none.
+program and its subprograms (`scanProgramUsage`), plus its M06 tool changes and spindle starts.
+Each issue is an error, "cannot verify", or a warning; a run may be called verified only when
+there are none (a warning blocks "verified" too).
 
 | Kind | Severity | When |
 | --- | --- | --- |
@@ -369,9 +370,11 @@ may be called verified only when there are none.
 | `missing_work_offset` | error | a work offset the program uses is not in the job |
 | `program_scan` | cannot verify | a line the scan cannot read: macro syntax, G154 without P, a non-integer work offset code (G54.1), broken comments. G10 is modelled (the machine model applies offset changes) and G110-G129 count as G154 P1-P20 |
 | `g52_at_start_unset` | cannot verify | the job's `g52_at_start` is `"unset"` (setup issue, line 0) |
+| `reference_tool_in_spindle` | error / warning | `tool_length_reference` kind `reference_tool` only. Error: a block starts the spindle (M03, M04, or a cycle that turns it: G74, G84, G76, G77) while the reference tool (a probe or indicator such as a Haimer) is in the spindle, on that block. Warning: an M06 loads the reference tool and the spindle is not started before the next tool change, on the M06 block (probing and indicating are legitimate, but hsim does not model them). Only blocks where the spindle tool is known are checked |
 
-The scan tracks the spindle tool by file order (T ... M6). It is unknown at the start of each
-text and after M30, M2, or M99 (later blocks run only from calls).
+The scan tracks the spindle tool by file order (T ... M6; an M06 acts before an M03 / M04 or a
+cycle in the same block). It is unknown at the start of each text and after M30, M2, or M99
+(later blocks run only from calls).
 
 ## Simulation inputs (`buildSimulationInputs`)
 

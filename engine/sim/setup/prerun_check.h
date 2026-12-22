@@ -52,8 +52,20 @@ struct ScanProblem {
   std::string reason;
 };
 
+// A block that starts the spindle: M03 / M04, or a canned cycle that turns it (G74 / G84 tapping
+// drive the spindle; G76 / G77 restart it after the oriented stop).
+struct SpindleStart {
+  std::string program;
+  int line = 0;
+  std::string code;           // "M03", "M04", "G74", "G76", "G77", "G84"
+  int activeTool = 0;         // tool in the spindle at that block by file order; 0 = not known
+  int toolChangeLine = 0;     // line of the M06 that loaded activeTool in this program; 0 = not known
+};
+
 struct ProgramUsage {
   std::vector<WordUse> toolCalls;        // every T word
+  std::vector<WordUse> toolChanges;      // every M06: value = tool now in the spindle (0 = not known)
+  std::vector<SpindleStart> spindleStarts;
   std::vector<WordUse> lengthOffsets;    // every non-zero H word
   std::vector<WordUse> diameterOffsets;  // every non-zero D word
   std::vector<WorkOffsetUse> workOffsets;
@@ -62,7 +74,8 @@ struct ProgramUsage {
 
 // Token-level scan of NC text for T, H, D and work offset words, tokenized as the interpreter
 // does (comments in parentheses or after ';', '%' lines, block delete per `blockDelete`). The
-// tool in the spindle follows T ... M6 in file order. It is unknown (0) at the start of every
+// tool in the spindle follows T ... M6 in file order (an M06 acts before an M03 / M04 or cycle in
+// the same block). It is unknown (0) at the start of every
 // text (the control keeps whatever tool the last program left) and again after M30, M2, or M99,
 // because blocks after those run only from M97 / M98 calls. Macro syntax (#, [ ]), G154 without
 // P1..P99, and non-integer work offset codes are recorded as problems. G110-G129 are recorded as
@@ -72,7 +85,9 @@ void mergeUsage(ProgramUsage& into, const ProgramUsage& more);
 
 // --- Pre-run check --------------------------------------------------------------------------
 
-enum class Severity { kError, kCannotVerify };
+// kWarning: legitimate but unusual (e.g. the reference tool loaded to indicate). Any pre-run
+// issue, a warning included, keeps the run from being reported "verified".
+enum class Severity { kError, kCannotVerify, kWarning };
 
 enum class IssueKind {
   kMachineInvalid,            // validate() failed, or an STL body has no mesh
@@ -93,6 +108,10 @@ enum class IssueKind {
                               // the line where the program first selects that work offset
   kProgramScan,               // the program scan could not read a line
   kG52AtStartUnset,           // the job does not say which G52 shift the control starts with
+  kReferenceToolInSpindle,    // tool_length_reference kind reference_tool: the program loads the
+                              // reference tool (a probe / indicator) and starts the spindle while
+                              // it is in (error, on the starting block), or loads it without ever
+                              // starting the spindle (warning, on the M06 block)
 };
 
 struct Issue {
@@ -104,7 +123,7 @@ struct Issue {
 };
 
 const char* issueKindName(IssueKind kind);    // e.g. "unknown_tool"
-const char* severityName(Severity severity);  // "error" | "cannot_verify"
+const char* severityName(Severity severity);  // "error" | "cannot_verify" | "warning"
 
 // Every issue, setup issues first (in the order of IssueKind), then program issues by program,
 // line, and kind. Deterministic.

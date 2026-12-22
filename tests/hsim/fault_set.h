@@ -87,6 +87,7 @@ inline const std::vector<std::string> kTodayKinds = {
     "tool_number_out_of_range", "flute_length_missing", "tool_geometry_missing", "missing_length_offset",
     "missing_diameter_offset", "length_offset_not_tool", "diameter_offset_not_tool", "missing_work_offset",
     "work_offset_outside_travel", "tool_length_mismatch", "program_scan", "g52_at_start_unset",
+    "reference_tool_in_spindle",
     // V4 kinds (engine/sim/machine issueKindName); tool_length_mismatch is shared with V7.
     "axis_overtravel", "feed_over_limit", "spindle_off_feed", "rapid_into_stock", "shank_contact", "holder_contact",
     "spindle_contact", "fixture_contact", "machine_contact", "near_miss", "heightmap_rapid_into_stock",

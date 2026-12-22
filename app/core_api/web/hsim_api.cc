@@ -606,7 +606,7 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
     Issue x;
     x.stage = Stage::kPrerun;
     x.kind = su::issueKindName(i.kind);
-    x.severity = i.severity == su::Severity::kError ? "error" : "cannot_verify";
+    x.severity = su::severityName(i.severity);  // a pre-run warning still blocks "verified" (render)
     x.program = i.program;
     x.line = i.line;
     x.message = i.message;

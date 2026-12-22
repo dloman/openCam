@@ -526,3 +526,108 @@ CAM_TEST(SimulationInputs, Refusals) {
   auto extra = buildSimulationInputs(viseBasicSetup(), {{2000, "M99\n"}});
   CAM_EXPECT(!extra.ok() && extra.error().code == ErrorCode::kInvalidArgument);
 }
+
+// --- reference tool in the spindle -----------------------------------------------------------
+
+namespace {
+
+// viseBasicSetup with T1 as the reference tool (the shop's Haimer). Other kinds of issue (the
+// lengths no longer match the scheme) are not looked at here.
+Setup referenceToolSetup() {
+  Setup s = viseBasicSetup();
+  s.job.toolLengthReference = {ToolLengthReferenceKind::kReferenceTool, 0.0, 1, 150.0};
+  return s;
+}
+
+std::vector<Issue> onlyKind(const std::vector<Issue>& issues, IssueKind kind) {
+  std::vector<Issue> out;
+  for (const Issue& i : issues)
+    if (i.kind == kind) out.push_back(i);
+  return out;
+}
+
+}  // namespace
+
+CAM_TEST(ProgramScan, ToolChangesAndSpindleStarts) {
+  const ProgramUsage u = scan(kClean);
+  CAM_ASSERT(u.toolChanges.size() == 2);
+  CAM_EXPECT(u.toolChanges[0].line == 5 && u.toolChanges[0].value == 1);
+  CAM_EXPECT(u.toolChanges[1].line == 13 && u.toolChanges[1].value == 2);
+  CAM_ASSERT(u.spindleStarts.size() == 1);
+  CAM_EXPECT(u.spindleStarts[0].line == 6 && u.spindleStarts[0].code == "M03" && u.spindleStarts[0].activeTool == 1 &&
+             u.spindleStarts[0].toolChangeLine == 5);
+
+  // M06 acts before M04 in the same block; tapping and boring cycles turn the spindle; after M30
+  // the tool is unknown again.
+  const ProgramUsage v = scan("T3 M06 M04\nG84 Z-5. R2. F50.\nG76 Z-5. R2. Q1. F50.\nM30\nM03\n");
+  CAM_ASSERT(v.spindleStarts.size() == 4);
+  CAM_EXPECT(v.spindleStarts[0].code == "M04" && v.spindleStarts[0].line == 1 && v.spindleStarts[0].activeTool == 3 &&
+             v.spindleStarts[0].toolChangeLine == 1);
+  CAM_EXPECT(v.spindleStarts[1].code == "G84" && v.spindleStarts[1].line == 2 && v.spindleStarts[1].activeTool == 3);
+  CAM_EXPECT(v.spindleStarts[2].code == "G76" && v.spindleStarts[2].line == 3 && v.spindleStarts[2].activeTool == 3);
+  CAM_EXPECT(v.spindleStarts[3].code == "M03" && v.spindleStarts[3].line == 5 && v.spindleStarts[3].activeTool == 0 &&
+             v.spindleStarts[3].toolChangeLine == 0);
+
+  ProgramUsage merged = scan(kClean);
+  mergeUsage(merged, v);
+  CAM_EXPECT(merged.toolChanges.size() == 3 && merged.spindleStarts.size() == 5);
+}
+
+// The program of kClean loads T1 on line 5 and starts the spindle on line 6: with T1 the
+// reference tool (a Haimer), that is an error on line 6 and no warning.
+CAM_TEST(PrerunCheck, ReferenceToolSpunIsAnError) {
+  const auto issues = onlyKind(check(referenceToolSetup(), kClean), IssueKind::kReferenceToolInSpindle);
+  CAM_ASSERT(issues.size() == 1);
+  CAM_EXPECT(issues[0].severity == Severity::kError && issues[0].line == 6 && issues[0].program == "O1");
+  CAM_EXPECT(issues[0].message.find("M03 turns the spindle with T1") != std::string::npos);
+
+  // M03 in the M06 block, and cycles that turn the spindle (no M03 at all).
+  const auto same = onlyKind(check(referenceToolSetup(), "T1 M06 M03\nM30\n"), IssueKind::kReferenceToolInSpindle);
+  CAM_ASSERT(same.size() == 1);
+  CAM_EXPECT(same[0].severity == Severity::kError && same[0].line == 1);
+  const auto tap = onlyKind(check(referenceToolSetup(), "T1 M06\nG00 G90 G54 X10. Y10.\nG43 H01 Z25.\n"
+                                                        "G84 Z-5. R2. F50.\nG80\nG77 Z-5. R2. F50.\nM30\n"),
+                            IssueKind::kReferenceToolInSpindle);
+  CAM_ASSERT(tap.size() == 2);
+  CAM_EXPECT(tap[0].severity == Severity::kError && tap[0].line == 4 && tap[0].message.find("G84") == 0);
+  CAM_EXPECT(tap[1].severity == Severity::kError && tap[1].line == 6 && tap[1].message.find("G77") == 0);
+}
+
+// Loading the reference tool to probe or indicate without turning it is a warning on the M06
+// line. A spindle started before the M06, after the next tool change, or where the spindle tool is
+// not known is not about the reference tool.
+CAM_TEST(PrerunCheck, ReferenceToolLoadedWithoutSpindleIsAWarning) {
+  const char* probe =
+      "T2 M06\n"                    // 1
+      "S1000 M03\n"                 // 2  T2 turning
+      "T1 M06\n"                    // 3  Haimer loaded (M06 stops the spindle)
+      "G00 G90 G54 X0. Y0.\n"       // 4
+      "G43 H01 Z25.\n"              // 5
+      "T2 M06\n"                    // 6
+      "S1000 M03\n"                 // 7  T2 turning again
+      "M30\n"                       // 8
+      "M03\n";                      // 9  after M30: tool unknown
+  const auto issues = onlyKind(check(referenceToolSetup(), probe), IssueKind::kReferenceToolInSpindle);
+  CAM_ASSERT(issues.size() == 1);
+  CAM_EXPECT(issues[0].severity == Severity::kWarning && issues[0].line == 3);
+  CAM_EXPECT(issues[0].message.find("M06 loads T1, the reference tool") == 0);
+
+  // Loaded twice, spun only the second time: a warning for the first load, an error for the spin.
+  const auto twice = onlyKind(check(referenceToolSetup(), "T1 M06\nT2 M06\nT1 M06\nM03\nM30\n"),
+                              IssueKind::kReferenceToolInSpindle);
+  CAM_ASSERT(twice.size() == 2);
+  CAM_EXPECT(twice[0].severity == Severity::kWarning && twice[0].line == 1);
+  CAM_EXPECT(twice[1].severity == Severity::kError && twice[1].line == 4);
+
+  // A subprogram does not know its spindle tool: nothing to report.
+  ProgramUsage u = scan("T2 M06\nM98 P1000\nM30\n");
+  mergeUsage(u, scanProgramUsage("M03\nM99\n", "O1000", true));
+  CAM_EXPECT(onlyKind(prerunCheck(referenceToolSetup(), u), IssueKind::kReferenceToolInSpindle).empty());
+
+  // Other tool length references have no reference tool.
+  CAM_EXPECT(onlyKind(check(viseBasicSetup(), probe), IssueKind::kReferenceToolInSpindle).empty());
+  CAM_EXPECT(onlyKind(check(viseBasicSetup(), kClean), IssueKind::kReferenceToolInSpindle).empty());
+
+  CAM_EXPECT(std::string(issueKindName(IssueKind::kReferenceToolInSpindle)) == "reference_tool_in_spindle");
+  CAM_EXPECT(std::string(severityName(Severity::kWarning)) == "warning");
+}
