@@ -78,7 +78,6 @@
     {"field": "bodies[2].min", "note": "spindle head housing: measure from the drawing or the machine"},
     {"field": "bodies[2].max", "note": "spindle head housing: as above"},
     {"field": "controller_profile.control", "note": "software version (shown on the diagnostics page)"},
-    {"field": "controller_profile.g83_clearance", "note": "0.254 mm assumes G83 rapids down to Setting 22 (0.0100 in) above the last peck, as G73 retracts by it; confirm with the machinist"},
     {"field": "controller_profile.arc_radius_tolerance", "note": "arc end-point tolerance before the control alarms"},
     {"field": "controller_profile.block_delete", "note": "block delete switch as the shop runs"},
     {"field": "controller_profile.max_subprogram_nesting", "note": "M97/M98 nesting limit of the control"},

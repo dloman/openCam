@@ -18,7 +18,7 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
 | --- | --- | --- | --- |
 | 9 Dimensioning | INCH | `power_up_units: inch` | Programs start in inch. G20 is accepted, and G21 is "cannot verify" at its line, because the control would read its offsets in different units than the program |
 | 15 H & T code agreement | ON | `shop_rules.h_must_match_t: true` | The control alarms when H differs from T, so hsim reports an H that is not the tool number as an error |
-| 22 Can cycle delta Z | 0.0100 in | `g73_retract: 0.254`, `g83_clearance: 0.254` | G73 retracts 0.254 mm after each peck. G83 rapids back down to 0.254 mm above the last peck. The G83 use is an assumption for the machinist to confirm, so it stays in the placeholder list |
+| 22 Can cycle delta Z | 0.0100 in | `g73_retract: 0.254`, `g83_clearance: 0.254` | G73 retracts 0.254 mm after each peck. G83 rapids back down to 0.254 mm above the last peck (Haas Mill Programming Workbook, 2005, p. 75) |
 | 28 Can cycle act w/o X/Y | ON | (interpreter behaviour) | A G81–G89 block without X/Y drills at the current position. The interpreter already does this |
 | 29 G91 non-modal | OFF | (interpreter behaviour) | G91 stays active until G90, which is what the interpreter does |
 | 40 Tool offset measure | DIAMETER | `d_offset_measure: diameter` | D values are diameters; comp uses half |
@@ -67,7 +67,8 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
    A photo of the tool offset page and the work offset page for one job, plus the setter top
    Z, would settle it. Also needed: how to read S (jog the bare spindle gauge line, or a gauge
    tool of known length, onto the setter and read machine Z).
-2. **Does G83 rapid back down to Setting 22 above the last peck?** (See Setting 22 above.)
+2. ~~Does G83 rapid back down to Setting 22 above the last peck?~~ Answered yes by the Haas
+   Mill Programming Workbook (2005, p. 75); the machinist may still confirm.
 3. **What software version is on the diagnostics page?**
 
 ## The control's graphics mode

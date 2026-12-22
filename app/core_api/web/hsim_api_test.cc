@@ -119,7 +119,7 @@ CAM_TEST(HsimApi, WorkOffsetOutsideTravelIsAPrerunError) {
   const std::string out = run(testMachine(), job, file("fixtures/gcode/haas_simple_contour.nc"));
   CAM_EXPECT(has(out, "\"status\":\"cannot verify\""));
   CAM_EXPECT(has(out, "{\"stage\":\"prerun\",\"kind\":\"work_offset_outside_travel\",\"severity\":\"error\",\"program\":\"\","
-                      "\"line\":0,\"message\":\"G54 X-850 is outside X travel [-762, 0]\"}"));
+                      "\"line\":7,\"message\":\"G54 X-850 is outside X travel [-762, 0]\"}"));
 }
 
 CAM_TEST(HsimApi, WrongHForTheToolIsAPrerunError) {

@@ -53,6 +53,7 @@ inline const std::vector<std::string> kTodayKinds = {
     "machine_invalid", "machine_mismatch", "placeholder_data", "unsupported_profile", "tool_number_out_of_range",
     "flute_length_missing", "tool_geometry_missing", "missing_length_offset", "missing_diameter_offset",
     "length_offset_not_tool", "diameter_offset_not_tool", "missing_work_offset", "work_offset_outside_travel",
+    "tool_length_mismatch",
     "program_scan"};
 // Issue kinds the finished hsim reports (provisional vocabulary; today's kinds included).
 inline const std::vector<std::string> kFutureKinds = {
