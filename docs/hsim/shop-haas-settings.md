@@ -32,6 +32,11 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
 | 45–48, 80 Mirror image | all OFF | (none) | Mirror image is not modelled; all off matches |
 | 71, 72 Default G51 scale / G68 rotation | 1.000 / 0.000 | (none) | G51 and G68 are refused by the interpreter |
 
+The shop's CAM post (Fusion 360 "SBHX HAAS (pre-NGC)") and what hsim does with each block it
+writes are in `docs/hsim/fusion-sbhx-post.md`. Two machine-file keys matter for it: the new
+`g53_ignores_length_offset` (question 9) and `g28_cancels_length_offset` (question 4, only with the
+post's G28 option).
+
 ## Settings recorded, not modelled
 
 | Setting | Screen value | Why it does not change the check today |
@@ -115,6 +120,33 @@ are deliberately not recorded here.
    offhand. `boring_bars[].insert_direction_deg` stays `"unset"`, so G76/G77 shifts are
    "cannot verify". Setting 27 (G76/G77 shift direction) is X- per the settings photos
    (confirmed by the machinist).
+
+8. **Does a DPRNT line ever hold the program?** The shop's Fusion post writes `DPRNT[...]`
+   status lines (wrapped in `G103 P1` / `G103 P0`) at the start, at every operation and at the
+   end. hsim accepts a DPRNT with plain text as serial output that moves nothing and does not
+   wait (ASSUMPTION in `gcode_interpreter.cc`). Please confirm that programs run straight
+   through these lines with nothing connected to the RS-232 port (or say what is connected).
+9. **Does `G53 G0 Z0.` ignore the tool length offset while G43 is on?** The Fusion post
+   retracts between tools and at the end with `G53 G0 Z0.` and no G49 (the workbook always shows
+   `G53 G49`). Test at the control: make a tool with a non-zero H active (`G43 H<n> Z<safe>` in
+   MDI), then MDI `G53 G0 Z0.` and read the POS page in machine coordinates: Z 0 means the
+   offset is ignored (`g53_ignores_length_offset: true`); Z = -H (or an over-travel alarm) means
+   it is applied (`false`, not modelled). Until answered every program from this post is "cannot
+   verify" at its second G53 retract.
+10. **Does software 9.24F know G187?** Only if the post's G187 option is turned on (it is off by
+    default). hsim accepts `G187 P1`-`P3` as notes and refuses `G187` without P; on a control
+    without G187 the program would alarm at that line.
+11. **What does `#3006=1 (message)` do on this control?** The post writes it for Fusion's
+    "print message" manual NC command. hsim refuses it (macro variable). If the control stops as
+    for M00 (spindle and coolant off, cycle start to continue), it could be modelled as M00.
+12. **Is repeat rigid tap (parameter 57 bit 6 on this generation) on?** Only for Fusion's tapping
+    with chip breaking, which the post writes as repeated G84 blocks at one hole. hsim models each
+    block as a full tap from R; if the parameter is off the control would alarm or behave
+    differently.
+13. **Which Fusion post properties does the shop change from the defaults?** hsim's table
+    (`docs/hsim/fusion-sbhx-post.md`) assumes the defaults: G1 F300. for multi-axis rapids, G53
+    retracts, tool check at the start, preload, M1, home position centre. Also: Fusion work
+    offsets 7 and up come out as `G154 P`, which on 9.24F is not a work offset (hsim refuses it).
 
 ## The control's graphics mode
 

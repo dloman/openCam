@@ -11,3 +11,13 @@ filegroup(
         "jobs/*.json",
     ]),
 )
+
+# Hand-written programs in the style of the shop's Fusion 360 Haas post, with their test machine
+# and job (fixtures/hsim/fusion/README.md). Test data, unverified on a machine.
+filegroup(
+    name = "fusion",
+    srcs = glob([
+        "fusion/*.nc",
+        "fusion/*.json",
+    ]),
+)

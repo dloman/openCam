@@ -1103,3 +1103,34 @@ CAM_TEST(HsimSetupErrors, BoringBars) {
   EXPECT_JOB_ERROR(with(R"("insert_height": 3)", R"("insert_height": 23)"), ErrorCode::kInvalidArgument,
                    "job: boring_bars[0].insert_height: exceeds T1 cutter.flute_length");
 }
+
+// g53_ignores_length_offset: optional when reading (absent = unset), true / false / "unset";
+// always written.
+CAM_TEST(HsimSetup, G53IgnoresLengthOffsetKey) {
+  const std::string m = testMachineText();
+  auto absent = parseMachineFile(m);
+  CAM_ASSERT(absent.ok());
+  CAM_EXPECT(absent.value().profile.g53IgnoresLengthOffset == YesNoSetting::kUnset);
+  CAM_EXPECT(writeMachineFile(absent.value()).find(R"("g53_ignores_length_offset": "unset")") != std::string::npos);
+  machineRoundTrip(m);
+  auto shop = parseMachineFile(testdata::shopMachineText());
+  CAM_ASSERT(shop.ok());
+  CAM_EXPECT(shop.value().profile.g53IgnoresLengthOffset == YesNoSetting::kUnset);
+  const std::string anchor = R"("circular_pocket_path": "semicircle_lead_in")";
+  auto with = [&](const std::string& v) {
+    return REPLACE(m, anchor, std::string(anchor) + ",\n    \"g53_ignores_length_offset\": " + v);
+  };
+  auto yes = parseMachineFile(with("true"));
+  CAM_ASSERT(yes.ok());
+  CAM_EXPECT(yes.value().profile.g53IgnoresLengthOffset == YesNoSetting::kYes);
+  auto no = parseMachineFile(with("false"));
+  CAM_ASSERT(no.ok());
+  CAM_EXPECT(no.value().profile.g53IgnoresLengthOffset == YesNoSetting::kNo);
+  auto unset = parseMachineFile(with("\"unset\""));
+  CAM_ASSERT(unset.ok());
+  CAM_EXPECT(unset.value().profile.g53IgnoresLengthOffset == YesNoSetting::kUnset);
+  EXPECT_MACHINE_ERROR(with("\"yes\""), ErrorCode::kParse,
+                       "g53_ignores_length_offset: expected true, false, or \"unset\"");
+  machineRoundTrip(with("true"));
+  machineRoundTrip(with("false"));
+}

@@ -1611,7 +1611,8 @@ class Simulator {
                                                                                                  : PathKind::kRapid;
     if (m.machineCoords) {
       // G53: machine coordinates, tool length offset not applied; an axis without a word stays.
-      // The interpreter refuses G53 Z while G43 is active and G53 in G91 or in a cycle.
+      // The interpreter refuses G53 Z while G43 is active (unless the machine file says G53 ignores
+      // the offset, which is this rule) and G53 in G91 or in a cycle.
       if (m.kind != MotionKind::kRapid) return fail("G53 that is not a rapid");
       Q to = q_;
       const double mt[3] = {m.machineTo.x, m.machineTo.y, m.machineTo.z};

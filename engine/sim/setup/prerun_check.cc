@@ -49,6 +49,15 @@ std::optional<std::vector<Word>> words(std::string_view raw, bool blockDelete, s
     if (blockDelete) return out;
     ++i;
   }
+  // DPRNT[text] (serial output, no words of its own): read only what comes before it. A DPRNT
+  // with macro variables is a problem, as other macro syntax (the interpreter refuses it too).
+  if (auto dp = findDprnt(std::string_view(s).substr(i))) {
+    if (!dp->plainText) {
+      reason = "macro variables or expressions";
+      return std::nullopt;
+    }
+    s.resize(i + dp->start);
+  }
   while (i < s.size()) {
     const unsigned char raw_c = static_cast<unsigned char>(s[i]);
     if (std::isspace(raw_c)) { ++i; continue; }
@@ -500,6 +509,7 @@ Result<SimulationInputs> buildSimulationInputs(const Setup& setup, const std::ma
   for (const auto& [n, r] : setup.job.lengthOffsets) o.homeLengthOffsets[n] = r.total();
   // V4 places G53 moves (machine coordinates) and applies G10 / G52 / G92 offset changes.
   o.allowMachineCoordinateMoves = true;
+  o.g53IgnoresLengthOffset = p.g53IgnoresLengthOffset == YesNoSetting::kYes;
   o.allowOffsetChanges = true;
   for (const auto& [n, r] : setup.job.diameterOffsets) o.dOffsets[n] = r.total();
 

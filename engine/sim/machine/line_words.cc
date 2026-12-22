@@ -7,6 +7,8 @@
 #include <charconv>
 #include <cmath>
 
+#include "engine/sim/interp/gcode_interpreter.h"
+
 namespace cam::sim::machine {
 namespace {
 
@@ -57,6 +59,9 @@ Result<std::optional<BlockWords>> parseBlockLine(std::string_view raw, int line,
     if (blockDelete) return std::optional<BlockWords>{};
     ++i;
   }
+  // DPRNT[...] (engine/sim/interp findDprnt): serial output, no words of its own. Only what comes
+  // before it is read; the interpreter decides whether the statement is modelled.
+  if (auto dp = ::cam::sim::findDprnt(std::string_view(s).substr(i))) s.resize(i + dp->start);
   BlockWords b;
   b.line = line;
   static const std::string kLetters = "GMNOTSFHDLXYZIJKRQP";

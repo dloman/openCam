@@ -13,7 +13,8 @@
 //
 // Contract
 //   - Tokenizing follows engine/sim/interp: comments in ( ) and after ';', '%' lines, '/'
-//     block delete per `blockDelete`, letters G M N O T S F H D L X Y Z I J K R Q P. A line
+//     block delete per `blockDelete`, letters G M N O T S F H D L X Y Z I J K R Q P, a DPRNT[...]
+//     statement read as no words (sim::findDprnt). A line
 //     the tokenizer cannot read is an error (kInvalidArgument with the program and line).
 //   - Deterministic; no I/O.
 #pragma once

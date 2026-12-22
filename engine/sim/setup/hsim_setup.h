@@ -138,6 +138,10 @@ struct ControllerProfile {
   ToolChangeXYSetting toolChangeXY = ToolChangeXYSetting::kUnset;
   // G12/G13 tool path (the lead-in is not documented); InterpOptions::circularPocketPath.
   CircularPocketPath circularPocketPath = CircularPocketPath::kUnset;
+  // G53 Z with G43 active ignores the tool length offset for that move (machine file key
+  // "g53_ignores_length_offset", optional when reading: absent means "unset"; always written). Only kYes is modelled
+  // (InterpOptions::g53IgnoresLengthOffset); kNo and kUnset keep G53 Z with G43 refused.
+  YesNoSetting g53IgnoresLengthOffset = YesNoSetting::kUnset;
 };
 
 // Machine timing for the cycle-time estimate (engine/sim/cycle_time CycleTimeModel). Never used

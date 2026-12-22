@@ -899,7 +899,8 @@ CAM_TEST(HaasHome, G53MachineCoordinates) {
   CAM_ASSERT(in.ok());
   CAM_EXPECT_NEAR(in.value().motions[1].machineTo.z, -25.4, 1e-12);
   // Refusals.
-  expectRefused("G0 X0 Y0 Z5\nG43 H1 Z5\nG53 Z0\n", opt, RefusalKind::kCannotVerify, "tool length compensation active", 3);
+  expectRefused("G0 X0 Y0 Z5\nG43 H1 Z5\nG53 Z0\n", opt, RefusalKind::kNeedsMachineSetting,
+                "tool length compensation active", 3);
   expectRefused("G0 X0 Y0 Z5\nG91 G53 Z0\n", opt, RefusalKind::kCannotVerify, "G53 in G91", 2);
   expectRefused("G0 X0 Y0 Z5\nG53 G1 Z0 F100\n", opt, RefusalKind::kCannotVerify, "only as a rapid", 2);
   expectRefused("G0 X0 Y0 Z5\nG53\n", opt, RefusalKind::kControlAlarm, "G53 without axis words", 2);
@@ -1553,4 +1554,120 @@ CAM_TEST(HaasState, CutterCompInterferenceKind) {
                 "not larger than the cutter compensation radius", 3);
   CAM_EXPECT(std::string(refusalKindName(RefusalKind::kCutterCompInterference)) == "cutter_comp_interference");
   CAM_EXPECT(std::string(refusalKindName(RefusalKind::kToolLengthNoH)) == "tool_length_no_h");
+}
+
+// ---------------------------------------------------------------- Fusion 360 Haas post forms
+// Block forms the shop's post ("SBHX HAAS (pre-NGC)", docs/hsim/fusion-sbhx-post.md) writes.
+// Hand-written blocks in that style, not post output.
+
+// "G90 G53 G0 Z0." with G43 still active (the post's retract between tools and at the end).
+CAM_TEST(FusionPost, G53RetractWithLengthCompActive) {
+  InterpOptions opt;
+  opt.allowMachineCoordinateMoves = true;
+  const std::string prog =
+      "G90 G54 G0 X1. Y2.\nG0 G43 Z0.6 H2\nG1 Z-0.1 F20.\nG90 G53 G0 Z0.\nG0 X2.\nG90 G53 G0 Y0.\nM30\n";
+  // Not known whether G53 ignores the offset: refused on the G53 line.
+  expectRefused(prog, opt, RefusalKind::kNeedsMachineSetting, "g53_ignores_length_offset", 4);
+  opt.g53IgnoresLengthOffset = true;
+  auto r = interpret(prog, opt);
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 6);
+  // The G53 block carries G0 itself: a machine-coordinate rapid to Z0 (no offset), G43 still modal.
+  CAM_EXPECT(m[3].machineCoords && m[3].kind == MotionKind::kRapid && m[3].machineTo.z == 0.0);
+  CAM_EXPECT(m[3].lengthComp && m[3].hRegister == 2 && isNaN(m[3].to.z));
+  // X and Y moves after it are fine; Z stays unknown in program coordinates.
+  CAM_EXPECT(m[4].kind == MotionKind::kRapid && m[4].to.x == 2.0 * 25.4 / 25.4 && isNaN(m[4].to.z));
+  CAM_EXPECT(m[5].machineCoords && m[5].machineTo.y == 0.0);
+  // G0 is modal after the G53 block: a later X word is a rapid.
+  auto modal = interpret("G90 G54 G1 X1. Y2. Z1. F100.\nG90 G53 G0 Z0.\nX3.\nM30\n", opt);
+  CAM_ASSERT(modal.ok());
+  CAM_EXPECT(modal.value().motions.back().kind == MotionKind::kRapid);
+  // A program Z move before G43 H / G49 is refused: whether H applies again is not documented.
+  expectRefused("G90 G54 G0 X1. Y2.\nG0 G43 Z0.6 H2\nG90 G53 G0 Z0.\nG0 Z1.\nM30\n", opt, RefusalKind::kCannotVerify,
+                "whether the tool length offset applies again", 4);
+  expectRefused("G90 G54 G0 X1. Y2.\nG0 G43 Z0.6 H2\nG90 G53 G0 Z0.\nG98 G81 X1. Y1. Z-1. R0.1 F10.\nM30\n", opt,
+                RefusalKind::kCannotVerify, "whether the tool length offset applies again", 4);
+  expectRefused("G90 G54 G0 X1. Y2.\nG0 G43 Z0.6 H2\nG90 G53 G0 Z0.\nG28 G91 Z0.\nM30\n", opt, RefusalKind::kCannotVerify,
+                "whether the tool length offset applies again", 4);
+  // The next tool's "G0 G43 Z.. H.." sets the state again.
+  auto next = interpret("G90 G54 G0 X1. Y2.\nG0 G43 Z0.6 H2\nG90 G53 G0 Z0.\nT3 M6\nG0 X1.\nG0 G43 Z0.6 H3\nZ0.1\nM30\n",
+                        opt);
+  CAM_ASSERT(next.ok());
+  CAM_EXPECT(next.value().motions.back().hRegister == 3);
+  // G53 G49 Z keeps working without the option.
+  opt.g53IgnoresLengthOffset = false;
+  CAM_EXPECT(interpret("G90 G54 G0 X1. Y2.\nG0 G43 Z0.6 H2\nG53 G49 Z0.\nG0 Z1.\nM30\n", opt).ok());
+}
+
+// "T3" alone after the G43 block preloads the next tool: no tool change, the spindle tool stays.
+CAM_TEST(FusionPost, LoneTWordPreselectsOnly) {
+  auto r = interpret("T2 M6\nS5000 M3\nG90 G54 G0 X1. Y1.\nG0 G43 Z1. H2\nT3\nG1 Z0.1 F20.\nT2 M6\nM30\n");
+  CAM_ASSERT(r.ok());
+  int changes = 0;
+  for (const auto& e : r.value().events) changes += e.kind == EventKind::kToolChange ? 1 : 0;
+  CAM_EXPECT(changes == 2);  // only the two M06 blocks
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 3);
+  CAM_EXPECT(m[1].tool == 2 && m[1].requestedTool == 2);
+  CAM_EXPECT(m[2].tool == 2 && m[2].requestedTool == 3 && m[2].spindleOn);
+}
+
+// DPRNT[text] (the shop's post wraps each in G103 P1 / G103 P0): serial output, no motion.
+CAM_TEST(FusionPost, PlainDprntIsANote) {
+  const std::string prog =
+      "%\nG103 P1\nDPRNT[JOB - 1001 PLATE - START]\nG103 P0\nN10 G90 G0 X1. Y1. Z1.\nN15 DPRNT[OP - FACE T2]\n"
+      "/ DPRNT[TOOLS - CHECK]\nX2.\nM30\n%\n";
+  auto r = interpret(prog);
+  CAM_ASSERT(r.ok());
+  CAM_EXPECT(r.value().motions.size() == 2);
+  std::vector<std::string> notes;
+  for (const auto& e : r.value().events)
+    if (e.kind == EventKind::kNote && contains(e.text, "DPRNT")) notes.push_back(e.text);
+  CAM_ASSERT(notes.size() == 2);  // the block-deleted one is skipped
+  CAM_EXPECT(contains(notes[0], "JOB - 1001 PLATE - START") && contains(notes[1], "OP - FACE T2"));
+  InterpOptions off;
+  off.blockDelete = false;
+  auto r2 = interpret(prog, off);
+  CAM_ASSERT(r2.ok());
+  int n = 0;
+  for (const auto& e : r2.value().events) n += e.kind == EventKind::kNote && contains(e.text, "DPRNT") ? 1 : 0;
+  CAM_EXPECT(n == 3);
+  // Macro variables in DPRNT, or DPRNT with other words, are refused.
+  expectRefused("G0 X1. Y1. Z1.\nDPRNT[SN #599[44]]\nM30\n", {}, RefusalKind::kCannotVerify, "DPRNT with macro", 2);
+  expectRefused("G0 X1. Y1. Z1.\nG0 X2. DPRNT[A]\nM30\n", {}, RefusalKind::kCannotVerify, "DPRNT in a block with", 2);
+  expectRefused("G0 X1. Y1. Z1.\nDPRNT[A] X1.\nM30\n", {}, RefusalKind::kCannotVerify, "DPRNT with macro", 2);
+  auto d = findDprnt("DPRNT[ABC 1.5]");
+  CAM_ASSERT(d.has_value());
+  CAM_EXPECT(d->plainText && d->start == 0 && d->text == "ABC 1.5");
+  CAM_EXPECT(!findDprnt("G0 X1.").has_value());
+}
+
+// Codes the post writes only with options or operations hsim does not model: refused with the
+// reason on the line.
+CAM_TEST(FusionPost, UnmodelledCodesSayWhy) {
+  expectRefused("G0 X1. Y1. Z1.\nG65 P9832\nM30\n", {}, RefusalKind::kUnsupportedCode, "G65 macro call", 2);
+  expectRefused("G0 X1. Y1. Z1.\nG65 P9810 Z-0.2 F50.\nM30\n", {}, RefusalKind::kUnsupportedCode, "G65 macro call", 2);
+  expectRefused("G0 X1. Y1. Z1.\nG47 E10. F10. I0. J0.25 P1 X1. Y1. Z-0.01 R0.1 (0001)\nM30\n", {},
+                RefusalKind::kUnsupportedCode, "G47 engraving", 2);
+  expectRefused("G0 X1. Y1. Z1.\n#3006=1(CHECK PART)\nM30\n", {}, RefusalKind::kUnsupportedWord, "#3006 stop message", 2);
+  expectRefused("G0 X1. Y1. Z1.\nG1 X2. F#101\nM30\n", {}, RefusalKind::kUnsupportedWord, "parametric feeds", 2);
+  expectRefused("G0 X1. Y1. Z1.\nG95\nM30\n", {}, RefusalKind::kUnsupportedCode, "G95", 2);
+  expectRefused("G0 X1. Y1. Z1.\nM31\nM30\n", {}, RefusalKind::kUnsupportedCode, "M31", 2);
+  // G187 without P (the post's "back to the machine default" form).
+  expectRefused("G0 X1. Y1. Z1.\nG187\nM30\n", {}, RefusalKind::kCannotVerify, "G187", 2);
+}
+
+// The post's dwell "G94 G4 P<ms>" and the integer-millisecond cycle dwell.
+CAM_TEST(FusionPost, DwellInMilliseconds) {
+  InterpOptions opt;
+  opt.dwellPUnits = DwellPUnits::kDecimalSecondsIntegerMilliseconds;
+  auto r = interpret("G90 G0 X0 Y0 Z1. S500 M3\nG94 G4 P1500\nG98 G82 X1. Y1. Z-0.2 R0.1 P250 F5.\nG80\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  std::vector<double> secs;
+  for (const auto& e : r.value().events)
+    if (e.kind == EventKind::kDwell) secs.push_back(e.dwellSeconds);
+  CAM_ASSERT(secs.size() == 2);
+  CAM_EXPECT_NEAR(secs[0], 1.5, 1e-12);
+  CAM_EXPECT_NEAR(secs[1], 0.25, 1e-12);
 }
