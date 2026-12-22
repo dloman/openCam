@@ -526,3 +526,30 @@ CAM_TEST(SimulationInputs, Refusals) {
   auto extra = buildSimulationInputs(viseBasicSetup(), {{2000, "M99\n"}});
   CAM_EXPECT(!extra.ok() && extra.error().code == ErrorCode::kInvalidArgument);
 }
+
+// G28, tool-change and G12/G13 keys, and the job values that place machine home after G28.
+CAM_TEST(SimulationInputs, MachineHomeAndPocketPath) {
+  Setup s = viseBasicSetup();
+  auto r = buildSimulationInputs(s, {});
+  CAM_ASSERT(r.ok());
+  const sim::InterpOptions& o = r.value().options;
+  CAM_EXPECT(o.g28LengthOffset == sim::G28LengthOffset::kCancels);
+  CAM_EXPECT(o.circularPocketPath == sim::CircularPocketPath::kAssumedSemicircleLeadIn);
+  CAM_ASSERT(o.homeWorkOffsets.count("G54") == 1);
+  CAM_EXPECT(o.homeWorkOffsets.at("G54") == (Vec3{-350, -200, -400}));
+  CAM_ASSERT(o.homeG52AtStart.has_value());
+  CAM_EXPECT(*o.homeG52AtStart == (Vec3{0, 0, 0}));
+  CAM_EXPECT(o.homeLengthOffsets.at(1) == 95.0 && o.homeLengthOffsets.size() == 5);
+  s.machine.profile.g28CancelsLengthOffset = YesNoSetting::kNo;
+  s.machine.profile.circularPocketPath = sim::CircularPocketPath::kUnset;
+  s.job.g52AtStart.reset();
+  auto u = buildSimulationInputs(s, {});
+  CAM_ASSERT(u.ok());
+  CAM_EXPECT(u.value().options.g28LengthOffset == sim::G28LengthOffset::kKeeps);
+  CAM_EXPECT(u.value().options.circularPocketPath == sim::CircularPocketPath::kUnset);
+  CAM_EXPECT(!u.value().options.homeG52AtStart.has_value());
+  s.machine.profile.g28CancelsLengthOffset = YesNoSetting::kUnset;
+  auto n = buildSimulationInputs(s, {});
+  CAM_ASSERT(n.ok());
+  CAM_EXPECT(n.value().options.g28LengthOffset == sim::G28LengthOffset::kUnset);
+}

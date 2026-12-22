@@ -71,7 +71,8 @@ const char* kTrunnionMachine = R"({
     "block_delete": false, "max_subprogram_nesting": 3, "comp_max_non_plane_blocks": 2,
     "dwell_p_without_decimal": "seconds", "skip_same_tool_change": "unset",
     "g76_g77_shift": "y_plus", "coordinate_system": "yasnac", "g154_selects_work_offset": false,
-    "optional_stop": "off"},
+    "optional_stop": "off", "g28_cancels_length_offset": "unset", "tool_change_xy": "tool_change_position",
+    "circular_pocket_path": "unset"},
   "timing": {"axis_acceleration": [3000, 3000, 2000], "tool_change_seconds": 2.5, "spindle_start_seconds": 1.25,
              "spindle_stop_seconds": 1},
   "shop_rules": {"h_must_match_t": false, "d_must_match_t": true},
@@ -920,6 +921,48 @@ CAM_TEST(HsimSetup, Version3ProfileAndTiming) {
     machineRoundTrip(REPLACE(m, R"("coordinate_system": "haas")", std::string("\"coordinate_system\": \"") + v + "\""));
   for (const char* v : {"unset", "off"})
     machineRoundTrip(REPLACE(m, R"("optional_stop": "on")", std::string("\"optional_stop\": \"") + v + "\""));
+}
+
+// Later version 3 keys: g28_cancels_length_offset, tool_change_xy, circular_pocket_path. Required,
+// strict, fail-closed in memory; the shop file has them "unset" (and listed as placeholders).
+CAM_TEST(HsimSetup, G28ToolChangeAndPocketPathKeys) {
+  auto test = parseMachineFile(testMachineText());
+  CAM_ASSERT(test.ok());
+  CAM_EXPECT(test.value().profile.g28CancelsLengthOffset == YesNoSetting::kYes);
+  CAM_EXPECT(test.value().profile.toolChangeXY == ToolChangeXYSetting::kStay);
+  CAM_EXPECT(test.value().profile.circularPocketPath == sim::CircularPocketPath::kAssumedSemicircleLeadIn);
+  auto shop = parseMachineFile(testdata::shopMachineText());
+  CAM_ASSERT(shop.ok());
+  CAM_EXPECT(shop.value().profile.g28CancelsLengthOffset == YesNoSetting::kUnset);
+  CAM_EXPECT(shop.value().profile.toolChangeXY == ToolChangeXYSetting::kUnset);
+  CAM_EXPECT(shop.value().profile.circularPocketPath == sim::CircularPocketPath::kUnset);
+  int listed = 0;
+  for (const auto& p : shop.value().placeholders)
+    listed += p.field == "controller_profile.g28_cancels_length_offset" || p.field == "controller_profile.tool_change_xy" ||
+              p.field == "controller_profile.circular_pocket_path";
+  CAM_EXPECT(listed == 3);
+  const ControllerProfile d;
+  CAM_EXPECT(d.g28CancelsLengthOffset == YesNoSetting::kUnset && d.toolChangeXY == ToolChangeXYSetting::kUnset &&
+             d.circularPocketPath == sim::CircularPocketPath::kUnset);
+  const std::string m = testMachineText();
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("g28_cancels_length_offset": true,)", ""), ErrorCode::kParse,
+                       "controller_profile.g28_cancels_length_offset: missing");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("g28_cancels_length_offset": true)", R"("g28_cancels_length_offset": "yes")"),
+                       ErrorCode::kParse, "g28_cancels_length_offset: expected true, false, or \"unset\"");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("tool_change_xy": "stay",)", ""), ErrorCode::kParse,
+                       "controller_profile.tool_change_xy: missing");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("tool_change_xy": "stay")", R"("tool_change_xy": "home")"),
+                       ErrorCode::kInvalidArgument, "tool_change_xy: unknown value");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"(,
+    "circular_pocket_path": "semicircle_lead_in")", ""), ErrorCode::kParse,
+                       "controller_profile.circular_pocket_path: missing");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("circular_pocket_path": "semicircle_lead_in")", R"("circular_pocket_path": "spiral")"),
+                       ErrorCode::kInvalidArgument, "circular_pocket_path: unknown value");
+  for (const char* v : {"\"unset\"", "false"})
+    machineRoundTrip(REPLACE(m, R"("g28_cancels_length_offset": true)", std::string("\"g28_cancels_length_offset\": ") + v));
+  for (const char* v : {"unset", "tool_change_position"})
+    machineRoundTrip(REPLACE(m, R"("tool_change_xy": "stay")", std::string("\"tool_change_xy\": \"") + v + "\""));
+  machineRoundTrip(REPLACE(m, R"("circular_pocket_path": "semicircle_lead_in")", R"("circular_pocket_path": "unset")"));
 }
 
 CAM_TEST(HsimSetup, G52AtStart) {

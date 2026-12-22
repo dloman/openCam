@@ -240,6 +240,53 @@ CAM_TEST(MachineSimState, ToolLengthCheckedWhenZIsPlaced) {
   CAM_EXPECT(is->value == 95.0 && is->limit == 60.0 && is->tool == 5);
 }
 
+// --- G28 machine home, tool change X/Y (machine-file keys) -----------------------------------
+
+CAM_TEST(MachineSimState, ToolChangeXYFromTheMachineFile) {
+  // After M06 a G91 X move needs X: unknown unless the machine file (or SimOptions) says.
+  const std::vector<std::string> body = start({"G00 X60.", "G91 G28 Z0.", "T3 M06", "G00 X10.", "M30"});  // 7-11
+  const auto unknown = run(body);
+  CAM_EXPECT(unknown.status == RunStatus::kCannotVerify);
+  CAM_EXPECT(findIssue(unknown, IssueKind::kCannotVerify, 10) != nullptr);
+  auto s = viseSetup();
+  s.machine.profile.toolChangeXY = setup::ToolChangeXYSetting::kStay;
+  const auto stay = run(body, s);
+  CAM_EXPECT(verified(stay));
+  EXPECT_END(stay, 10, -280.0, -170.0, 0.0);
+  // The machine file decides over SimOptions when it is set.
+  s.machine.profile.toolChangeXY = setup::ToolChangeXYSetting::kToolChangePosition;
+  SimOptions o;
+  o.toolChangeXY = ToolChangeXY::kStay;
+  const auto moved = run(body, s, o);
+  // X/Y went to the tool-change position (0, 0): the interpreter's X start is not there.
+  CAM_EXPECT(moved.status == RunStatus::kCannotVerify);
+  CAM_EXPECT(findIssue(moved, IssueKind::kCannotVerify, 10) != nullptr);
+}
+
+CAM_TEST(MachineSimState, G91ZAfterG28FollowsG28CancelsLengthOffset) {
+  // Lines 7-11: home Z with H1 active, load T3 (H3 115), G91 G43 H03 Z-200., back to G90.
+  const std::vector<std::string> body =
+      start({"G91 G28 Z0.", "T3 M06", "G43 H03 Z-200.", "G90 G00 Z30.", "M30"});
+  auto s = viseSetup();
+  s.machine.profile.toolChangeXY = setup::ToolChangeXYSetting::kStay;
+  // G28 cancels G43: from machine Z0 with no H, Z-200 with H3: machine Z = 0 - 200 + 115.
+  s.machine.profile.g28CancelsLengthOffset = setup::YesNoSetting::kYes;
+  const auto cancels = run(body, s);
+  CAM_EXPECT(verified(cancels));
+  EXPECT_END(cancels, 9, -300.0, -170.0, -85.0);
+  EXPECT_END(cancels, 10, -300.0, -170.0, -400.0 + 115.0 + 30.0);
+  // G28 keeps G43 H1: the move is the increment plus the change of H: 0 - 200 + (115 - 95).
+  s.machine.profile.g28CancelsLengthOffset = setup::YesNoSetting::kNo;
+  const auto keeps = run(body, s);
+  CAM_EXPECT(verified(keeps));
+  EXPECT_END(keeps, 9, -300.0, -170.0, -180.0);
+  // Not known: the G91 Z after G28 cannot be placed.
+  s.machine.profile.g28CancelsLengthOffset = setup::YesNoSetting::kUnset;
+  const auto unset = run(body, s);
+  CAM_EXPECT(unset.status == RunStatus::kCannotVerify);
+  CAM_EXPECT(findIssue(unset, IssueKind::kCannotVerify, 9) != nullptr);
+}
+
 // --- result data ---------------------------------------------------------------------------
 
 CAM_TEST(MachineSimState, SweptPathsCoverEveryMotionAndToolChange) {

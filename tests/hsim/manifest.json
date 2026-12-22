@@ -76,9 +76,8 @@
       "id": "F11", "fault": "comp_gouge_inside_corner", "title": "Cutter comp gouge on a small inside corner",
       "program": "faults/f11_comp_gouge_inside_corner.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "comp_interference", "line": 18, "lineText": "G03 X70. Y18."},
-      "detectedBy": "V6", "needs": ["V6", "V7"],
-      "today": {"kind": "program_error", "line": 18, "messageContains": "cutter compensation radius"},
-      "notes": "With look-ahead the real control may raise the alarm while reading the block before the arc; V6 records which line the control names."
+      "detectedBy": "V6", "needs": ["V6.comp_interference", "V7"],
+      "notes": "Detected since 2026-12-22 by the interpreter's comp interference alarm (RefusalKind kCutterCompInterference): the R3 inside arc is not larger than the 5 mm comp radius, so the tool cannot follow it without cutting past it (a gouge). Fanuc-style comp stops at the start of the offending block. With look-ahead the real control may raise the alarm while reading the block before the arc; V6 records which line the control names."
     },
     {
       "id": "F12", "fault": "spindle_off_feeding", "title": "Spindle off while feeding",
@@ -97,9 +96,8 @@
       "id": "F14", "fault": "g91_left_on", "title": "G91 left on",
       "program": "faults/f14_g91_left_on.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "axis_overtravel", "line": 23, "lineText": "G43 H02 Z5.", "axis": "Z"},
-      "detectedBy": "V4", "needs": ["V4", "V6", "V7"],
-      "today": {"kind": "cannot_verify", "line": 21, "lineText": "G00 G54 X20. Y20.", "messageContains": "X machine position unknown"},
-      "notes": "Pending, fails closed. V4 stops at line 21 (cannot verify: X/Y are unknown after M06 because the tool-change XY move is not confirmed, SimOptions::toolChangeXY kUnknown) and again on lines 23-25 (the interpreter does not know Z after G91 G28, so G91 words cannot be placed). Was cannot_verify at line 24 under V3. To detect it on line 23: V6 must know machine home after G28 (Z0 in machine coordinates) so the G91 Z5. can be placed, and the shop must confirm the tool-change XY move (V7 machine-file key passed to SimOptions::toolChangeXY); then V4 reports the Z over-travel on the G43 block."
+      "detectedBy": "V4", "needs": ["V4", "V6.machine_home", "V7", "V7.tool_change_xy"],
+      "notes": "Detected since 2026-12-22. The test machine says tool_change_xy \"stay\" (X/Y do not move at M06, so the G91 X20. Y20. on line 21 can be placed) and g28_cancels_length_offset true (G28 cancels G43, as later Haas manuals say); the interpreter places machine home after G91 G28 Z0. in program coordinates from the job's work offset. Line 23 in G91 then drives Z from machine home up by 5 mm plus H02 (90 mm): machine Z +95, past the Z travel limit of 0. Both keys are unset placeholders in the shop machine file: there line 21 is cannot verify (X/Y unknown after M06), and so is line 23 (whether G28 cancelled G43 is not known). Was cannot_verify on line 21 until 2026-12-22, on line 24 under V3."
     },
     {
       "id": "F15", "fault": "arc_wrong_plane", "title": "Arc in the wrong plane (end point alarm)",
@@ -192,8 +190,7 @@
       "program": "faults/f27_circular_pocket_into_jaw.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "fixture_contact", "line": 14, "lineText": "G13 Z-8. I12.", "bodies": ["tool", "fixed jaw"]},
       "detectedBy": "V4", "needs": ["V4", "V7.circular_pocket_path"],
-      "today": {"kind": "cannot_verify", "line": 14, "lineText": "G13 Z-8. I12.", "messageContains": "circularPocketPath"},
-      "notes": "Unverified test data. Today the interpreter refuses G12/G13 (RefusalKind kNeedsMachineSetting) because the machine file has no key for the G12/G13 lead-in path; the machinist must confirm the path first."
+      "notes": "Unverified test data. Detected since 2026-12-22 with the test machine's circular_pocket_path \"semicircle_lead_in\" (the assumed path: half-circle lead-in from the centre to +X, the full finish circle, half-circle back). The finish circle alone (radius I - D/2 = 7 mm about Y8, at Z-8) puts the cutter edge at Y-4, into the fixed jaw (Y <= 0, top Z-5), whatever the lead-in shape. With the shop machine file (\"unset\") G12/G13 stay cannot verify (RefusalKind kNeedsMachineSetting) until the machinist confirms the path."
     },
     {
       "id": "F28", "fault": "boring_shift_into_wall", "title": "G76 shift into the bore wall",
@@ -265,8 +262,7 @@
     {"id": "C08", "title": "G70 bolt-hole circle between clamps", "program": "clean/c08_bolt_circle_between_clamps.nc", "job": "fixtures/hsim/jobs/clamps_plate.job.json"},
     {"id": "C09", "title": "G13 circular pocket, centred", "program": "clean/c09_circular_pocket_centred.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
      "needs": ["V7.circular_pocket_path"],
-     "today": {"kind": "cannot_verify", "line": 13, "lineText": "G13 Z-5. I15.", "messageContains": "circularPocketPath"},
-     "notes": "Cannot verify today: G12/G13 need the lead-in path from the machine profile (no key yet)."},
+     "notes": "Verifies since 2026-12-22 with the test machine's circular_pocket_path \"semicircle_lead_in\". Any lead-in from the centre stays inside the 10 mm path circle about X50 Y30, 15 mm from the jaws. Cannot verify with the shop machine file (\"unset\") until the machinist confirms the path."},
     {"id": "C10", "title": "G76 fine bore", "program": "clean/c10_g76_fine_bore.nc", "job": "tests/hsim/jobs/vise_boring.job.json",
      "needs": ["V4.boring_insert"],
      "notes": "Verifies since V4 models a boring bar's one-sided insert (2026-12-22). T1 is a boring bar (job boring_bars, insert pointing +X when oriented); at the oriented stop Setting 27 (x_minus) shifts it 0.5 mm away from the wall, and V4 checks the shift and the rapid out with the bar and the insert box instead of a round cutter. Was a false rapid_into_stock on line 12 while V4 modelled the bar as a full round cutter. With the insert direction \"unset\" the same program is cannot_verify on line 12 (engine/sim/machine tests)."},

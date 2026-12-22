@@ -127,7 +127,10 @@ struct SimulationInputs {
 // dwell_p_without_decimal -> dwellPUnits (milliseconds -> kDecimalSecondsIntegerMilliseconds,
 // seconds -> kSeconds), g76_g77_shift -> boringShift (Setting 27), coordinate_system ->
 // coordinateSystem (Setting 33), g154_selects_work_offset -> g154SelectsWorkOffset (true only
-// when the file says true), optional_stop -> optionalStop. allowOffsetChanges and
+// when the file says true), optional_stop -> optionalStop, circular_pocket_path ->
+// circularPocketPath, g28_cancels_length_offset -> g28LengthOffset (true kCancels, false kKeeps).
+// Job -> InterpOptions: work offsets, G52 at start and H totals -> homeWorkOffsets /
+// homeG52AtStart / homeLengthOffsets (program position of machine home after G28). allowOffsetChanges and
 // allowMachineCoordinateMoves are true: the machine model (V4) places G53 moves and applies
 // G10 / G52 / G92 changes (machine_sim.h).
 Result<SimulationInputs> buildSimulationInputs(const Setup& setup,

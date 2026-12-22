@@ -223,7 +223,12 @@ std::string writeMachineFile(const MachineFile& f) {
   o += "    \"g76_g77_shift\": " + quoted(shiftName(p.g76G77Shift)) + ",\n";
   o += "    \"coordinate_system\": " + quoted(coordinateName(p.coordinateSystem)) + ",\n";
   o += "    \"g154_selects_work_offset\": " + yesNoText(p.g154SelectsWorkOffset) + ",\n";
-  o += "    \"optional_stop\": " + quoted(onOffName(p.optionalStop)) + "\n";
+  o += "    \"optional_stop\": " + quoted(onOffName(p.optionalStop)) + ",\n";
+  o += "    \"g28_cancels_length_offset\": " + yesNoText(p.g28CancelsLengthOffset) + ",\n";
+  static const char* const kToolChangeXY[] = {"unset", "stay", "tool_change_position"};
+  o += "    \"tool_change_xy\": " + quoted(kToolChangeXY[static_cast<int>(p.toolChangeXY)]) + ",\n";
+  static const char* const kPocketPath[] = {"unset", "semicircle_lead_in"};
+  o += "    \"circular_pocket_path\": " + quoted(kPocketPath[static_cast<int>(p.circularPocketPath)]) + "\n";
   o += "  },\n";
   const MachineTiming& t = f.timing;
   o += "  \"timing\": {\"axis_acceleration\": " + vec(t.axisAcceleration) +

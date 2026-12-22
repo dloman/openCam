@@ -11,7 +11,8 @@
 //
 // Coordinates are reported in the active work coordinate system (program frame), mm.
 // Components the program has not established yet (before the first move on an axis, or after a
-// G28 return) are NaN.
+// G28 return when InterpOptions does not give what places machine home: homeWorkOffsets,
+// homeG52AtStart, g28LengthOffset) are NaN.
 //
 // Supported G codes: G0 G1 G2 G3 G4 G10 G12 G13 G17 G18 G19 G20 G21 G28 G40 G41 G42 G43 G49 G52
 // G53 G54-G59 G70 G71 G72 G73 G74 G76 G77 G80 G81 G82 G83 G84 G85 G86 G89 G90 G91 G92 G94 G98
@@ -51,6 +52,7 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -92,7 +94,20 @@ enum class OptionalStopSwitch { kUnset, kOn, kOff };
 //   kUnset: G12/G13 are errors.
 //   kAssumedSemicircleLeadIn: from the centre, a half-circle lead-in (diameter = path radius) to
 //     the point at +X, a full circle, a half-circle lead-out back to the centre (see the .cc).
+// Machine file key circular_pocket_path ("unset" / "semicircle_lead_in"). Only the I-only form is
+// modelled (one finish circle, or G91 Z steps with L); K/Q multi-pass stays refused because the
+// step between circles is not documented.
 enum class CircularPocketPath { kUnset, kAssumedSemicircleLeadIn };
+
+// Whether G28 cancels tool length compensation (G43). The 2005 Haas workbook says only that G28
+// ignores the tool length offset [WB p.47]; later Haas manuals list G28 among the codes that
+// cancel it. Which one the shop's control does decides where Z goes on the next Z move.
+//   kUnset: after a G28 with G43 active, the tool length state is not known: a block that moves Z
+//     (a Z word, a canned cycle, G12/G13, a pattern) is refused until a G43 or G49 block sets it
+//     again, and the program Z of machine home after G28 Z is not known.
+//   kCancels: G28 cancels G43 (as G49) after its own moves.
+//   kKeeps: G43 and its H stay active.
+enum class G28LengthOffset { kUnset, kCancels, kKeeps };
 
 // G72 (bolt holes along a line): where the first hole is. kUnset: G72 is an error.
 enum class BoltLineFirstHole { kUnset, kAtStartPoint, kOneSpacingFromStart };
@@ -144,6 +159,21 @@ struct InterpOptions {
   // G53 moves are reported in machine coordinates (Motion::machineCoords / machineTo); refused
   // unless the caller places them.
   bool allowMachineCoordinateMoves = false;
+
+  // Machine home after G28. G28 sends the named axes (every axis without axis words) to machine
+  // zero: machine coordinate 0 on that axis (the machine file's convention, as the machine
+  // simulator uses). To know the program position there (so G91 words after G28 can be placed),
+  // the interpreter needs what maps program to machine coordinates:
+  //   program = 0 - (work offset + homeG52AtStart + G52/G92 shift) [- H on Z with G43 active]
+  // homeWorkOffsets: work offset code ("G54", "G154 P7") -> machine coordinates, mm, as the
+  // program starts (G10 L2/L20 changes the program makes are applied on top). homeG52AtStart: the
+  // G52 shift on the control at program start. homeLengthOffsets: H register -> mm (geometry +
+  // wear), used only with g28LengthOffset kKeeps. A value that is missing (offset not given, no
+  // G52 at start, H not given or changed by G10) leaves that axis unknown after G28, as before.
+  std::map<std::string, Vec3> homeWorkOffsets;
+  std::optional<Vec3> homeG52AtStart;
+  std::map<int, double> homeLengthOffsets;
+  G28LengthOffset g28LengthOffset = G28LengthOffset::kUnset;
 };
 
 enum class MotionKind { kRapid, kLinear, kArc, kHome };
@@ -286,7 +316,8 @@ enum class RefusalKind {
   kSubprogramFlow,       // M99 in main, nesting too deep, no M99, header mismatch
   kRunawayProgram,       // executed-block limit
   kToolLengthNoH,        // G43 without an H word
-  kCutterCompInterference,  // cutter compensation interference alarm (offset path reverses, no inside corner)
+  kCutterCompInterference,  // cutter compensation interference alarm (offset path reverses, no inside corner,
+                            // inside arc not larger than the comp radius)
 };
 const char* refusalKindName(RefusalKind kind);
 
