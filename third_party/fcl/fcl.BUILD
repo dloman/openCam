@@ -6,7 +6,8 @@
 #   - no octomap: FCL_HAVE_OCTOMAP is 0 and src/geometry/octree is not built (the BCR module
 #     always links octomap, which the CollisionWorld adapter does not use);
 #   - no SSE, no profiling; static library with default visibility (FCL_STATIC_DEFINE);
-#   - add_assert_include.patch (from the BCR module) adds a missing #include <cassert>.
+#   - add_assert_include.patch (from the BCR module) adds a missing #include <cassert>;
+#   - CCD_STATIC_DEFINE and an empty FCL_DEPRECATED so MSVC builds it.
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
 genrule(
@@ -45,6 +46,10 @@ cc_library(
         "-w",
         "-O2",
     ],
+    # libccd is linked statically: without this its headers declare every function
+    # __declspec(dllimport) on Windows and the link fails (unresolved __imp_ccd...).
+    # No effect on other platforms. Propagated, as FCL's headers include libccd's.
+    defines = ["CCD_STATIC_DEFINE"],
     # FCL throws C++ exceptions: Emscripten builds need wasm exception handling (ignored by
     # native toolchains).
     features = ["wasm_exceptions"],
