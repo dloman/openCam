@@ -18,6 +18,7 @@
 #include "engine/sim/machine/line_words.h"
 #include "engine/sim/machine/kinematics.h"
 #include "engine/sim/machine/tool_bodies.h"
+#include "engine/sim/machine/tool_changer.h"
 #include "engine/stock/heightmap/heightmap_stock.h"
 #include "engine/types/units.h"
 
@@ -33,6 +34,11 @@ constexpr int kToolGroup = 1 << 20;   // CollisionWorld group of the tool assemb
 // is split into.
 constexpr double kLevel1Margin = 0.1;        // mm
 constexpr double kLevel1PieceLength = 2.0;   // mm
+// Tool changer (machine_sim.h "Tool changer"): with the carousel underside a placeholder, the
+// changer is assumed to reach no lower than this far below the tip of the longest tool hanging in
+// it; and the envelope's top above the tool-change gauge line (nothing on the table reaches it).
+constexpr double kUnknownChangerMargin = 50.0;    // mm
+constexpr double kChangerEnvelopeAbove = 1000.0;  // mm
 const char* const kAxisName[3] = {"X", "Y", "Z"};
 
 using Q = std::array<double, 3>;      // machine X, Y, Z (NaN: unknown)
@@ -468,7 +474,208 @@ class Simulator {
     else
       assume("every G1/G2/G3 move is a cut (shop_rules.positioning_feed unset): a positioning move written as G1 "
              "through stock is not reported");
+    prepareToolChanger();
     return true;
+  }
+
+  // ----- tool changer (see "Tool changer" in machine_sim.h) -------------------------------------
+
+  void prepareToolChanger() {
+    const auto& spec = setup_.machine.toolChanger;
+    if (!spec) {
+      assume("the machine file has no tool_changer: the carousel and the tools hanging in it are not checked at M06");
+      return;
+    }
+    changerOn_ = true;
+    for (const auto& l : machine_.links)
+      if (l.parent.empty()) root_ = kin_->linkIndex(l.name);
+    if (root_ < 0) {
+      changerWhy_ = "the machine has no root link to fix the tool changer to";
+      return;
+    }
+    // The envelope is placed once relative to the spindle at the tool-change Z, and table-side
+    // bodies are bounded by their height: both need a head that moves only in Z and X/Y joints
+    // that move only horizontally (true for the 3-axis VMC; checked, not assumed).
+    const Vec3 g0 = gaugeInRoot({0, 0, 0}), gx = gaugeInRoot({1, 0, 0}), gy = gaugeInRoot({0, 1, 0});
+    if (!nearlyEqual(Vec2{g0.x, g0.y}, Vec2{gx.x, gx.y}, 1e-9) || !nearlyEqual(Vec2{g0.x, g0.y}, Vec2{gy.x, gy.y}, 1e-9)) {
+      changerWhy_ = "the tool changer check is modelled only for machines whose head does not move in X or Y";
+      return;
+    }
+    for (std::size_t li = 0; li < machine_.links.size(); ++li) {
+      const int L = static_cast<int>(li);
+      const double z0 = linkInRoot({0, 0, 0}, L).origin.z;
+      if (std::fabs(linkInRoot({1, 0, 0}, L).origin.z - z0) > 1e-9 || std::fabs(linkInRoot({0, 1, 0}, L).origin.z - z0) > 1e-9) {
+        changerWhy_ = "the tool changer check is modelled only for machines whose X and Y axes move horizontally";
+        return;
+      }
+    }
+    // Longest gauge length and largest radius of every tool of the job: during the exchange the
+    // old tool and every other tool hang in the carousel (the new one until it is taken).
+    for (const auto& [n, a] : *in_.assemblies) {
+      double r = std::max(0.5 * a.cutter.diameter, 0.5 * a.cutter.shankDiameter);
+      for (const auto& p : a.holder.profile) r = std::max(r, p.x);
+      maxToolRadius_ = std::max(maxToolRadius_, r);
+      if (a.gaugeLength > maxGauge_) {
+        maxGauge_ = a.gaugeLength;
+        maxGaugeTool_ = n;
+      }
+    }
+    using setup::isPlaceholder;
+    const auto& mf = setup_.machine;
+    undersideKnown_ = !isPlaceholder(mf, "tool_changer.underside_z");
+    changerKnown_ = undersideKnown_ && !isPlaceholder(mf, "tool_changer.center_in") &&
+                    !isPlaceholder(mf, "tool_changer.center_parked") && !isPlaceholder(mf, "tool_changer.diameter");
+    // Table side: fixtures and machine bodies on links that move relative to the carousel (not on
+    // the root's rigid group, not on the spindle's). The stock is added per check.
+    for (const auto& f : job_.fixtures) {
+      auto mesh = setup::tessellate(f.shape);
+      if (!mesh.ok()) {
+        changerWhy_ = "fixture '" + f.name + "': " + mesh.error().message;
+        return;
+      }
+      auto geom = std::make_shared<CollisionGeometry>();
+      geom->mesh = std::move(mesh).value();
+      tableBodies_.push_back({f.name, BodyRole::kFixture, wp_, Frame::translation(setupOrigin_), geom, meshBox(geom->mesh)});
+    }
+    for (const auto& mb : machine_.bodies) {
+      const int link = kin_->linkIndex(mb.link);
+      if (kin_->rigidlyConnected(link, root_) || kin_->rigidlyConnected(link, spindle_)) continue;
+      auto geom = std::make_shared<CollisionGeometry>();
+      geom->mesh = mb.mesh;
+      tableBodies_.push_back({mb.name, BodyRole::kMachineBody, link, mb.placement, geom, meshBox(mb.mesh)});
+    }
+    const std::string tools = "the longest tool of the job (T" + std::to_string(maxGaugeTool_) + ", gauge length " +
+                              fmt(maxGauge_) + " mm) and the largest tool radius (" + fmt(maxToolRadius_) + " mm)";
+    assume("tool changer (umbrella, " + std::to_string(spec->pockets) +
+           " pockets): at every M06 the carousel, its straight slide between parked and in, and the tools hanging in "
+           "it are one envelope; the pockets hold only the job's tools, hanging from the spindle gauge line at the "
+           "tool-change Z, sized by " + tools + " (a longer tool left in the carousel from another job is not seen)");
+    if (!changerKnown_)
+      assume("tool changer geometry is a placeholder: an M06 verifies only if everything on the table stays more than " +
+             fmt(opt_.nearMissClearance) + " mm below the lowest point the changer may reach (tool-change gauge line - " +
+             "longest tool - " + (undersideKnown_ ? std::string("or the carousel underside if lower") :
+                                                    fmt(kUnknownChangerMargin) + " mm margin") + ")");
+  }
+
+  Frame linkInRoot(const Q& q, int link) const {
+    const auto p = poses(q);
+    return compose(inverse(p[static_cast<std::size_t>(root_)]), p[static_cast<std::size_t>(link)]);
+  }
+  Vec3 gaugeInRoot(const Q& q) const { return linkInRoot(q, spindle_).toParent(machine_.spindle.gaugePoint); }
+
+  // At an M06, after Z reached the tool-change position and X/Y did what the machine file says
+  // (q_), with the stock as cut so far. Reports on the M06 line.
+  void checkToolChanger(const std::string& program, int line, long long nextMotion) {
+    if (!changerOn_) return;
+    auto cannotHere = [&](const std::string& why) { cannot(program, line, nextMotion, "tool changer: " + why); };
+    if (!changerWhy_.empty()) return cannotHere(changerWhy_);
+    const auto& spec = *setup_.machine.toolChanger;
+    // Table pose: X/Y as they stand (0 if unknown; then only heights are used, which do not
+    // depend on X/Y, checked in prepareToolChanger).
+    const bool xyKnown = known(q_[0]) && known(q_[1]);
+    const Q at{xyKnown ? q_[0] : 0.0, xyKnown ? q_[1] : 0.0, q_[2]};
+    const Vec3 g = gaugeInRoot(at);
+    const double tips = g.z - maxGauge_;
+    // Stock as cut so far; the job's stock box when there is no export yet or tracking stopped
+    // (the uncut box contains every later stock).
+    std::optional<TableBody> stock;
+    if (!stockGone_ || stockBroken_) {
+      std::shared_ptr<const CollisionGeometry> geom = stockBroken_ ? nullptr : stockGeometry_;
+      if (!geom) {
+        auto box = std::make_shared<CollisionGeometry>();
+        box->mesh = boxMesh(job_.stock.min, job_.stock.max);
+        geom = box;
+      }
+      stock = TableBody{"stock", BodyRole::kStock, wp_, Frame::translation(setupOrigin_), geom, meshBox(geom->mesh)};
+    }
+    std::vector<const TableBody*> bodies;
+    for (const auto& b : tableBodies_) bodies.push_back(&b);
+    if (stock) bodies.push_back(&*stock);
+    auto posed = [&](const TableBody& b) { return compose(linkInRoot(at, b.link), b.local); };
+
+    if (!changerKnown_ || !xyKnown) {
+      // Bound (no X/Y geometry): the changer may be anywhere in X/Y; it reaches no lower than zLow.
+      const double zLow = undersideKnown_ ? std::min(g.z + spec.undersideZ, tips) : tips - kUnknownChangerMargin;
+      const TableBody* highest = nullptr;
+      double top = -std::numeric_limits<double>::infinity();
+      for (const TableBody* b : bodies) {
+        const double z = transformBox(b->localBox, posed(*b)).max.z;
+        if (z > top) top = z, highest = b;
+      }
+      if (highest && top >= zLow - opt_.nearMissClearance)
+        cannotHere(std::string(!changerKnown_ ? "its geometry is a placeholder" : "X/Y are not known at this M06") +
+                   ", and '" + highest->name + "' reaches machine Z " + fmt(top) + ", not more than " +
+                   fmt(opt_.nearMissClearance) + " mm below Z " + fmt(zLow) +
+                   ", the lowest point the carousel or a tool hanging in it may reach");
+      return;
+    }
+    ChangerEnvelope env;
+    env.a = {g.x + spec.centerParked.x, g.y + spec.centerParked.y};
+    env.b = {g.x + spec.centerIn.x, g.y + spec.centerIn.y};
+    env.radius = 0.5 * spec.diameter + maxToolRadius_;
+    env.zLow = std::min(g.z + spec.undersideZ, tips);
+    env.zHigh = g.z + kChangerEnvelopeAbove;
+    auto mesh = envelopeMesh(env);
+    if (!mesh.ok()) return cannotHere(mesh.error().message);
+    const Box3 envBox = meshBox(mesh.value());
+    std::unique_ptr<CollisionWorld> cw = factory_();
+    if (!cw) return cannotHere("the collision world factory returned nothing");
+    CollisionGeometry eg;
+    eg.mesh = std::move(mesh).value();
+    auto envId = cw->addBody("tool changer", eg, 1);
+    if (!envId.ok()) return cannotHere(envId.error().message);
+    std::map<CollisionBodyId, const TableBody*> byId;
+    for (const TableBody* b : bodies) {
+      const Frame pose = posed(*b);
+      // Box prefilter: the box distance is a lower bound on the true distance, so a body skipped
+      // here could not be reported by the exact query below.
+      if (boxDistance(envBox, transformBox(b->localBox, pose)) > opt_.nearMissClearance + kLevel1Margin) continue;
+      auto id = cw->addBody(b->name, *b->geom, 2);   // table bodies share a group: never paired
+      if (!id.ok()) return cannotHere("'" + b->name + "': " + id.error().message);
+      if (auto st = cw->setPose(id.value(), pose); !st.ok()) return cannotHere(st.error().message);
+      byId[id.value()] = b;
+    }
+    if (byId.empty()) return;
+    auto found = cw->query(opt_.nearMissClearance);
+    if (!found.ok()) return cannotHere(found.error().message);
+    const Frame rootPose = poses(at)[static_cast<std::size_t>(root_)];
+    const Frame wpInv = inverse(poses(at)[static_cast<std::size_t>(wp_)]);
+    Motion pseudo;
+    pseudo.wcs = lastWcs_;
+    pseudo.localShift = lastShift_;
+    Vec3 off;
+    std::string why;
+    const Vec3 zero = offsetOf(pseudo, off, why) ? partZero(off) : Vec3{kNaN, kNaN, kNaN};
+    for (const Proximity& p : found.value()) {
+      const bool envFirst = p.first == envId.value();
+      if (!envFirst && p.second != envId.value()) continue;
+      const auto it = byId.find(envFirst ? p.second : p.first);
+      if (it == byId.end()) continue;
+      const TableBody& b = *it->second;
+      Issue is;
+      is.kind = p.distance <= 0.0 ? IssueKind::kToolChangerContact : IssueKind::kNearMiss;
+      is.severity = is.kind == IssueKind::kNearMiss ? Severity::kWarning : Severity::kError;
+      is.program = program;
+      is.line = line;
+      is.motionIndex = nextMotion;
+      is.bodies = {"tool changer", b.name};
+      is.roles = {BodyRole::kMachineBody, b.role};
+      is.distance = p.distance;
+      is.axes = axes(q_);
+      fillContext(is, &pseudo);
+      if (b.role == BodyRole::kStock) is.stockSnapshot = stockLabel();
+      is.hasContactPoint = true;
+      is.contactMachine = rootPose.toParent(envFirst ? p.pointOnSecond : p.pointOnFirst);
+      is.movingPointMachine = rootPose.toParent(envFirst ? p.pointOnFirst : p.pointOnSecond);
+      is.contactWork = wpInv.toParent(is.contactMachine) - zero;
+      is.movingPointWork = wpInv.toParent(is.movingPointMachine) - zero;
+      is.message = where(program, line) + ": " + issueKindName(is.kind) + ": tool changer / " + b.name +
+                   (is.kind == IssueKind::kNearMiss ? " within " + fmt(p.distance) + " mm" : "") +
+                   " at M06, table at X" + fmt(q_[0]) + " Y" + fmt(q_[1]) +
+                   " (carousel, its slide and the tools hanging in it down to machine Z " + fmt(env.zLow) +
+                   "; longest tool T" + std::to_string(maxGaugeTool_) + ", gauge length " + fmt(maxGauge_) + " mm)";
+      addIssue(std::move(is));
+    }
   }
 
   // A feed move the shop's post writes for positioning (see ShopRules::positioningFeed and
@@ -1102,6 +1309,9 @@ class Simulator {
     // Stock: cut what the old tool did, refresh the mesh.
     commitStock();
     refreshStockIfChanged("tool change", nextMotion - 1);
+    // The carousel slides in, turns and slides out with Z at the tool-change position and X/Y
+    // where they now are (machine_sim.h, "Tool changer").
+    checkToolChanger(program, line, nextMotion);
     setTool(newTool, program, line, nextMotion);
   }
 
@@ -2387,6 +2597,24 @@ class Simulator {
   bool stockBroken_ = false, stockGone_ = false;
   std::string stockWhy_;
   std::shared_ptr<const CollisionGeometry> stockGeometry_;   // latest exported stock mesh
+
+  // Tool changer (machine file tool_changer; see "Tool changer" in machine_sim.h).
+  struct TableBody {
+    std::string name;
+    BodyRole role;
+    int link;
+    Frame local;
+    std::shared_ptr<const CollisionGeometry> geom;
+    Box3 localBox;
+  };
+  bool changerOn_ = false;            // the machine file has a tool changer
+  std::string changerWhy_;            // non-empty: the check cannot run (every M06 cannot verify)
+  int root_ = -1;                     // link the carousel is fixed to (the tree's root)
+  bool changerKnown_ = false;         // all four geometry values are measurements (no placeholder)
+  bool undersideKnown_ = false;
+  double maxGauge_ = 0.0, maxToolRadius_ = 0.0;   // over every tool of the job
+  int maxGaugeTool_ = 0;
+  std::vector<TableBody> tableBodies_;   // fixtures and table-side machine bodies (not the stock)
 };
 
 int lineOf(const std::string& message) {
@@ -2487,6 +2715,7 @@ const char* issueKindName(IssueKind kind) {
     case IssueKind::kSpindleContact: return "spindle_contact";
     case IssueKind::kFixtureContact: return "fixture_contact";
     case IssueKind::kMachineContact: return "machine_contact";
+    case IssueKind::kToolChangerContact: return "tool_changer_contact";
     case IssueKind::kNearMiss: return "near_miss";
     case IssueKind::kHeightMapRapidIntoStock: return "heightmap_rapid_into_stock";
     case IssueKind::kHeightMapHolderContact: return "heightmap_holder_contact";

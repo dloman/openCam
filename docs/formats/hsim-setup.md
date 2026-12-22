@@ -9,7 +9,8 @@ the job's `g52_at_start`. Version 1 and 2 files are refused: add those keys and 
 schema. The optional job key `boring_bars` (2026-12-22) was added to version 3 without a new
 version number, by decision for task V4: every version 3 file without it reads and writes
 exactly as before, and a reader that predates the key refuses a file that uses it (unknown
-key), so no file is ever read "mostly". Reader and writer:
+key), so no file is ever read "mostly". The optional machine keys `shop_rules.positioning_feed`
+and `tool_changer` (2026-12-22) were added the same way. Reader and writer:
 `engine/sim/setup/hsim_setup.h`; pre-run checks and simulation inputs:
 `engine/sim/setup/prerun_check.h`. Examples: `fixtures/hsim/`.
 
@@ -82,6 +83,8 @@ hsim needs everything the control knows that the program does not say. It comes 
   "workpiece_link": "table",
   "kinematic_type": "three_axis",
   "tool_change_position": [0, 0, 0],
+  "tool_changer": {"type": "umbrella", "pockets": 20, "center_in": [-279, 0], "center_parked": [-533, 0],
+                   "diameter": 683, "underside_z": -22.2},
   "bodies": [
     {"name": "table", "link": "table", "shape": "box", "min": [-838, -381, -710], "max": [76, -25, -610]},
     {"name": "spindle_nose", "link": "head", "shape": "cylinder",
@@ -112,7 +115,7 @@ hsim needs everything the control knows that the program does not say. It comes 
 }
 ```
 
-All keys are required except `description` and `tool_change_position`.
+All keys are required except `description`, `tool_change_position` and `tool_changer`.
 
 | Key | Content |
 | --- | --- |
@@ -127,6 +130,7 @@ All keys are required except `description` and `tool_change_position`.
 | `workpiece_link` | link that carries fixtures, stock, and part |
 | `kinematic_type` | `unspecified`, `three_axis`, `four_axis_table`, `table_table`, `head_head`, `head_table` |
 | `tool_change_position` | optional machine X/Y/Z of a tool change |
+| `tool_changer` | optional: the tool changer's envelope for the M06 check, see "Tool changer" below. Absent = the carousel is not checked (stated in the result's assumptions) |
 | `bodies` | machine solids, definition order. See below |
 | `controller_profile` | see below |
 | `timing` | cycle-time values, see below |
@@ -154,6 +158,36 @@ them (one source, so they always agree), and the whole definition must pass
 | `box` | `min`, `max`: axis-aligned, `min` < `max` on every axis |
 | `cylinder` | `base_center`, `axis` (unit, from the base toward the other end), `radius` > 0, `length` > 0. Tessellated as a 32-sided prism circumscribed about the cylinder, so the mesh contains the true cylinder (conservative for contact) |
 | `stl` | `path` (relative to the machine file), `placement` = `{"origin", "x", "y"}` mapping STL coordinates into the home machine frame (`x`, `y` orthonormal; `z = x × y`). The caller loads the STL and calls `attachBodyMesh()`; until then the pre-run check reports the body as not loaded |
+
+**Tool changer.** Only the umbrella (carousel) type, as on the shop's VF-3: a disc of pockets
+fixed to the column that slides in over the spindle at M06, exchanges the tool, turns to the
+pocket and slides back; the tools in the other pockets hang down from it. Every key is required;
+lengths are mm in the machine frame, **relative to the spindle at the tool-change position**
+(X/Y from the spindle axis, Z from the spindle gauge line with Z at `tool_change_position`):
+
+| Key | Content |
+| --- | --- |
+| `type` | `umbrella` |
+| `pockets` | integer, must equal `tool_capacity` |
+| `center_in` | `[x, y]`: carousel centre when slid in (a pocket under the spindle) |
+| `center_parked` | `[x, y]`: carousel centre when parked. The slide between the two is taken as straight |
+| `diameter` | > 0: outer diameter of the carousel with its pocket blocks (not the tools) |
+| `underside_z` | lowest point of the carousel (disc, pocket blocks) relative to the gauge line; negative = below it |
+
+`tool_change_position` must be given. The machine model (V4, `machine_sim.h` "Tool changer")
+builds one envelope: the disc grown by the largest tool radius of the job, swept from parked to
+in, from the lower of the underside and the tip of the job's longest tool (hanging from the gauge
+line) up to 1000 mm above the gauge line; at every M06, with X/Y where they are, a fixture, the
+stock as cut so far, or a table-side machine body within the near-miss clearance is
+`tool_changer_contact` (or a `near_miss` warning) on the M06 line. **Placeholders:** a
+`tool_changer` value listed in `placeholders` (the key itself, `tool_changer` as a whole, or a
+component such as `tool_changer.center_in[0]`) is never used. Then, and when X/Y are unknown at
+the M06, the changer may be anywhere in X/Y and the M06 is accepted only if every table-side body
+stays more than the near-miss clearance below the lowest point it may reach: the lower of
+gauge line + `underside_z` and gauge line - longest tool, or, with `underside_z` a placeholder,
+gauge line - longest tool - 50 mm (an assumed margin for the pocket blocks). Otherwise the M06 is
+"cannot verify" on its line. Tools left in the carousel from other jobs are not seen: the job's
+tools are taken as the only ones in it.
 
 **Controller profile.** Settings from the control's settings pages that the program text does
 not show. All keys required. Values the shop has not confirmed are `"unset"` where the key

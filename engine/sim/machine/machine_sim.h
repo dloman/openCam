@@ -133,6 +133,7 @@
 //   tool / spindle bodies vs other machine bodies, kMachineContact
 //     and workpiece-side bodies vs machine bodies
 //   distance in (0, nearMissClearance] ........... kNearMiss (warning); not for flutes vs stock
+//   table-side body vs the tool changer at M06 ... kToolChangerContact (see "Tool changer")
 //   axis past travel ............................. kAxisOverTravel (axis, value, limit)
 //   joint feed above max_feed .................... kFeedOverLimit (warning)
 //   feed move with the spindle off ............... kSpindleOffFeed
@@ -161,6 +162,41 @@
 //     cut; leaving the material is conservative) and is not given to V2's round-tool check.
 // A drag of the insert along the bore wall at zero clearance (a retract without a shift) is
 // below the stock resolution and is not reported (see "Stock contacts").
+//
+// Tool changer (machine file "tool_changer", setup::ToolChangerSpec; umbrella / carousel type).
+// At M06 the carousel slides in over the spindle, the tools are exchanged, the carousel turns to
+// the pocket and slides back. The spindle tool is checked by the M06 Z move above; this check is
+// for the carousel and the tools hanging in it, against everything on the table side.
+//   - When: at every M06 that moves (not a Setting 49 skip), after Z reached
+//     tool_change_position.z and X/Y did what tool_change_xy says, with the stock as cut so far
+//     (the export made at that tool change; the job's stock box if tracking stopped).
+//   - Envelope, in the frame of the machine's root link (the column carries the carousel): the
+//     disc of radius diameter / 2 + R, its centre moving on the straight segment from
+//     center_parked to center_in (both relative to the spindle axis), as a convex prism over the
+//     hull of two circumscribed 32-gons (tool_changer.h, contains the swept disc), from
+//     zLow = min(G + underside_z, G - L) up to G + 1000 mm. G = spindle gauge line Z at the
+//     tool-change position; L = the longest gauge length and R = the largest tool radius
+//     (cutter, shank, holder) of EVERY tool of the job: during the exchange the old tool and
+//     every other tool hang in the carousel from the pocket, which holds the holder at the
+//     spindle's gauge line height. Tools left in the carousel from other jobs are not seen
+//     (assumption). The real carousel is inside the envelope (the disc radius grows by R
+//     everywhere, the tools hang down over the whole footprint).
+//   - Table-side bodies: fixtures, the stock, and machine bodies on links that are rigidly
+//     connected neither to the root nor to the spindle, posed at the current X/Y. A body within
+//     nearMissClearance of the envelope is kToolChangerContact (error, touching or inside) or
+//     kNearMiss (warning), on the M06 line, bodies {"tool changer", body}. Each body is first
+//     tested by its box (a lower bound on the distance; skipping a far body changes nothing),
+//     then exactly by a CollisionWorld query (a fresh world per M06).
+//   - Placeholders (fail closed): a tool_changer value listed in the machine file's placeholders
+//     is never used. If center_in, center_parked, diameter or underside_z is a placeholder, or
+//     X/Y are unknown at the M06, the changer may be anywhere in X/Y; the M06 is then accepted
+//     only if the highest point of every table-side body (its posed box) is more than
+//     nearMissClearance below zLow, with zLow = min(G + underside_z, G - L) when underside_z is
+//     known and G - L - 50 mm when it is not (the 50 mm margin: assumed, stated in the result,
+//     for the pocket clips below the gauge line). Otherwise "cannot verify" on the M06 line. Any
+//     placeholder also makes the whole run "cannot verify" (setup issue), as always.
+//   - Needs a head that does not move in X/Y and X/Y axes that move horizontally (checked; else
+//     every M06 is "cannot verify"). No tool_changer: not checked (stated in assumptions).
 //
 // Stock contacts. The stock is V2's height map (HeightMapStock), cut motion by motion by this
 // simulation, exported as a closed mesh (heightmap_mesh.h) into the CollisionWorld at each tool
@@ -307,6 +343,7 @@ enum class IssueKind {
   kHeightMapHolderContact,    // V2 second check (conservative holder cylinder)
   kHeightMapShankContact,     // V2 second check
   kToolLengthMismatch,        // G43 H: H - S differs from the spindle tool's gauge length
+  kToolChangerContact,        // M06: a table-side body within the tool changer envelope (see "Tool changer")
 };
 
 enum class BodyRole { kFlutes, kShank, kHolder, kSpindleBody, kMachineBody, kFixture, kStock };

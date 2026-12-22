@@ -92,6 +92,15 @@ void expectSameMachine(const MachineFile& a, const MachineFile& b) {
   CAM_EXPECT(a.machine.controller == b.machine.controller);
   CAM_EXPECT(a.machine.maxSpindleRpm == b.machine.maxSpindleRpm);
   CAM_EXPECT(a.machine.toolCapacity == b.machine.toolCapacity);
+  CAM_ASSERT(a.toolChanger.has_value() == b.toolChanger.has_value());
+  if (a.toolChanger) {
+    CAM_EXPECT(a.toolChanger->pockets == b.toolChanger->pockets);
+    CAM_EXPECT(a.toolChanger->centerIn.x == b.toolChanger->centerIn.x && a.toolChanger->centerIn.y == b.toolChanger->centerIn.y);
+    CAM_EXPECT(a.toolChanger->centerParked.x == b.toolChanger->centerParked.x &&
+               a.toolChanger->centerParked.y == b.toolChanger->centerParked.y);
+    CAM_EXPECT(a.toolChanger->diameter == b.toolChanger->diameter);
+    CAM_EXPECT(a.toolChanger->undersideZ == b.toolChanger->undersideZ);
+  }
   CAM_EXPECT(a.machine.capabilities.cycles == b.machine.capabilities.cycles);
   CAM_EXPECT_NEAR(a.machine.capabilities.maxArcSweepRad, b.machine.capabilities.maxArcSweepRad, 1e-12);
   CAM_EXPECT(a.machine.capabilities.tiltedPlane == b.machine.capabilities.tiltedPlane);
@@ -1173,4 +1182,59 @@ CAM_TEST(HsimSetup, PositioningFeedKey) {
   EXPECT_MACHINE_ERROR(with("\"fast\""), ErrorCode::kParse,
                        "shop_rules.positioning_feed: expected a feed in mm/min or \"unset\"");
   EXPECT_MACHINE_ERROR(with("true"), ErrorCode::kParse, "shop_rules.positioning_feed: expected a feed");
+}
+
+CAM_TEST(HsimSetup, ToolChangerKey) {
+  const std::string m = testMachineText();
+  const std::string anchor =
+      R"("tool_changer": {"type": "umbrella", "pockets": 20, "center_in": [-230, 0], "center_parked": [-500, 0], "diameter": 400, "underside_z": -60},
+)";
+  auto with = [&](const std::string& v) { return REPLACE(m, anchor, v); };
+  auto set = parseMachineFile(m);
+  CAM_ASSERT(set.ok());
+  CAM_ASSERT(set.value().toolChanger.has_value());
+  const ToolChangerSpec& tc = *set.value().toolChanger;
+  CAM_EXPECT(tc.type == ToolChangerType::kUmbrella && tc.pockets == 20);
+  CAM_EXPECT(tc.centerIn.x == -230 && tc.centerIn.y == 0 && tc.centerParked.x == -500 && tc.centerParked.y == 0);
+  CAM_EXPECT(tc.diameter == 400 && tc.undersideZ == -60);
+  machineRoundTrip(m);
+  // Absent: no tool changer, and the writer leaves the key out.
+  auto absent = parseMachineFile(with(""));
+  CAM_ASSERT(absent.ok());
+  CAM_EXPECT(!absent.value().toolChanger.has_value());
+  CAM_EXPECT(writeMachineFile(absent.value()).find("tool_changer") == std::string::npos);
+  machineRoundTrip(with(""));
+  auto line = [](const std::string& body) { return "  \"tool_changer\": {" + body + "},\n"; };
+  const std::string ok = R"("type": "umbrella", "pockets": 20, "center_in": [-230, 0], "center_parked": [-500, 0], "diameter": 400)";
+  EXPECT_MACHINE_ERROR(with(line(ok)), ErrorCode::kParse, "tool_changer.underside_z: missing");
+  EXPECT_MACHINE_ERROR(with(line(ok + R"(, "underside_z": -60, "speed": 1)")), ErrorCode::kParse,
+                       "tool_changer.speed: unknown field");
+  EXPECT_MACHINE_ERROR(with(line(REPLACE(ok, R"("pockets": 20)", R"("pockets": 24)") + R"(, "underside_z": -60)")),
+                       ErrorCode::kInvalidArgument, "tool_changer.pockets: must equal tool_capacity (20)");
+  EXPECT_MACHINE_ERROR(with(line(REPLACE(ok, R"("umbrella")", R"("side_mount")") + R"(, "underside_z": -60)")),
+                       ErrorCode::kInvalidArgument, "tool_changer.type: unknown value");
+  EXPECT_MACHINE_ERROR(with(line(REPLACE(ok, "[-230, 0]", "[-230, 0, 0]") + R"(, "underside_z": -60)")),
+                       ErrorCode::kParse, "tool_changer.center_in: expected [x, y]");
+  EXPECT_MACHINE_ERROR(with(line(REPLACE(ok, R"("diameter": 400)", R"("diameter": 0)") + R"(, "underside_z": -60)")),
+                       ErrorCode::kInvalidArgument, "tool_changer.diameter: must be > 0");
+  EXPECT_MACHINE_ERROR(REPLACE(m, "  \"tool_change_position\": [0, 0, 0],\n", ""), ErrorCode::kInvalidArgument,
+                       "tool_changer: needs tool_change_position");
+  // Placeholders: a field, an enclosing object, or a part of a field.
+  MachineFile f = set.value();
+  CAM_EXPECT(!isPlaceholder(f, "tool_changer.diameter"));
+  f.placeholders = {{"tool_changer.diameter", "not measured"}, {"tool_changer.center_in[0]", "x only"}};
+  CAM_EXPECT(isPlaceholder(f, "tool_changer.diameter"));
+  CAM_EXPECT(isPlaceholder(f, "tool_changer.center_in"));
+  CAM_EXPECT(!isPlaceholder(f, "tool_changer.center_parked"));
+  CAM_EXPECT(!isPlaceholder(f, "tool_changer.diameter_x"));
+  f.placeholders = {{"tool_changer", "all of it"}};
+  CAM_EXPECT(isPlaceholder(f, "tool_changer.underside_z"));
+  // The shop file: every geometry value a placeholder.
+  auto shop = parseMachineFile(shopMachineText());
+  CAM_ASSERT(shop.ok());
+  CAM_ASSERT(shop.value().toolChanger.has_value());
+  CAM_EXPECT(shop.value().toolChanger->pockets == 20);
+  for (const char* k : {"tool_changer.center_in", "tool_changer.center_parked", "tool_changer.diameter",
+                        "tool_changer.underside_z"})
+    CAM_EXPECT(isPlaceholder(shop.value(), k));
 }

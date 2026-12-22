@@ -256,6 +256,14 @@
       "expect": {"kind": "rapid_into_stock", "line": 32, "lineText": "G1 X3. Y1.75 Z-0.1 F300.", "bodies": ["flutes", "stock"], "messageContains": "positioning feed"},
       "detectedBy": "V4", "needs": ["V4", "V7", "V4.positioning_feed"],
       "notes": "Unverified test data in the style of the shop's Fusion 360 post (docs/hsim/fusion-sbhx-post.md), which writes multi-axis rapids as G1 F300. (in/min). The second slot keeps the tool down: the G1 F300. link to it at Z-0.1 runs diagonally through uncut stock. With the machine file's shop_rules.positioning_feed (7620 mm/min = 300 in/min) V4 checks that move as a rapid and reports the flutes in the stock on its line (the V2 second check reports heightmap_rapid_into_stock there too). Without the key the move is a cut and the run verified (the gap closed 2026-12-22)."
+    },
+    {
+      "id": "F37", "fault": "tool_changer_contact", "title": "Tool changer carousel slides into a tall post",
+      "program": "faults/f37_tool_changer_into_tall_post.nc", "job": "tests/hsim/jobs/vise_post.job.json",
+      "machine": "tests/hsim/machines/test_vmc_tc_xy.machine.json",
+      "expect": {"kind": "tool_changer_contact", "line": 12, "lineText": "T1 M06", "bodies": ["tool changer", "post"]},
+      "detectedBy": "V4", "needs": ["V4", "V7", "V4.tool_changer"],
+      "notes": "The test machine's umbrella tool changer (tool_changer: centre 230 mm -X of the spindle when in, 500 mm when parked, diameter 400, underside 60 mm below the gauge line). At M06 the table is at machine X0 Y0 (this variant's tool_change_xy) and the carousel with the job's tools hanging in it (longest T3, 115 mm) reaches down to work Z285; the post reaches Z300. The spindle tool never comes near the post. With the post 50 mm lower the program verifies."
     }
   ],
   "clean": [

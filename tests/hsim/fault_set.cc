@@ -453,7 +453,7 @@ std::string normalName(std::string s) {
 
 bool isContactKind(const std::string& k) {
   return k == "rapid_into_stock" || k == "shank_contact" || k == "holder_contact" || k == "spindle_contact" ||
-         k == "fixture_contact" || k == "machine_contact";
+         k == "fixture_contact" || k == "machine_contact" || k == "tool_changer_contact";
 }
 
 bool kindMatches(const Finding& f, const std::string& kind) {

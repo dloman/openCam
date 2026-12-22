@@ -68,7 +68,8 @@ inline const std::vector<std::string> kAvailableCards = {"V1",
                                                          "V7.offset_changes",
                                                          "V7.tool_change_xy",
                                                          "V4.boring_insert",
-                                                         "V4.positioning_feed"};
+                                                         "V4.positioning_feed",
+                                                         "V4.tool_changer"};
 // Every card a case may name, and the card parts. Parts:
 //   V6.comp_interference     a comp gouge (inside arc not larger than the comp radius, offset path
 //                            reversing, no inside corner) is RefusalKind kCutterCompInterference
@@ -88,11 +89,14 @@ inline const std::vector<std::string> kAvailableCards = {"V1",
 //                            (available; C10, F28, F35)
 //   V4.positioning_feed      machine-file shop_rules.positioning_feed: V4 checks G1/G2/G3 at or above
 //                            it as rapids against the stock (the Fusion post's G1 F300.) (available; F36)
+//   V4.tool_changer          machine-file tool_changer: V4 checks the umbrella carousel, its slide and the
+//                            tools hanging in it against table-side bodies at every M06 (available; F37)
 inline const std::vector<std::string> kKnownCards = {"V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "A4"};
 inline const std::vector<std::string> kKnownCardParts = {
     "V6.subprograms",       "V6.plane_words",  "V6.units",          "V6.length_comp",
     "V6.comp_interference", "V6.machine_home", "V7.boring_shift",   "V7.circular_pocket_path",
-    "V7.offset_changes",    "V7.tool_change_xy", "V4.boring_insert", "V4.positioning_feed"};
+    "V7.offset_changes",    "V7.tool_change_xy", "V4.boring_insert", "V4.positioning_feed",
+    "V4.tool_changer"};
 
 // Issue kinds the pipeline can report (see runToday).
 inline const std::vector<std::string> kTodayKinds = {
@@ -107,7 +111,7 @@ inline const std::vector<std::string> kTodayKinds = {
     // V4 kinds (engine/sim/machine issueKindName); tool_length_mismatch is shared with V7.
     "axis_overtravel", "feed_over_limit", "spindle_off_feed", "rapid_into_stock", "shank_contact", "holder_contact",
     "spindle_contact", "fixture_contact", "machine_contact", "near_miss", "heightmap_rapid_into_stock",
-    "heightmap_holder_contact", "heightmap_shank_contact"};
+    "heightmap_holder_contact", "heightmap_shank_contact", "tool_changer_contact"};
 // Issue kinds the finished hsim reports that no linked card reports yet (provisional).
 inline const std::vector<std::string> kFutureKinds = {"wrong_diameter_offset"};
 

@@ -97,7 +97,9 @@ CAM_TEST(HsimFaultSet, ManifestCoversEveryV9FaultClass) {
       "g83_r_below_top",        "feed_after_m06_without_m03", "g53_z_too_low",         "g10_wrong_work_offset",
       "g52_local_shift",        "g92_shift",
       // Added 2026-12-22 (the shop's Fusion post writes multi-axis rapids as G1 F300.).
-      "positioning_feed_into_stock"};
+      "positioning_feed_into_stock",
+      // Added 2026-12-22 (the VF-3's umbrella tool changer over a tall fixture or part).
+      "tool_changer_contact"};
   for (const auto& r : required) {
     bool found = false;
     for (const auto& c : m->faults) found = found || c.fault == r;
