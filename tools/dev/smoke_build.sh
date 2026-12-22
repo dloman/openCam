@@ -66,6 +66,10 @@ SETUP=(engine/sim/setup/hsim_setup.cc engine/sim/setup/hsim_setup_writer.cc engi
        engine/sim/setup/prerun_check.cc engine/tools/json_doc.cc engine/tools/tool_library_file.cc)
 build setup_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" "${SETUP[@]}" \
   engine/sim/setup/setup_test_data.cc engine/sim/setup/hsim_setup_test.cc engine/sim/setup/prerun_check_test.cc
+# Cycle time (V8).
+CYCLE_TIME=(engine/sim/cycle_time/calibration.cc engine/sim/cycle_time/cycle_time.cc engine/sim/cycle_time/program_events.cc)
+build cycle_time_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" "${SETUP[@]}" "${CYCLE_TIME[@]}" \
+  engine/sim/cycle_time/cycle_time_test.cc
 # Machine simulation (V4): fake CollisionWorld tests only (the FCL tests need Bazel).
 MACHINE=(engine/sim/machine/block_trace.cc engine/sim/machine/heightmap_mesh.cc engine/sim/machine/kinematics.cc
          engine/sim/machine/machine_sim.cc engine/sim/machine/tool_bodies.cc)
@@ -75,7 +79,7 @@ build machine_fake_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0
-for t in types_test cldata_test fakes_test fake_core_test cad_import_test heights_test jsonl_codec_test gcode_interpreter_test haas_dialect_test heightmap_stock_test posted_program_check_test tools_test setup_test machine_fake_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
+for t in types_test cldata_test fakes_test fake_core_test cad_import_test heights_test jsonl_codec_test gcode_interpreter_test haas_dialect_test heightmap_stock_test posted_program_check_test tools_test setup_test cycle_time_test machine_fake_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
   echo "== $t"
   "$OUT/$t" | tail -1 || status=1
 done
