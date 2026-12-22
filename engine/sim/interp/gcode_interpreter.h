@@ -13,10 +13,19 @@
 // Components the program has not established yet (before the first move on an axis, or after a
 // G28 return) are NaN.
 //
-// Supported: G0 G1 G2 G3 G4 G17 G18 G19 G20 G21 G28 G40 G41 G42 G43 G49 G54-G59 G73 G80 G81 G82
-// G83 G84 G85 G90 G91 G94 G98 G99; M0 M1 M2 M3 M4 M5 M6 M8 M9 M30 M97 M98 M99;
-// words N O T S F H D L X Y Z I J K R Q P.
+// Supported G codes: G0 G1 G2 G3 G4 G10 G12 G13 G17 G18 G19 G20 G21 G28 G40 G41 G42 G43 G49 G52
+// G53 G54-G59 G70 G71 G72 G73 G74 G76 G77 G80 G81 G82 G83 G84 G85 G86 G89 G90 G91 G92 G94 G98
+// G99 G103 G110-G129 G154 G187. M codes: M0 M1 M2 M3 M4 M5 M6 M8 M9 M19 M30 M88 M89 M97 M98 M99.
+// Words: N O T S F H D L X Y Z I J K R Q P. Several of these are behind InterpOptions values that
+// default to "unset" or false (refused until the machine profile / caller sets them): G10, G52 and
+// G92 (allowOffsetChanges, plus coordinateSystem for G52/G92), G53 (allowMachineCoordinateMoves),
+// G12/G13 (circularPocketPath), G72 (boltLineFirstHole), G76/G77 (boringShift).
 // Arcs: IJK (incremental from the start point) or R. Anything else is an error with a line number.
+// Every word in a block must be read by some code in that block: an I, J, K, R, Q, P, L or H word
+// that nothing uses is an error ("has no meaning in this block"), never silently dropped.
+// Refused (cannot verify): G51/G50 scaling, G68/G69 rotation, G60, G87 (manual retract), G44,
+// macros (#), M codes not listed. See haas_dialect_test.cc for the behaviour of each code and the
+// assumptions (marked ASSUMPTION in gcode_interpreter.cc) for the machinist to confirm.
 //
 // Subprograms: M97 P<n> [L<k>] calls the block labelled N<n> in the program that is running;
 // M98 P<n> [L<k>] calls program O<n> from InterpOptions::subprograms; M99 returns (and repeats the
@@ -30,12 +39,17 @@
 // active these are errors: plane, unit or work offset change, tool change, canned cycles, G28,
 // G41/G42 again, a different D, program end. G18/G19 comp is "cannot verify".
 //
+// Errors: the Error message keeps the "line N: ..." form; interpret() with an InterpFailure* also
+// reports a stable RefusalKind so callers need not match message text.
+//
 // Controller-specific behavior is explicit in InterpOptions (peck clearance, chip-break retract,
 // D-register measure, comp start-up type, nesting limit). Values that decide where the tool goes
 // and have no safe default are "unset" and make the program an error until the machine profile
 // sets them.
 #pragma once
 
+#include <cstddef>
+#include <limits>
 #include <map>
 #include <string>
 #include <string_view>
@@ -55,6 +69,33 @@ enum class DOffsetMeasure { kUnset, kRadius, kDiameter };
 // style passes kUnset. kUnset: G41/G42 is an error. Type A: perpendicular to the first / last contour element. Type B: the start-up / cancel
 // line is offset too and joined to the contour at the corner.
 enum class CompStartup { kUnset, kTypeA, kTypeB };
+
+// Haas Setting 27: direction G76/G77 shift the boring bar away from the wall. kUnset: G76/G77 are
+// errors.
+enum class BoringShift { kUnset, kXPlus, kXMinus, kYPlus, kYMinus };
+
+// Haas Setting 33: coordinate system style, which decides what G52 and G92 do. Only kHaas is
+// modelled (the shop's setting); kUnset, kFanuc and kYasnac make G52/G92 errors.
+enum class CoordinateSystemStyle { kUnset, kHaas, kFanuc, kYasnac };
+
+// How G04 P (and a canned-cycle dwell P) is read. kUnset: the dwell is recorded with its raw P and
+// unknown seconds (it does not move the tool, so the path is unaffected).
+//   kSeconds: P is seconds with or without a decimal point.
+//   kDecimalSecondsIntegerMilliseconds: P1.5 = 1.5 s, P1500 (no decimal point) = 1.5 s.
+enum class DwellPUnits { kUnset, kSeconds, kDecimalSecondsIntegerMilliseconds };
+
+// Position of the Optional Stop switch for M01. Never changes the path; recorded on the event.
+enum class OptionalStopSwitch { kUnset, kOn, kOff };
+
+// G12/G13 circular pocket tool path. The operator's manual describes the words but not the exact
+// lead-in, so the path is an assumption the machinist must confirm against the control's graphics.
+//   kUnset: G12/G13 are errors.
+//   kAssumedSemicircleLeadIn: from the centre, a half-circle lead-in (diameter = path radius) to
+//     the point at +X, a full circle, a half-circle lead-out back to the centre (see the .cc).
+enum class CircularPocketPath { kUnset, kAssumedSemicircleLeadIn };
+
+// G72 (bolt holes along a line): where the first hole is. kUnset: G72 is an error.
+enum class BoltLineFirstHole { kUnset, kAtStartPoint, kOneSpacingFromStart };
 
 struct InterpOptions {
   double peckClearance = 1.0;        // G83: rapid back down to this distance above the last depth
@@ -84,6 +125,25 @@ struct InterpOptions {
   DOffsetMeasure dOffsetMeasure = DOffsetMeasure::kUnset;
   CompStartup compStartup = CompStartup::kUnset;
   int compMaxNonPlaneBlocks = 1;     // Z-only blocks allowed between two XY moves in comp
+
+  // Haas settings and caller switches added for V6 (all fail closed by default).
+  BoringShift boringShift = BoringShift::kUnset;                   // Setting 27
+  CoordinateSystemStyle coordinateSystem = CoordinateSystemStyle::kUnset;  // Setting 33
+  DwellPUnits dwellPUnits = DwellPUnits::kUnset;
+  OptionalStopSwitch optionalStop = OptionalStopSwitch::kUnset;
+  CircularPocketPath circularPocketPath = CircularPocketPath::kUnset;
+  BoltLineFirstHole boltLineFirstHole = BoltLineFirstHole::kUnset;
+  // G10, G52 and G92 change offsets mid-program. The interpreter records each change
+  // (InterpResult::offsetChanges, Motion::offsetChanges, Motion::localShift), but the machine
+  // simulator does not apply them yet, so they are refused unless the caller says it does.
+  bool allowOffsetChanges = false;
+  // G154 P1-P99 selects the extra work offsets only from Haas software 12.02; before that G154
+  // was a five-axis tapping cycle. False (version unknown): G154 is an error. G110-G129 (the same
+  // offsets as G154 P1-P20) are accepted either way.
+  bool g154SelectsWorkOffset = false;
+  // G53 moves are reported in machine coordinates (Motion::machineCoords / machineTo); refused
+  // unless the caller places them.
+  bool allowMachineCoordinateMoves = false;
 };
 
 enum class MotionKind { kRapid, kLinear, kArc, kHome };
@@ -100,11 +160,71 @@ struct Motion {
   std::string program;               // source: mainProgramName for the main file, "O<n>" for M98
   int tool = 0;                      // active tool number
   double spindleRpm = 0.0;
-  bool spindleOn = false;
-  bool fromCycle = false;            // generated by canned-cycle expansion
-  std::string wcs = "G54";
+  bool spindleOn = false;            // M codes act after the block's motion (Haas), so "S.. M03" on a
+                                     // move block starts the spindle after that move
+  bool fromCycle = false;            // generated by canned-cycle / pattern / pocket expansion
+  std::string wcs = "G54";           // "G54".."G59" or "G154 P1".."G154 P99" (G110-G129 = G154 P1-P20)
   bool cutterComp = false;           // from/to are the compensated tool-centre path
   Vec3 programmedTo;                 // end point of the block as programmed (before comp)
+
+  // Modal state at the source block (V6), so consumers need not re-read the program text.
+  bool lengthComp = false;           // G43 active
+  int hRegister = -1;                // H of the last G43 block; -1 none
+  int dRegister = -1;                // last D word; -1 none
+  bool incremental = false;          // G91 active
+  // The source block has M06. Always false today: M06 in a block with motion is refused, so a tool
+  // change is reported as InterpEvent kToolChange between motions.
+  bool toolChangeBlock = false;
+  int requestedTool = 0;             // last T word (may differ from `tool` before M06)
+  int spindleDirection = 0;          // +1 M03, -1 M04, 0 stopped (M05, M19, or a cycle's oriented stop)
+  bool floodCoolant = false;         // M08 on / M09 off
+  bool throughSpindleCoolant = false;  // M88 on / M89 off
+  bool g28Block = false;             // the source block is a G28
+  bool g53Block = false;             // the source block is a G53
+  int cycleCode = 0;                 // G code of the cycle / pattern that generated it (81, 12, ...); 0 none
+  int patternCode = 0;               // 70, 71, 72 when generated by a bolt-hole pattern; 0 none
+  // Machine-coordinate move (G53). `to` is NaN on the commanded axes (the program-frame position is
+  // unknown to the interpreter); machineTo holds the commanded machine coordinate (mm, tool length
+  // offset not applied) on those axes and NaN on the others.
+  bool machineCoords = false;
+  Vec3 machineTo{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(),
+                 std::numeric_limits<double>::quiet_NaN()};
+  // G52 + G92 shift (mm) added to the work offset: machine = work offset + localShift + position.
+  Vec3 localShift;
+  // Number of InterpResult::offsetChanges applied before this motion.
+  std::size_t offsetChanges = 0;
+};
+
+// Offset changes made by the program (G10, G52, G92), in order.
+enum class OffsetChangeKind { kWorkOffset, kToolLength, kToolLengthWear, kDiameter, kDiameterWear, kLocalShift, kG92Shift };
+
+struct OffsetChange {
+  OffsetChangeKind kind = OffsetChangeKind::kWorkOffset;
+  std::string program;
+  int line = 0;
+  std::string target;                // "G54".."G59", "G154 P7", "H5", "D3", "G52", "G92"
+  bool incremental = false;          // G10 in G91: values add to the register
+  Vec3 xyz{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(),
+           std::numeric_limits<double>::quiet_NaN()};  // mm; NaN = axis not given. G52/G92: the shift now in force
+  double value = std::numeric_limits<double>::quiet_NaN();  // H/D registers, mm
+  std::size_t motionIndex = 0;       // motions emitted before the change
+};
+
+// Non-motion events, in program order, so consumers need not re-read the program text.
+enum class EventKind { kToolChange, kProgramStop, kOptionalStop, kSpindleOrient, kDwell, kCoolant, kNote };
+
+struct InterpEvent {
+  EventKind kind = EventKind::kNote;
+  std::string program;
+  int line = 0;
+  std::size_t motionIndex = 0;       // motions emitted before the event
+  int tool = 0;                      // kToolChange: the tool loaded
+  double dwellP = std::numeric_limits<double>::quiet_NaN();        // kDwell: P as written
+  bool dwellPHasDecimal = false;
+  double dwellSeconds = std::numeric_limits<double>::quiet_NaN();  // NaN unless InterpOptions::dwellPUnits is set
+  bool stops = true;                 // kOptionalStop: false when the switch is off; true when on or unknown
+  bool switchKnown = true;           // kOptionalStop: false when InterpOptions::optionalStop is unset
+  std::string text;                  // kCoolant: "M08", ...; kNote: what was accepted without modelling
 };
 
 struct InterpResult {
@@ -112,8 +232,39 @@ struct InterpResult {
   std::vector<std::string> warnings;
   std::string programNumber;
   bool reachedEnd = false;           // M30 / M2 seen
+  std::vector<OffsetChange> offsetChanges;
+  std::vector<InterpEvent> events;
+};
+
+// Stable classification of an interpreter error (the message text is for people).
+enum class RefusalKind {
+  kNone,
+  kSyntax,               // malformed block: unbalanced comment, bad number, word twice
+  kUnsupportedWord,      // a letter the interpreter does not read (A, B, E, #, ...)
+  kUnsupportedCode,      // a G or M code that is not modelled
+  kNeedsMachineSetting,  // modelled, but an InterpOptions value it needs is unset
+  kNotEnabled,           // modelled and recorded, but the caller has not enabled it (offset changes, G53)
+  kCannotVerify,         // a form or combination of codes that is not modelled
+  kUnusedWord,           // a word nothing in the block reads
+  kControlAlarm,         // the control would alarm (missing feed, R below Z, ...)
+  kUnknownPosition,      // a move that needs a position the program has not established
+  kUnitsMismatch,        // G20 on an mm control / G21 on an inch control
+  kArcPlaneWords,        // a centre word along the plane normal
+  kArcGeometry,          // arc radius mismatch, R too small, ...
+  kCutterComp,           // cutter compensation alarm or unmodelled case
+  kSubprogramNotFound,   // M98 program not supplied, M97 label missing
+  kSubprogramFlow,       // M99 in main, nesting too deep, no M99, header mismatch
+  kRunawayProgram,       // executed-block limit
+};
+const char* refusalKindName(RefusalKind kind);
+
+struct InterpFailure {
+  RefusalKind kind = RefusalKind::kNone;
+  std::string message;               // same text as the returned Error's message
 };
 
 Result<InterpResult> interpret(std::string_view program, const InterpOptions& options = {});
+// Same, and on error fills *failure (when not null) with the refusal kind.
+Result<InterpResult> interpret(std::string_view program, const InterpOptions& options, InterpFailure* failure);
 
 }  // namespace cam::sim
