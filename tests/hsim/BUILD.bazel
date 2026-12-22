@@ -25,16 +25,19 @@ cc_library(
         "hsim_json.h",
     ],
     deps = [
+        "//engine/adapters/fcl",
         "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/machine",
         "//engine/sim/setup",
-        "//engine/sim/verify:posted_program_check",
-        "//engine/stock/heightmap:heightmap_stock",
         "//engine/types",
     ],
 )
 
 cc_test(
     name = "fault_set_test",
+    # Every case runs twice through the V4 machine simulation (about two minutes in fastbuild).
+    size = "medium",
+    timeout = "long",
     srcs = ["fault_set_test.cc"],
     data = [
         ":assets",

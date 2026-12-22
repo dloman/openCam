@@ -23,8 +23,9 @@ tests/hsim/
                      (Setting 9), Setting 52 = 0.12954 mm
   jobs/*.json        extra hsim.job/2 files: table tool setter, setter height forgotten, inch
                      job, inch job typed in mm
-  fault_set.*        loader and today's pipeline (V7 pre-run checks, V1/V6 interpreter with the
-                     V7 simulation inputs, V3 check over the V2 height map)
+  fault_set.*        loader and the pipeline (V7 pre-run checks, V1/V6 interpreter with the
+                     V7 simulation inputs, V4 machine simulation with the FCL CollisionWorld),
+                     composed as the web app composes it (app/core_api/web/hsim_api.cc)
   hsim_json.*        small JSON reader for manifest.json only (test-only; see "Needs from other
                      packages"). Machine and job files go through the V7 readers.
   fault_set_test.cc  the runner: bazel test //tests/hsim/...
@@ -34,22 +35,33 @@ fixtures/hsim/       (V7, not owned here) the machine file and job files the cas
 
 ## What the runner does
 
+The pipeline is the product's: V7 pre-run check (`prerunCheck` over `scanProgramUsage`), then
+`buildSimulationInputs` and the V1/V6 interpreter, then V4 `simulateOnMachine` with the FCL
+CollisionWorld and default `SimOptions`, in the order and with the options the web app uses.
+(`runProgramOnMachine` composes the same steps but folds pre-run and interpreter issues into
+`cannot_verify`; the runner keeps their kinds so cases can pin them.
+`tests/fault_injection/machine` runs `runProgramOnMachine` on every case and checks that its
+verdict and the lines of its blocking issues agree with the runner's.) V3 (`checkPostedProgram`)
+is no longer used: V4 runs V2's height-map check itself as a second check (`heightmap_*` kinds).
+
 - A fault case is **available** when every entry in its `needs` is linked into the runner
-  (`kAvailableCards` in `fault_set.h`, today `V1`, `V3`, `V7`, and the card parts
-  `V6.subprograms`, `V6.plane_words`, `V6.units`, `V6.length_comp`). An available case **must** report `expect.kind` (or its alias, below) on
-  `expect.line`, or the test fails.
-- Every case runs the V7 pre-run check (`prerunCheck` over `scanProgramUsage`) before the
-  interpreter, as the web app does; its issues are findings like any other.
-- Every other case is **pending** and is printed as `PENDING ... needs V4, V7`, with what today's
+  (`kAvailableCards` in `fault_set.h`, today `V1`, `V4`, `V7`, and the card parts
+  `V6.subprograms`, `V6.plane_words`, `V6.units`, `V6.length_comp`, `V7.boring_shift`,
+  `V7.offset_changes`). An available case **must** report `expect.kind` (or its alias, below) on
+  `expect.line`, with the expectation's `bodies` and `axis`, and no blocking finding on an
+  earlier program line (setup issues on line 0 may precede it), or the test fails.
+- Every other case is **pending** and is printed as `PENDING ... needs ...`, with what the
   pipeline reports for it. A pending case never counts as a pass; the V9 gate needs zero pending
   cases.
-- If a pending case has a `today` block, today's pipeline must still report that issue on that
-  line. This keeps a case that currently fails closed (stops with "cannot verify" or an error)
-  from turning into a silent pass when some other package changes.
-- Every available clean program must report no issues at all. A clean case with `needs` not yet
-  linked is **pending**: it cannot be verified today, must report some issue (fail closed), and
-  must still report its `today` issue where one is given. It never counts as a pass.
-- Every case runs twice and must give identical findings.
+- A pending fault case **must** have a `today` block (the loader refuses one without), and the
+  pipeline must report that issue on that line and at least one blocking finding: no fault may
+  pass silently (decision 0009 rule 1).
+- Every available clean program must report no blocking finding; warnings (V4 `near_miss`,
+  `feed_over_limit`) are allowed and printed. A clean case with `needs` not yet linked is
+  **pending**: it must report a blocking finding (fail closed) and its `today` issue. It never
+  counts as a pass.
+- Every case runs twice and must give identical findings (results are cached per case, so each
+  case runs through V4 exactly twice).
 - Loading is strict: unknown keys, unknown issue kinds or card names, a missing program, or a
   `lineText` that is not on the stated line fail the test. Removing a fault class that
   tasks/V9.md lists also fails.
@@ -76,12 +88,14 @@ moves to the part only when the part alone detects it on the expected line.
     "overrides": {"lengthOffsets": {"1": 950.0}},      // optional, edits the parsed job: may only
                                                         // change values the job already defines
     "expect": {"kind": "axis_overtravel", "line": 12, "lineText": "G43 H01 Z25.",
-               "axis": "Z"},             // also "bodies": [...] for contacts,
-                                         // "messageContains" to pin a message
+               "axis": "Z"},             // must match the finding's axis; "bodies": [...] for
+                                         // contacts must all be among the finding's bodies
+                                         // ("tool" = any tool part); "messageContains" pins
+                                         // a message
     "detectedBy": "V4",                  // card whose detector reports `expect`
     "needs": ["V4", "V7"],               // all cards (or card parts) required, including
                                          // detectedBy or a part of it
-    "today": {"kind": "...", "line": 0}, // optional, pending cases only (see above); line 0
+    "today": {"kind": "...", "line": 0}, // required for pending faults (see above); line 0
                                          // means a setup issue (no lineText then)
     "notes": "..."
   }],
@@ -98,9 +112,9 @@ moves to the part only when the part alone detects it on the expected line.
 
 The loader splits the clean array: `Manifest::clean` holds the cases verifiable today on the
 manifest's machine (what `tests/fault_injection/machine` runs with `loadSetup(m.machine, ...)`),
-`Manifest::cleanOther` those with their own `machine` or pending `needs` (C07, C09, C10, C11,
-C13-C16); `allClean()` gives both in manifest order. A consumer that honours `machine` and
-`needs` should iterate `allClean()` with `loadSetupForCase`.
+`Manifest::cleanOther` those with their own `machine` or pending `needs` (C07, C09, C10, C11);
+`allClean()` gives both in manifest order. Both tests here iterate `allClean()` with
+`loadSetupForCase` and honour `available()`.
 
 Overrides: `workOffsets` (`{"G54": [x, y, z]}`) replaces a work offset of the job;
 `lengthOffsets` / `diameterOffsets` (`{"1": 950.0}`) replace the geometry value of an H / D
@@ -108,7 +122,7 @@ register (wear is kept).
 
 ### Issue kinds
 
-Today's pipeline reports:
+The pipeline reports:
 
 | kind | meaning |
 |---|---|
@@ -117,30 +131,35 @@ Today's pipeline reports:
 | `arc_plane_words` | the interpreter stopped at an arc with a centre word along the plane normal (V6, `kArcPlaneWords`) |
 | `units_mismatch` | the interpreter stopped at G20 on an mm control or G21 on an inch control (V6, `kUnitsMismatch`) |
 | `missing_length_offset` | G43 without an H word, refused by the interpreter (F09), or an H register not set (V7 pre-run) |
-| `cannot_verify` | the interpreter refused a block it models but cannot check with today's inputs (`kNeedsMachineSetting`, `kNotEnabled`, `kCannotVerify`, `kUnknownPosition`: G12/G13, G76/G77, G10/G52/G92, G53, ...), the check could not model a motion (height map limits, unknown position), or the V7 simulation inputs could not be built |
-| `rapid_into_stock` | a rapid removes material |
-| `holder_contact` | holder touches stock (V2's conservative cylinder; V4 will use the profile) |
-| `unknown_tool` | a T number has no tool in the job (V7 pre-run, and V3 per motion) |
-| `tool_length_mismatch` | V7 pre-run: H minus the tool length reference S (`setter_top_z` for a table tool setter) differs from the spindle tool's gauge length by more than `length_check_tolerance`, on the first line of each (H, tool) pair |
-| other V7 pre-run kinds | `machine_invalid`, `machine_mismatch`, `placeholder_data`, `unsupported_profile`, `tool_number_out_of_range`, `flute_length_missing`, `tool_geometry_missing`, `missing_diameter_offset`, `length_offset_not_tool`, `diameter_offset_not_tool`, `missing_work_offset`, `work_offset_outside_travel`, `program_scan` (`docs/formats/hsim-setup.md`); line 0 for setup issues |
+| `cannot_verify` | the interpreter refused a block it cannot check with these inputs (`kNeedsMachineSetting`, `kNotEnabled`, `kCannotVerify`, `kUnknownPosition`: G12/G13 without the path key, ...); V4 could not model a motion (unknown position, ...); the simulation inputs could not be built; the simulation failed or did not simulate every motion |
+| `rapid_into_stock`, `shank_contact`, `holder_contact`, `spindle_contact`, `fixture_contact`, `machine_contact` | V4 contacts (`sim::machine::IssueKind`); V4 names a contact by what was hit, so the spindle nose against a vise jaw is `fixture_contact` with a `spindle_body` role |
+| `axis_overtravel` | V4: an axis past its travel (the finding carries the axis) |
+| `spindle_off_feed` | V4: a feed move with the spindle stopped |
+| `tool_length_mismatch` | V7 pre-run (first line of each (H, tool) pair) and V4 (when the motion first places Z): H minus the tool length reference S (`setter_top_z` for a table tool setter) differs from the spindle tool's gauge length by more than `length_check_tolerance` |
+| `heightmap_rapid_into_stock`, `heightmap_holder_contact`, `heightmap_shank_contact` | V4's second check with V2's height map (holder as V2's conservative cylinder) |
+| `near_miss`, `feed_over_limit` | V4 **warnings**: not blocking; a clean case may report them |
+| `unknown_tool` | a T number has no tool in the job (V7 pre-run) |
+| other V7 pre-run kinds | `machine_invalid`, `machine_mismatch`, `placeholder_data`, `unsupported_profile`, `tool_number_out_of_range`, `flute_length_missing`, `tool_geometry_missing`, `missing_diameter_offset`, `length_offset_not_tool`, `diameter_offset_not_tool`, `missing_work_offset`, `work_offset_outside_travel`, `program_scan`, `g52_at_start_unset` (`docs/formats/hsim-setup.md`); line 0 for setup issues |
 
 Interpreter refusals are mapped by `RefusalKind` (`interpret(program, options, &failure)`,
 `interpRefusalKind()` in `fault_set.h`), never by message text, with one exception until V6 adds a
 kind for it: `kCannotVerify` for "G43 without an H word" is reported as `missing_length_offset`.
 
 Kinds the finished hsim adds (provisional, for the cards that will report them):
-`fixture_contact`, `shank_contact`, `spindle_contact` (V4); `axis_overtravel` (V4 with V7);
-`spindle_off_feed` (V4); `wrong_diameter_offset`, `comp_interference` (V6, with V7 where offsets
-are involved).
+`wrong_diameter_offset`, `comp_interference` (V6, with V7 where offsets are involved).
 
-Aliases (`kKindAliases` in `fault_set.h`): a manifest kind that today's pipeline reports under
-another name. Each one is listed there for review. Today: `wrong_diameter_offset` is satisfied by
-V7's `diameter_offset_not_tool` (shop rule: D must equal the tool in the spindle).
+Matching rules (`matches()` in `fault_set.cc`, each listed for review):
+- Aliases (`kKindAliases`): `wrong_diameter_offset` is satisfied by V7's
+  `diameter_offset_not_tool` (shop rule: D must equal the tool in the spindle).
+- `spindle_contact` is satisfied by any non-warning contact finding with a `spindle_body` role
+  (V4 names the contact by what was hit).
+- `bodies`: each named body must be among the finding's bodies (spaces and underscores are the
+  same; `tool` means any of flutes, shank, holder). `axis`: must equal the finding's axis.
 
-Card parts not yet available (named in `needs`, listed in `fault_set.h`):
-`V7.boring_shift` (a machine-file key for Setting 27, passed to `InterpOptions::boringShift`),
-`V7.circular_pocket_path` (a key for the confirmed G12/G13 lead-in), `V7.offset_changes`
-(Setting 33 key, G10 read by the pre-run scan, `allowOffsetChanges` once V4 applies the changes).
+Card parts (named in `needs`, listed in `fault_set.h`): available `V7.boring_shift` (machine-file
+`g76_g77_shift`, Setting 27) and `V7.offset_changes` (`coordinate_system`, Setting 33; G10/G52/G92
+applied by V4); not available `V7.circular_pocket_path` (a key for the confirmed G12/G13
+lead-in) and `V4.boring_insert` (V4 models a boring bar's one-sided insert).
 
 ## Setups
 
@@ -168,73 +187,73 @@ Machine position, Haas convention (to be confirmed against the shop's control):
 `machine Z = work.z + H + Z`. With a table tool setter (H = S + L) part zero is at machine Z
 `work.z + S`. The tool tip is at program `Z`.
 
-## Status (2026-12-21, after the table tool setter, inch control and Haas dialect slices)
+## Status (2026-12-21, after the runner moved to the V4 pipeline)
 
-| id | fault | needs | today |
+| id | fault | needs | result |
 |---|---|---|---|
-| F01 | rapid into stock | V3 | detected, line 15 |
-| F02 | rapid through a vise jaw | V4 + V7 | pending, silent today |
-| F03 | rapid through a clamp | V4 + V7 | pending, silent today |
-| F04 | holder into a deep pocket wall | V3 (V4 again) | detected, line 31 |
-| F05 | shank rubbing above the flutes | V4 + V7 | pending, silent today |
-| F06 | spindle nose into the vise | V4 + V7 | pending, silent today |
-| F07 | Z over-travel from a wrong H | V4 + V7 | pending; V7 pre-run refuses the setup on the G43 line 12 (`work_offset_outside_travel`, plus `tool_length_mismatch`) |
-| F08 | X over-travel from a wrong G54 | V4 + V7 | pending; V7 pre-run refuses the setup on line 11 (`work_offset_outside_travel`) |
-| F09 | G43 without H | V6.length_comp | **detected**, line 13 (`missing_length_offset`) |
-| F10 | wrong D on cutter comp | V7 | **detected**, line 16 (`diameter_offset_not_tool`, shop rule D = T) |
-| F11 | comp gouge on a small inside corner | V6 + V7 | pending; `program_error` on line 18 (RefusalKind `kCutterComp`), the case wants `comp_interference` |
-| F12 | spindle off while feeding | V4 | pending, silent today |
+| F01 | rapid into stock | V4 + V7 | detected, line 15 (was V3) |
+| F02 | rapid through a vise jaw | V4 + V7 | **detected**, line 15 (`fixture_contact` flutes / fixed jaw) |
+| F03 | rapid through a clamp | V4 + V7 | **detected**, line 14 (flutes / left clamp) |
+| F04 | holder into a deep pocket wall | V4 + V7 | detected, line 31 (holder profile; was V3) |
+| F05 | shank rubbing above the flutes | V4 + V7 | **detected**, line 16 (`shank_contact`) |
+| F06 | spindle nose into the vise | V4 + V7 | **detected**, line 15 (spindle_nose / fixed jaw) |
+| F07 | Z over-travel from a wrong H | V4 + V7 | **detected**, line 12 (`axis_overtravel` Z; V7 pre-run on the same line) |
+| F08 | X over-travel from a wrong G54 | V4 + V7 | **detected**, line 11 (`axis_overtravel` X) |
+| F09 | G43 without H | V6.length_comp | detected, line 13 (`missing_length_offset`) |
+| F10 | wrong D on cutter comp | V7 | detected, line 16 (`diameter_offset_not_tool`, shop rule D = T) |
+| F11 | comp gouge on a small inside corner | V6 + V7 | **pending**; fails closed: `program_error` on line 18 (RefusalKind `kCutterComp`), the case wants `comp_interference` |
+| F12 | spindle off while feeding | V4 | **detected**, line 15 (`spindle_off_feed`) |
 | F13 | feed missing | V1 | detected, line 14 |
-| F14 | G91 left on | V4 + V6 + V7 | pending, fails closed one line later (unknown Z) |
+| F14 | G91 left on | V4 + V6 + V7 | **pending**; fails closed: `cannot_verify` on line 21 (X/Y unknown after M06), then 23-25 (Z unknown after G91 G28) |
 | F15 | arc in the wrong plane (end point alarm) | V6.plane_words | detected, line 17 |
 | F16 | arc in the wrong plane (valid in G18) | V6.plane_words | detected, line 18 |
 | F17 | inch program on a metric setup | V6.units + V7 | detected, line 9 |
-| F18 | peck depth past the hole bottom | V4 + V7 | pending, silent today |
+| F18 | peck depth past the hole bottom | V4 + V7 | **detected**, line 14 (flutes / vise base) |
 | F19 | subprogram not found | V6.subprograms | detected, line 14 |
 | F20 | unknown code | V1 | detected, line 11 |
-| F21 | wrong H with a table tool setter | V7 | **detected**, line 13 (`tool_length_mismatch`, also `length_offset_not_tool`) |
-| F22 | H register mistyped (table tool setter) | V7 | **detected**, line 13 (`tool_length_mismatch`) |
-| F23 | tool setter height forgotten | V7 | **detected**, lines 13 and 23 (`tool_length_mismatch` on every tool) |
-| F24 | G21 on an inch control | V6.units + V7 | **detected**, line 9 (`units_mismatch`) |
-| F25 | inch job file with mm numbers | V7 | **detected**, line 12 (`work_offset_outside_travel`) |
-| F26 | G70 bolt-hole circle into a clamp | V4 + V7 | pending, silent today |
-| F27 | G13 circular pocket into a vise jaw | V4 + V7.circular_pocket_path | pending; `cannot_verify` on line 14 |
-| F28 | G76 shift into the bore wall | V3 + V7.boring_shift | pending; `cannot_verify` on line 14 |
-| F29 | G83 R below the top (Setting 52) | V3 + V7 | **detected**, line 15 (`rapid_into_stock`) |
-| F30 | feed after M06 without M03 | V4 | pending, silent today |
-| F31 | G53 Z retract typed too low | V4 | pending; `cannot_verify` on the G53 line 19 |
-| F32 | G10 writes a wrong G54 Z | V4 + V7.offset_changes | pending; `cannot_verify` and `program_scan` on the G10 line 10 (final: line 15) |
-| F33 | G52 local shift left in Z | V4 + V7.offset_changes | pending; `cannot_verify` on the G52 line 13 (final: line 15) |
-| F34 | G92 shifts Z | V4 + V7.offset_changes | pending; `cannot_verify` on the G92 line 13 (final: line 15) |
+| F21 | wrong H with a table tool setter | V7 | detected, line 13 (`tool_length_mismatch`) |
+| F22 | H register mistyped (table tool setter) | V7 | detected, line 13 (`tool_length_mismatch`; V4 also shows the rapid into stock on line 14) |
+| F23 | tool setter height forgotten | V7 | detected, line 13 (`tool_length_mismatch`, and V4 contacts) |
+| F24 | G21 on an inch control | V6.units + V7 | detected, line 9 (`units_mismatch`) |
+| F25 | inch job file with mm numbers | V7 | detected, line 12 (`work_offset_outside_travel`; V4 over-travel too) |
+| F26 | G70 bolt-hole circle into a clamp | V4 + V7 | **detected**, line 15 (flutes / left clamp) |
+| F27 | G13 circular pocket into a vise jaw | V4 + V7.circular_pocket_path | **pending**; fails closed: `cannot_verify` on line 14 (no G12/G13 path key) |
+| F28 | G76 shift into the bore wall | V4 + V7.boring_shift | **detected**, line 14 (`rapid_into_stock`), with the caveat that V4's round cutter flags any G76 shift (see C10) |
+| F29 | G83 R below the top (Setting 52) | V4 + V7 | detected, line 15 (was V3) |
+| F30 | feed after M06 without M03 | V4 | **detected**, line 25 (`spindle_off_feed`) |
+| F31 | G53 Z retract typed too low | V4 | **detected**, line 19 (`rapid_into_stock`) |
+| F32 | G10 writes a wrong G54 Z | V4 + V7.offset_changes | **detected**, line 15 |
+| F33 | G52 local shift left in Z | V4 + V7.offset_changes | **detected**, line 15 |
+| F34 | G92 shifts Z | V4 + V7.offset_changes | **detected**, line 15 |
 
-16 of 34 detected; 18 pending, of which 8 pass silently today (F02, F03, F05, F06, F12, F18, F26,
-F30). That is the fail-closed gap V4 must close before hsim can be called verified.
+31 of 34 detected on their line; 3 pending (F11, F14, F27), each failing closed on a stated line.
+No fault passes silently.
 
-Clean set: C01-C08, C11, C12 (10 programs) report no issues. C09 (G13), C10 (G76), C13 (G53),
-C14 (G10), C15 (G52), C16 (G92) are pending: each stops with `cannot_verify` on the line of that
-code today and must report no issues once its `needs` land. C10 also needs V4 to model a boring
-bar's one-sided insert, or the 0.5 mm shift shows as a false gouge.
+Clean set: C01-C08 and C11-C16 (14 programs) verify with no issue (no warnings either). Pending:
+C09 (G13: `cannot_verify` on line 13 until the path key exists) and C10 (G76: a **false**
+`rapid_into_stock` on line 12, because V4 models the boring bar as a full round cutter; pending on
+`V4.boring_insert`, the check is not weakened).
 
 ## Needs from other packages
 
 - `engine/tools:json_doc` is visible only to `engine/tools`, `app/cad_import` and
   `engine/sim/setup`; `hsim_json.*` is a small duplicate kept only for `manifest.json`. Adding
   `//tests/hsim:__pkg__` to its visibility (engine/tools owner) would remove it.
+- V4 (`engine/sim/machine`): model a boring bar's one-sided insert, oriented by the G76/G77
+  spindle stop, so a G76 shift away from the wall is not a gouge (C10; also makes F28 evidence
+  that a wrong shift is told from a right one). A way to keep the pre-run and interpreter kinds
+  in `runProgramOnMachine` (e.g. a stage/kind field on `Issue`, or the RefusalKind) would let the
+  runner call it directly instead of composing the same steps.
 - V6 (`engine/sim/interp`): a `RefusalKind` for "G43 without an H word" (F09; today the runner
   matches that one message under `kCannotVerify`), and a split of `kCutterComp` into the
-  interference alarm (`comp_interference`, F11) and the unmodelled cases.
-- V7 (`engine/sim/setup`): machine-file keys for Setting 27 (G76/G77 shift direction, the shop's
-  is X-), the G12/G13 lead-in path, and Setting 33 (coordinate system, the shop's is HAAS), each
-  passed to `InterpOptions` by `buildSimulationInputs` (F27, F28, C09, C10; F32-F34, C14-C16 with
-  V4). `dwell_p_without_decimal` is not passed to `InterpOptions::dwellPUnits` yet. A
-  `table_setter` reference with `setter_top_z` exactly 0 is almost surely forgotten (F23): a
-  dedicated message would help the operator. The pre-run scan reports G10 as `program_scan`;
-  it must read G10 L2/L10-L13 once V4 applies offset changes.
-- V4: apply `Motion::machineCoords`/`machineTo` (G53), `InterpResult::offsetChanges` and
-  `Motion::localShift` (G10, G52, G92), read `Motion::spindleOn` (F12, F30), and check fixtures
-  (F02, F03, F18, F26, F27).
+  interference alarm (`comp_interference`, F11) and the unmodelled cases. Machine home after G28
+  (so G91 words after `G91 G28 Z0.` can be placed; F14).
+- V7 (`engine/sim/setup`): a machine-file key for the G12/G13 lead-in path (F27, C09) and for
+  the tool-change X/Y move (`SimOptions::toolChangeXY`, F14). `dwell_p_without_decimal` is not
+  passed to `InterpOptions::dwellPUnits` yet. A `table_setter` reference with `setter_top_z`
+  exactly 0 is almost surely forgotten (F23): a dedicated message would help the operator.
 - `tools/dev/smoke_build.sh` does not build this test yet (not owned here). It needs
-  `tests/hsim/{fault_set,hsim_json,fault_set_test}.cc` with the interp, setup, verify and
-  heightmap sources, run from the workspace root so `readDataFile` finds the files.
+  `tests/hsim/{fault_set,hsim_json,fault_set_test}.cc` with the interp, setup, machine, FCL
+  adapter and heightmap sources, run from the workspace root so `readDataFile` finds the files.
 - `fixtures/hsim/jobs/*.job.json` descriptions still name the retired `tests/hsim/setups/*.json`
   files.

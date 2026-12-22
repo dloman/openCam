@@ -1,27 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 //
-// V4 milestone 1 fault-injection test. Runs the machine simulation (FCL CollisionWorld) on the
-// hsim set in tests/hsim/manifest.json with its V7 machine and job files (overrides applied):
-// - each V4 target fault (F02 F03 F04 F05 F06 F07 F08 F12 F18) must be reported with the
-//   expected kind on the expected line, with no error or cannot-verify issue on an earlier
-//   program line (setup issues, line 0, may precede it);
-// - every clean program must be "verified" with no issue except near-miss warnings, and every
-//   interpreted motion simulated;
-// - results are identical across two runs.
-//
-// Manifest kinds are the provisional hsim vocabulary; the mapping to V4 issues is explicit:
-//   fixture_contact   kFixtureContact; "tool" in the bodies means any tool part
-//   holder_contact    kHolderContact
-//   shank_contact     kShankContact
-//   spindle_contact   any contact issue with a spindle-link body ("spindle nose" =
-//                     "spindle_nose"); V4 names it by what was hit (fixture_contact here)
-//   axis_overtravel   kAxisOverTravel on the manifest's axis
-//   spindle_off_feed  kSpindleOffFeed
+// V4 fault-injection test through the product entry point runProgramOnMachine (FCL
+// CollisionWorld) on the hsim set in tests/hsim/manifest.json, with its V7 machine and job files
+// (per-case machine and overrides through loadSetupForCase). The manifest is the one source of
+// truth: which cases V4 must detect, which clean cases must verify, and which are pending, all
+// come from it (`detectedBy`, `needs`, available()). The V9 runner (//tests/hsim:fault_set_test)
+// checks every case's kind and line through the same pipeline composed with the pre-run and
+// interpreter kinds kept; this test checks what only the V4 result shows:
+// - every available fault with detectedBy V4 is reported by runProgramOnMachine with the
+//   expected kind on the expected line (hsim::machineFindings + hsim::matches: bodies, axis,
+//   spindle_contact as any contact with a spindle-link body), with no blocking issue on an
+//   earlier program line (setup issues, line 0, may precede it);
+// - no fault case, available or pending, ever comes back "verified";
+// - every available clean case is "verified" with no issue except warnings, and every
+//   interpreted motion simulated; every pending clean case is not verified and still has a
+//   blocking issue on its `today` line;
+// - the verdict and the lines of blocking issues agree with the V9 runner's (hsim::runToday),
+//   so the runner cannot drift from the product entry point;
+// - clean results are identical across two runs (the runner checks every case twice).
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "engine/adapters/fcl/fcl_collision_world.h"
 #include "engine/sim/machine/machine_sim.h"
@@ -54,41 +56,6 @@ Result<MachineSimResult> runCase(const sim::setup::Setup& s, const std::string& 
   return runProgramOnMachine(s, text, "", {}, fcl());
 }
 
-std::string normal(std::string s) {
-  std::replace(s.begin(), s.end(), ' ', '_');
-  return s;
-}
-
-bool isTool(BodyRole r) { return r == BodyRole::kFlutes || r == BodyRole::kShank || r == BodyRole::kHolder; }
-
-bool isContact(IssueKind k) {
-  return k == IssueKind::kRapidIntoStock || k == IssueKind::kShankContact || k == IssueKind::kHolderContact ||
-         k == IssueKind::kSpindleContact || k == IssueKind::kFixtureContact || k == IssueKind::kMachineContact;
-}
-
-// Does issue `is` satisfy the manifest expectation (kind mapping above, line, bodies, axis)?
-bool satisfies(const Issue& is, const hsim::Expectation& e) {
-  if (is.line != e.line) return false;
-  if (e.kind == "spindle_contact") {
-    if (!isContact(is.kind)) return false;
-    if (std::find(is.roles.begin(), is.roles.end(), BodyRole::kSpindleBody) == is.roles.end()) return false;
-  } else if (e.kind == "axis_overtravel") {
-    if (is.kind != IssueKind::kAxisOverTravel || (!e.axis.empty() && is.axis != e.axis)) return false;
-  } else if (issueKindName(is.kind) != e.kind) {
-    return false;
-  }
-  // Bodies: each named body must be in the issue; "tool" matches any tool part.
-  for (const auto& b : e.bodies) {
-    bool found = false;
-    for (std::size_t i = 0; i < is.bodies.size(); ++i) {
-      if (b == "tool") found = found || (i < is.roles.size() && isTool(is.roles[i]));
-      else found = found || normal(is.bodies[i]) == normal(b);
-    }
-    if (!found) return false;
-  }
-  return true;
-}
-
 std::string describe(const MachineSimResult& r) {
   std::string s = std::string(runStatusName(r.status)) + ", " + std::to_string(r.simulatedMotions) + "/" +
                   std::to_string(r.interpretedMotions) + " motions\n";
@@ -109,16 +76,41 @@ bool sameResult(const MachineSimResult& a, const MachineSimResult& b) {
   return true;
 }
 
-const std::vector<std::string> kTargets = {"F02", "F03", "F04", "F05", "F06", "F07", "F08", "F12", "F18"};
+std::vector<int> blockingLines(const std::vector<hsim::Finding>& findings) {
+  std::vector<int> out;
+  for (const auto& f : findings)
+    if (!f.warning) out.push_back(f.line);
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+bool hasBlockingOn(const MachineSimResult& r, int line) {
+  return std::any_of(r.issues.begin(), r.issues.end(),
+                     [&](const Issue& is) { return is.severity != Severity::kWarning && is.line == line; });
+}
+
+// runProgramOnMachine and the V9 runner must agree: verified exactly when the runner reports no
+// blocking finding, and blocking issues on the same lines.
+void crossCheck(const std::string& id, const sim::setup::Setup& s, const std::string& text,
+                const MachineSimResult& product) {
+  const auto runner = hsim::runToday(text, s);
+  const bool productVerified = product.status == RunStatus::kVerified;
+  if (productVerified == hsim::hasBlocking(runner))
+    fail(id + ": runProgramOnMachine says " + runStatusName(product.status) + " but the V9 runner reports: " +
+         hsim::describe(runner));
+  if (blockingLines(hsim::machineFindings(product)) != blockingLines(runner))
+    fail(id + ": blocking issue lines differ between runProgramOnMachine and the V9 runner (" +
+         hsim::describe(runner) + ")");
+}
 
 }  // namespace
 
-CAM_TEST(MachineFaultSet, TargetFaultsOnTheirLine) {
+CAM_TEST(MachineFaultSet, V4FaultsOnTheirLine) {
   const hsim::Manifest* m = manifest();
   CAM_ASSERT(m != nullptr);
   int ran = 0;
   for (const auto& c : m->faults) {
-    if (std::find(kTargets.begin(), kTargets.end(), c.id) == kTargets.end()) continue;
+    if (!c.available() || c.detectedBy != "V4") continue;
     ++ran;
     auto s = hsim::loadSetupForCase(&readWorkspaceFile, *m, c);
     if (!s.ok()) {
@@ -131,28 +123,29 @@ CAM_TEST(MachineFaultSet, TargetFaultsOnTheirLine) {
       continue;
     }
     const MachineSimResult& res = r.value();
-    bool found = false;
-    for (const auto& is : res.issues) found = found || satisfies(is, c.expect);
+    const auto findings = hsim::machineFindings(res);
+    const bool found = hsim::matches(findings, c.expect);
     bool early = false;
     for (const auto& is : res.issues)
       early = early || (is.line > 0 && is.line < c.expect.line && is.severity != Severity::kWarning);
-    std::printf("%s %-24s expect %s line %d: %s\n%s", c.id.c_str(), c.fault.c_str(), c.expect.kind.c_str(),
+    std::printf("%s %-26s expect %s line %d: %s\n%s", c.id.c_str(), c.fault.c_str(), c.expect.kind.c_str(),
                 c.expect.line, found && !early ? "DETECTED" : "MISSED", describe(res).c_str());
     if (!found) fail(c.id + ": expected " + c.expect.kind + " on line " + std::to_string(c.expect.line));
     if (early) fail(c.id + ": an issue was reported before line " + std::to_string(c.expect.line));
     if (res.status == RunStatus::kVerified) fail(c.id + ": status verified on a faulty program");
-    auto again = runCase(s.value(), c.programText);
-    if (!again.ok() || !sameResult(res, again.value())) fail(c.id + ": second run differs");
+    crossCheck(c.id, s.value(), c.programText, res);
   }
-  CAM_EXPECT(ran == static_cast<int>(kTargets.size()));
+  std::printf("V4-detected fault cases run: %d\n", ran);
+  CAM_EXPECT(ran >= 9);  // F02 F03 F05 F06 F07 F08 F12 F18 at least, plus what moved to V4 since
 }
 
 CAM_TEST(MachineFaultSet, CleanSetVerified) {
   const hsim::Manifest* m = manifest();
   CAM_ASSERT(m != nullptr);
-  CAM_EXPECT(!m->clean.empty());
-  for (const auto& c : m->clean) {
-    auto s = hsim::loadSetup(&readWorkspaceFile, m->machine, c.job);
+  int verified = 0, pending = 0;
+  for (const hsim::CleanCase* cp : m->allClean()) {
+    const hsim::CleanCase& c = *cp;
+    auto s = hsim::loadSetupForCase(&readWorkspaceFile, *m, c);
     if (!s.ok()) {
       fail(c.id + ": setup: " + s.error().message);
       continue;
@@ -166,32 +159,52 @@ CAM_TEST(MachineFaultSet, CleanSetVerified) {
     }
     const MachineSimResult& res = r.value();
     // Wall time is printed for the record only; it never enters a result.
-    std::printf("%s %s (%.3f s): %s", c.id.c_str(), c.title.c_str(), secs, describe(res).c_str());
-    if (res.status != RunStatus::kVerified) fail(c.id + ": not verified");
-    for (const auto& is : res.issues)
-      if (is.severity != Severity::kWarning) fail(c.id + ": line " + std::to_string(is.line) + ": " + is.message);
-    if (res.simulatedMotions != res.interpretedMotions) fail(c.id + ": not every motion simulated");
-    auto again = runCase(s.value(), c.programText);
-    if (!again.ok() || !sameResult(res, again.value())) fail(c.id + ": second run differs");
+    std::printf("%s %s%s (%.3f s): %s", c.id.c_str(), c.title.c_str(), c.available() ? "" : " [PENDING]", secs,
+                describe(res).c_str());
+    if (!c.available()) {
+      // Pending: must not verify, and must still stop on its stated line.
+      ++pending;
+      if (res.status == RunStatus::kVerified) fail(c.id + ": pending clean case verified; move its needs");
+      if (c.today && !hasBlockingOn(res, c.today->line))
+        fail(c.id + ": no blocking issue on its today line " + std::to_string(c.today->line));
+    } else {
+      ++verified;
+      if (res.status != RunStatus::kVerified) fail(c.id + ": not verified");
+      for (const auto& is : res.issues)
+        if (is.severity != Severity::kWarning) fail(c.id + ": line " + std::to_string(is.line) + ": " + is.message);
+      if (res.simulatedMotions != res.interpretedMotions) fail(c.id + ": not every motion simulated");
+      auto again = runCase(s.value(), c.programText);
+      if (!again.ok() || !sameResult(res, again.value())) fail(c.id + ": second run differs");
+    }
+    crossCheck(c.id, s.value(), c.programText, res);
   }
+  std::printf("clean cases: %d verified, %d pending\n", verified, pending);
+  CAM_EXPECT(verified > 0);
 }
 
-// Other cases, printed for the record. Those that need V4 must never pass silently: each is
-// reported as some issue or "cannot verify" (not required to be line-exact). Faults owned by
-// other cards (V6 arc-plane words, units) are interpretation errors the machine simulation
-// cannot see: it simulates the motions the interpreter produced.
+// Faults not detected by V4 (pre-run, interpreter, pending): printed for the record. None may come
+// back "verified"; pending ones must still stop on their `today` line.
 CAM_TEST(MachineFaultSet, OtherFaultsNeverVerified) {
   const hsim::Manifest* m = manifest();
   CAM_ASSERT(m != nullptr);
   for (const auto& c : m->faults) {
-    if (std::find(kTargets.begin(), kTargets.end(), c.id) != kTargets.end()) continue;
+    if (c.available() && c.detectedBy == "V4") continue;
     auto s = hsim::loadSetupForCase(&readWorkspaceFile, *m, c);
-    if (!s.ok()) continue;
+    if (!s.ok()) {
+      fail(c.id + ": setup: " + s.error().message);
+      continue;
+    }
     auto r = runCase(s.value(), c.programText);
-    if (!r.ok()) continue;   // a run error is not a pass either
-    std::printf("%s %s (not a V4 target): %s", c.id.c_str(), c.fault.c_str(), describe(r.value()).c_str());
-    const bool needsV4 = std::find(c.needs.begin(), c.needs.end(), "V4") != c.needs.end();
-    if (needsV4 && r.value().status == RunStatus::kVerified)
-      fail(c.id + ": a faulty program was verified (" + c.fault + ")");
+    if (!r.ok()) {
+      fail(c.id + ": run: " + r.error().message);
+      continue;
+    }
+    const MachineSimResult& res = r.value();
+    std::printf("%s %s (detected by %s%s): %s", c.id.c_str(), c.fault.c_str(), c.detectedBy.c_str(),
+                c.available() ? "" : ", PENDING", describe(res).c_str());
+    if (res.status == RunStatus::kVerified) fail(c.id + ": a faulty program was verified (" + c.fault + ")");
+    if (!c.available() && c.today && !hasBlockingOn(res, c.today->line))
+      fail(c.id + ": pending fault has no blocking issue on its today line " + std::to_string(c.today->line));
+    crossCheck(c.id, s.value(), c.programText, res);
   }
 }

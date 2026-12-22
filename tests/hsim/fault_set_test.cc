@@ -2,17 +2,21 @@
 // Copyright (C) 2026 The cam contributors
 //
 // hsim release-gate runner (task V9). Loads tests/hsim/manifest.json (with the V7 machine and job
-// files it names) and:
+// files it names), runs every case through the product pipeline (V7 pre-run, V1/V6 interpreter,
+// V4 machine simulation with FCL; runToday in fault_set.h) and:
 // - checks the manifest covers every fault class V9 names and every case is well formed;
-// - runs every *available* fault case (all cards in `needs` are linked here) and fails unless the
-//   expected issue is reported on the expected line;
-// - lists every pending case as "PENDING (needs ...)" with what today's pipeline says, and fails
-//   if a pending case's `today` expectation (it must keep failing closed) no longer holds;
-// - fails if any clean program reports an issue;
+// - fails unless every *available* fault case (all cards in `needs` are linked here) reports the
+//   expected issue on the expected line, with no blocking finding on an earlier program line;
+// - lists every pending case as "PENDING (needs ...)" with what the pipeline says, and fails if a
+//   pending case reports nothing blocking or no longer reports its `today` issue (fail closed);
+// - fails if any available clean program reports a blocking finding (warnings are allowed and
+//   printed), or a pending clean program stops failing closed;
 // - checks that results are identical when run twice.
 // A pending case never counts as a pass: the V9 gate needs zero pending cases.
+// Each case runs twice in total (cached), so the V4 runs are not repeated per test.
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <string>
 
 #include "engine/testing/cam_test.h"
@@ -41,6 +45,38 @@ const Manifest* manifest() {
     return nullptr;
   }
   return &m.value();
+}
+
+struct CaseRun {
+  bool setupOk = false;
+  std::string setupError;
+  std::vector<Finding> findings;
+  bool deterministic = true;
+};
+
+// Runs a case twice (determinism) and caches the first result, keyed by id.
+template <typename Case>
+const CaseRun& runCase(const Manifest& m, const Case& c) {
+  static std::map<std::string, CaseRun> cache;
+  auto it = cache.find(c.id);
+  if (it != cache.end()) return it->second;
+  CaseRun r;
+  auto setup = loadSetupForCase(&readWorkspaceFile, m, c);
+  if (!setup.ok()) {
+    r.setupError = setup.error().message;
+  } else {
+    r.setupOk = true;
+    r.findings = runToday(c.programText, setup.value());
+    r.deterministic = runToday(c.programText, setup.value()) == r.findings;
+  }
+  return cache.emplace(c.id, std::move(r)).first->second;
+}
+
+// First blocking finding on a program line before `line` (setup issues, line 0, may precede).
+const Finding* earlierBlocking(const std::vector<Finding>& findings, int line) {
+  for (const Finding& f : findings)
+    if (!f.warning && f.line > 0 && f.line < line) return &f;
+  return nullptr;
 }
 
 }  // namespace
@@ -88,50 +124,52 @@ CAM_TEST(HsimFaultSet, AvailableFaultsAreDetectedOnTheirLine) {
   for (const auto& c : m->faults) {
     if (!c.available()) continue;
     ++available;
-    auto setup = loadSetupForCase(&readWorkspaceFile, *m, c);
-    if (!setup.ok()) { fail(c.id + ": " + setup.error().message); continue; }
-    const auto findings = runToday(c.programText, setup.value());
-    if (matches(findings, c.expect)) {
+    const CaseRun& r = runCase(*m, c);
+    if (!r.setupOk) { fail(c.id + ": " + r.setupError); continue; }
+    const auto& findings = r.findings;
+    const Finding* early = earlierBlocking(findings, c.expect.line);
+    if (matches(findings, c.expect) && !early) {
       ++detected;
       std::printf("  DETECTED %s %-44s %s at line %d (by %s)\n", c.id.c_str(), c.title.c_str(), c.expect.kind.c_str(),
                   c.expect.line, c.detectedBy.c_str());
     } else {
       std::printf("  MISSED   %s %-44s expected %s at line %d, got: %s\n", c.id.c_str(), c.title.c_str(),
                   c.expect.kind.c_str(), c.expect.line, describe(findings).c_str());
-      fail(c.id + " (" + c.title + ") not detected: expected " + c.expect.kind + " at line " +
-           std::to_string(c.expect.line) + ", got: " + describe(findings));
+      if (early)
+        fail(c.id + " (" + c.title + "): " + early->kind + " at line " + std::to_string(early->line) +
+             " comes before the expected line " + std::to_string(c.expect.line));
+      else
+        fail(c.id + " (" + c.title + ") not detected: expected " + c.expect.kind + " at line " +
+             std::to_string(c.expect.line) + ", got: " + describe(findings));
     }
   }
   std::printf("  available fault cases: %d of %zu, detected %d\n", available, m->faults.size(), detected);
   CAM_EXPECT(available > 0);
 }
 
-CAM_TEST(HsimFaultSet, PendingFaultsAreListedAndStillFailClosedWhereStated) {
+CAM_TEST(HsimFaultSet, PendingFaultsAreListedAndStillFailClosed) {
   const Manifest* m = manifest();
   CAM_ASSERT(m != nullptr);
-  int pending = 0, failClosed = 0, silent = 0;
+  int pending = 0;
   for (const auto& c : m->faults) {
     if (c.available()) continue;
     ++pending;
-    auto setup = loadSetupForCase(&readWorkspaceFile, *m, c);
-    if (!setup.ok()) { fail(c.id + ": " + setup.error().message); continue; }
-    const auto findings = runToday(c.programText, setup.value());
-    std::string today;
-    if (findings.empty()) {
-      ++silent;
-      today = "today: NO ISSUE (silent pass)";
-    } else {
-      ++failClosed;
-      today = "today: " + describe(findings);
-    }
+    const CaseRun& r = runCase(*m, c);
+    if (!r.setupOk) { fail(c.id + ": " + r.setupError); continue; }
+    const auto& findings = r.findings;
+    const std::string today = hasBlocking(findings) ? "today: " + describe(findings)
+                                                    : "today: NO BLOCKING ISSUE (silent pass): " + describe(findings);
     std::printf("  PENDING  %s %-44s needs %s; wants %s at line %d; %s\n", c.id.c_str(), c.title.c_str(),
                 join(c.missingCards()).c_str(), c.expect.kind.c_str(), c.expect.line, today.c_str());
+    // Decision 0009 rule 1: a fault the pipeline cannot detect yet must still stop it.
+    if (!hasBlocking(findings))
+      fail(c.id + ": pending fault passes silently (" + c.fault + "); it must fail closed until " +
+           join(c.missingCards()) + " lands");
     if (c.today && !matches(findings, *c.today))
-      fail(c.id + ": today's pipeline no longer reports " + c.today->kind + " at line " + std::to_string(c.today->line) +
+      fail(c.id + ": the pipeline no longer reports " + c.today->kind + " at line " + std::to_string(c.today->line) +
            " (got: " + describe(findings) + "). It must fail closed until " + join(c.missingCards()) + " lands.");
   }
-  std::printf("  pending fault cases: %d (today %d fail closed with some issue, %d pass silently)\n", pending,
-              failClosed, silent);
+  std::printf("  pending fault cases: %d (each fails closed at its `today` line)\n", pending);
 }
 
 CAM_TEST(HsimFaultSet, CleanProgramsReportNoIssues) {
@@ -140,46 +178,55 @@ CAM_TEST(HsimFaultSet, CleanProgramsReportNoIssues) {
   int verified = 0, pending = 0;
   for (const CleanCase* cp : m->allClean()) {
     const CleanCase& c = *cp;
-    auto setup = loadSetupForCase(&readWorkspaceFile, *m, c);
-    if (!setup.ok()) { fail(c.id + ": " + setup.error().message); continue; }
-    const auto findings = runToday(c.programText, setup.value());
+    const CaseRun& r = runCase(*m, c);
+    if (!r.setupOk) { fail(c.id + ": " + r.setupError); continue; }
+    const auto& findings = r.findings;
     if (!c.available()) {
-      // Pending clean case: it cannot be verified today. It never counts as a pass, and where a
-      // `today` is given it must keep failing closed with exactly that issue.
+      // Pending clean case: it cannot be verified today. It never counts as a pass, and it must
+      // keep failing closed with its `today` issue.
       ++pending;
       std::printf("  PENDING  %s %-44s needs %s; today: %s\n", c.id.c_str(), c.title.c_str(),
                   join(c.missingCards()).c_str(), describe(findings).c_str());
-      if (findings.empty())
-        fail(c.id + ": pending clean case reports no issue today; it must fail closed until " +
+      if (!hasBlocking(findings))
+        fail(c.id + ": pending clean case reports no blocking issue today; it must fail closed until " +
              join(c.missingCards()) + " lands, or move its needs");
       if (c.today && !matches(findings, *c.today))
-        fail(c.id + ": today's pipeline no longer reports " + c.today->kind + " at line " +
+        fail(c.id + ": the pipeline no longer reports " + c.today->kind + " at line " +
              std::to_string(c.today->line) + " (got: " + describe(findings) + ")");
       continue;
     }
     ++verified;
     std::printf("  CLEAN    %s %-44s %s\n", c.id.c_str(), c.title.c_str(), describe(findings).c_str());
-    if (!findings.empty()) fail(c.id + " (" + c.title + ") is clean but reported: " + describe(findings));
+    if (hasBlocking(findings)) fail(c.id + " (" + c.title + ") is clean but reported: " + describe(findings));
   }
-  std::printf("  clean cases: %d verified with no issues, %d pending (cannot verify today)\n", verified, pending);
+  std::printf("  clean cases: %d verified (warnings only), %d pending (cannot verify today)\n", verified, pending);
 }
 
 CAM_TEST(HsimFaultSet, ResultsAreDeterministic) {
   const Manifest* m = manifest();
   CAM_ASSERT(m != nullptr);
-  for (const auto& c : m->faults) {
-    auto setup = loadSetupForCase(&readWorkspaceFile, *m, c);
-    if (!setup.ok()) continue;  // reported by EverySetupLoads
-    if (!(runToday(c.programText, setup.value()) == runToday(c.programText, setup.value())))
-      fail(c.id + ": findings differ between two runs");
-  }
-  for (const CleanCase* cp : m->allClean()) {
-    const CleanCase& c = *cp;
-    auto setup = loadSetupForCase(&readWorkspaceFile, *m, c);
-    if (!setup.ok()) continue;
-    if (!(runToday(c.programText, setup.value()) == runToday(c.programText, setup.value())))
-      fail(c.id + ": findings differ between two runs");
-  }
+  for (const auto& c : m->faults)
+    if (!runCase(*m, c).deterministic) fail(c.id + ": findings differ between two runs");
+  for (const CleanCase* c : m->allClean())
+    if (!runCase(*m, *c).deterministic) fail(c->id + ": findings differ between two runs");
+}
+
+CAM_TEST(HsimFaultSet, MatchingUsesBodiesAxisAndSpindleRole) {
+  Finding jaw{"fixture_contact", 15, "", false, {"spindle_nose", "fixed jaw"}, {"spindle_body", "fixture"}, ""};
+  Expectation spindle{"spindle_contact", 15, "", "", {"spindle nose", "fixed jaw"}, ""};
+  CAM_EXPECT(matches({jaw}, spindle));
+  Expectation tool{"fixture_contact", 15, "", "", {"tool", "fixed jaw"}, ""};
+  CAM_EXPECT(!matches({jaw}, tool));   // the spindle nose is not a tool part
+  Finding flutes{"fixture_contact", 15, "", false, {"flutes", "fixed jaw"}, {"flutes", "fixture"}, ""};
+  CAM_EXPECT(matches({flutes}, tool));
+  CAM_EXPECT(!matches({flutes}, spindle));
+  Finding nearMiss{"fixture_contact", 15, "", true, {"spindle_nose", "fixed jaw"}, {"spindle_body", "fixture"}, ""};
+  CAM_EXPECT(!matches({nearMiss}, spindle));
+  Finding overX{"axis_overtravel", 11, "", false, {}, {}, "X"};
+  CAM_EXPECT(matches({overX}, Expectation{"axis_overtravel", 11, "", "", {}, "X"}));
+  CAM_EXPECT(!matches({overX}, Expectation{"axis_overtravel", 11, "", "", {}, "Z"}));
+  CAM_EXPECT(!matches({overX}, Expectation{"axis_overtravel", 12, "", "", {}, "X"}));
+  CAM_EXPECT(hasBlocking({overX}) && !hasBlocking({nearMiss}));
 }
 
 CAM_TEST(HsimFaultSet, InterpreterRefusalsMapByKind) {

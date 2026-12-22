@@ -7,7 +7,8 @@
       "id": "F01", "fault": "rapid_into_stock", "title": "Rapid into stock",
       "program": "faults/f01_rapid_into_stock.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "rapid_into_stock", "line": 15, "lineText": "G00 Z-3."},
-      "detectedBy": "V3", "needs": ["V3"]
+      "detectedBy": "V4", "needs": ["V4", "V7"],
+      "notes": "Detected by V4 (flutes vs the stock mesh on a rapid); the V2 height-map second check inside V4 reports heightmap_rapid_into_stock on the same line. Was V3 until the runner moved to the V4 pipeline (2026-12-21)."
     },
     {
       "id": "F02", "fault": "rapid_through_vise_jaw", "title": "Rapid through a vise jaw",
@@ -25,8 +26,8 @@
       "id": "F04", "fault": "holder_into_pocket_wall", "title": "Holder into a deep pocket wall",
       "program": "faults/f04_holder_into_pocket_wall.nc", "job": "fixtures/hsim/jobs/vise_tall.job.json",
       "expect": {"kind": "holder_contact", "line": 31, "lineText": "G01 Z-40.", "bodies": ["holder", "stock"]},
-      "detectedBy": "V3", "needs": ["V3"],
-      "notes": "V3 finds it with the height map's conservative holder cylinder; V4 must find it again with the real holder profile."
+      "detectedBy": "V4", "needs": ["V4", "V7"],
+      "notes": "V4 finds it with the real holder profile (holder / stock); the V2 second check inside V4 also reports heightmap_holder_contact (conservative cylinder) on the same line. Was V3 until the runner moved to the V4 pipeline (2026-12-21)."
     },
     {
       "id": "F05", "fault": "shank_above_flutes", "title": "Shank rubbing above the flutes",
@@ -47,8 +48,7 @@
       "overrides": {"lengthOffsets": {"1": 950.0}},
       "expect": {"kind": "axis_overtravel", "line": 12, "lineText": "G43 H01 Z25.", "axis": "Z"},
       "detectedBy": "V4", "needs": ["V4", "V7"],
-      "today": {"kind": "work_offset_outside_travel", "line": 12, "lineText": "G43 H01 Z25.", "messageContains": "outside Z travel"},
-      "notes": "V7's pre-run check already refuses the setup (G54 Z + H01 puts program Z0 outside Z travel). Since the V7 table-setter change it reports this on the line where G54 and H01 are first both in effect (the G43 block, line 12; was line 0), and adds tool_length_mismatch on the same line (H01 950 is not T1's 95 mm gauge length). The case wants axis_overtravel on the G43 block, which needs V4."
+      "notes": "Detected by V4: Z over-travel on the G43 block (the gauge line goes to machine Z575 with H01 950). V7's pre-run check reports the same block first, as work_offset_outside_travel and tool_length_mismatch on line 12 (H01 950 is not T1's 95 mm gauge length)."
     },
     {
       "id": "F08", "fault": "x_overtravel_wrong_g54", "title": "X over-travel from a wrong G54",
@@ -56,8 +56,7 @@
       "overrides": {"workOffsets": {"G54": [-850.0, -200.0, -400.0]}},
       "expect": {"kind": "axis_overtravel", "line": 11, "lineText": "G00 G90 G54 X50.", "axis": "X"},
       "detectedBy": "V4", "needs": ["V4", "V7"],
-      "today": {"kind": "work_offset_outside_travel", "line": 11, "lineText": "G00 G90 G54 X50.", "messageContains": "outside X travel"},
-      "notes": "V7's pre-run check already refuses the setup (G54 X outside X travel). Since the V7 table-setter change it reports this on the line that first selects G54 (line 11; was line 0). The case wants axis_overtravel on the first G54 move, which needs V4."
+      "notes": "Detected by V4: X over-travel on the first G54 move (machine X-800 past -762). V7's pre-run check reports work_offset_outside_travel on the same line."
     },
     {
       "id": "F09", "fault": "g43_without_h", "title": "G43 without H",
@@ -99,8 +98,8 @@
       "program": "faults/f14_g91_left_on.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "axis_overtravel", "line": 23, "lineText": "G43 H02 Z5.", "axis": "Z"},
       "detectedBy": "V4", "needs": ["V4", "V6", "V7"],
-      "today": {"kind": "cannot_verify", "line": 24},
-      "notes": "Today Z is unknown after G28, so the first feed move after it cannot be simulated. With machine home known (V7) the G43 block itself over-travels."
+      "today": {"kind": "cannot_verify", "line": 21, "lineText": "G00 G54 X20. Y20.", "messageContains": "X machine position unknown"},
+      "notes": "Pending, fails closed. V4 stops at line 21 (cannot verify: X/Y are unknown after M06 because the tool-change XY move is not confirmed, SimOptions::toolChangeXY kUnknown) and again on lines 23-25 (the interpreter does not know Z after G91 G28, so G91 words cannot be placed). Was cannot_verify at line 24 under V3. To detect it on line 23: V6 must know machine home after G28 (Z0 in machine coordinates) so the G91 Z5. can be placed, and the shop must confirm the tool-change XY move (V7 machine-file key passed to SimOptions::toolChangeXY); then V4 reports the Z over-travel on the G43 block."
     },
     {
       "id": "F15", "fault": "arc_wrong_plane", "title": "Arc in the wrong plane (end point alarm)",
@@ -200,17 +199,16 @@
       "id": "F28", "fault": "boring_shift_into_wall", "title": "G76 shift into the bore wall",
       "program": "faults/f28_g76_shift_into_wall.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "rapid_into_stock", "line": 14, "lineText": "G98 G76 Z-10. R2. Q5."},
-      "detectedBy": "V3", "needs": ["V3", "V7.boring_shift"],
-      "today": {"kind": "cannot_verify", "line": 14, "lineText": "G98 G76 Z-10. R2. Q5.", "messageContains": "Setting 27"},
-      "notes": "Unverified test data. Today the interpreter refuses G76 (kNeedsMachineSetting) because the machine file has no Setting 27 key. With it, the shifted rapid out of the bore removes material, which V3 already reports. With a round cutter any shift gouges, so the clean counterpart C10 also needs V4 to model the boring bar's one-sided insert."
+      "detectedBy": "V4", "needs": ["V4", "V7.boring_shift"],
+      "notes": "Unverified test data. The machine file now gives Setting 27 (g76_g77_shift x_minus), so the interpreter expands G76 and V4 reports the shifted rapid out of the bore as rapid_into_stock on the cycle line. Caveat: V4 models T1 as a round cutter, so ANY G76 shift shows as a gouge (the clean counterpart C10 is a false alarm and is pending on V4.boring_insert). This detection is therefore not yet evidence that V4 tells a 5 mm shift from a 0.5 mm one; re-check it when V4 models the one-sided insert."
     },
     {
       "id": "F29", "fault": "g83_r_below_top", "title": "G83 R plane below the top (Setting 52)",
       "program": "faults/f29_g83_r_below_top_setting52.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "machine": "tests/hsim/machines/test_vmc_setting52.machine.json",
       "expect": {"kind": "rapid_into_stock", "line": 15, "lineText": "G98 G83 Z-15. R-1."},
-      "detectedBy": "V3", "needs": ["V3", "V7"],
-      "notes": "Unverified test data. Runs on the machine variant with Setting 52 = 0.12954 mm (the shop's value), which the V7 profile passes to InterpOptions::peckRetractAboveR."
+      "detectedBy": "V4", "needs": ["V4", "V7"],
+      "notes": "Detected by V4 (flutes vs stock on the cycle's rapid to R; was V3 until 2026-12-21). Unverified test data. Runs on the machine variant with Setting 52 = 0.12954 mm (the shop's value), which the V7 profile passes to InterpOptions::peckRetractAboveR."
     },
     {
       "id": "F30", "fault": "feed_after_m06_without_m03", "title": "Feed after a tool change without M03",
@@ -224,32 +222,28 @@
       "program": "faults/f31_g53_z_too_low.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "rapid_into_stock", "line": 19, "lineText": "G53 G49 Z-320."},
       "detectedBy": "V4", "needs": ["V4"],
-      "today": {"kind": "cannot_verify", "line": 19, "lineText": "G53 G49 Z-320.", "messageContains": "G53"},
-      "notes": "Unverified test data. The interpreter records G53 moves in machine coordinates but refuses them (kNotEnabled) until a consumer places them; V4 with machine coordinates will, and must then see the tip end 15 mm inside the part."
+      "notes": "Unverified test data. buildSimulationInputs enables G53 for V4, which places the move in machine coordinates (no tool length offset) and sees the tip end inside the part: rapid_into_stock on the G53 line. Under V3 (program coordinates) this passed silently once the interpreter accepted G53."
     },
     {
       "id": "F32", "fault": "g10_wrong_work_offset", "title": "G10 writes a wrong G54 Z",
       "program": "faults/f32_g10_sets_wrong_g54.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "rapid_into_stock", "line": 15, "lineText": "Z2."},
       "detectedBy": "V4", "needs": ["V4", "V7.offset_changes"],
-      "today": {"kind": "cannot_verify", "line": 10, "lineText": "G10 L2 P1", "messageContains": "G10"},
-      "notes": "Unverified test data. Today the V7 scan reports G10 as program_scan and the interpreter refuses it (kNotEnabled), both on line 10. Final: V4 applies InterpResult::offsetChanges and the Z2. rapid ends 18 mm inside the part."
+      "notes": "Unverified test data. V4 applies the G10 change (enabled through buildSimulationInputs with Setting 33 HAAS from the machine file) and reports the Z2. rapid ending inside the part. Under V3 (no offset model) this passed silently once the interpreter accepted G10."
     },
     {
       "id": "F33", "fault": "g52_local_shift", "title": "G52 local shift left in Z",
       "program": "faults/f33_g52_z_shift.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "rapid_into_stock", "line": 15, "lineText": "Z2."},
       "detectedBy": "V4", "needs": ["V4", "V7.offset_changes"],
-      "today": {"kind": "cannot_verify", "line": 13, "lineText": "G52 X0. Y0. Z-20.", "messageContains": "G52"},
-      "notes": "Unverified test data. Today the interpreter refuses G52 (kNotEnabled; Setting 33 is not in the machine file either). Final: V4 applies Motion::localShift."
+      "notes": "Unverified test data. V4 applies the G52 change (enabled through buildSimulationInputs with Setting 33 HAAS from the machine file) and reports the Z2. rapid ending inside the part. Under V3 (no offset model) this passed silently once the interpreter accepted G52."
     },
     {
       "id": "F34", "fault": "g92_shift", "title": "G92 shifts Z",
       "program": "faults/f34_g92_z_shift.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "rapid_into_stock", "line": 15, "lineText": "Z2."},
       "detectedBy": "V4", "needs": ["V4", "V7.offset_changes"],
-      "today": {"kind": "cannot_verify", "line": 13, "lineText": "G92 Z45.", "messageContains": "G92"},
-      "notes": "Unverified test data. Today the interpreter refuses G92 (kNotEnabled; Setting 33 is not in the machine file either). Final: V4 applies the G92 shift."
+      "notes": "Unverified test data. V4 applies the G92 change (enabled through buildSimulationInputs with Setting 33 HAAS from the machine file) and reports the Z2. rapid ending inside the part. Under V3 (no offset model) this passed silently once the interpreter accepted G92."
     }
   ],
   "clean": [
@@ -267,27 +261,19 @@
      "today": {"kind": "cannot_verify", "line": 13, "lineText": "G13 Z-5. I15.", "messageContains": "circularPocketPath"},
      "notes": "Cannot verify today: G12/G13 need the lead-in path from the machine profile (no key yet)."},
     {"id": "C10", "title": "G76 fine bore", "program": "clean/c10_g76_fine_bore.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
-     "needs": ["V4", "V7.boring_shift"],
-     "today": {"kind": "cannot_verify", "line": 12, "lineText": "G98 G76 Z-10. R2. Q0.5", "messageContains": "Setting 27"},
-     "notes": "Cannot verify today: no Setting 27 key in the machine file. Also needs V4 to model the boring bar's insert on one side: with a round cutter the 0.5 mm shift would show as a false gouge."},
+     "needs": ["V4.boring_insert"],
+     "today": {"kind": "rapid_into_stock", "line": 12, "lineText": "G98 G76 Z-10. R2. Q0.5"},
+     "notes": "FALSE ALARM, pending (engine change needed in V4). Setting 27 is now in the machine file, so G76 is interpreted, and V4 reports rapid_into_stock on the cycle line: it models the boring bar (T1 here) as a full round cutter, so the 0.5 mm shift away from the wall puts the far side of the cylinder into the bore wall. A real boring bar has one insert on one side and the shift moves it away from the wall. Plan: V4 models a one-sided boring insert (tool type boring bar with insert direction, oriented by the oriented spindle stop of G76/G77) and checks the shifted rapid with it; then this case must verify. The check is not weakened meanwhile: the case stays pending and must keep reporting this issue."},
     {"id": "C11", "title": "G83 peck drill with Setting 52", "program": "clean/c11_g83_setting52.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
      "machine": "tests/hsim/machines/test_vmc_setting52.machine.json"},
     {"id": "C12", "title": "Tool change, spindle restarted", "program": "clean/c12_tool_change_restarts_spindle.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json"},
     {"id": "C13", "title": "G53 Z retract", "program": "clean/c13_g53_z_retract.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
-     "needs": ["V4"],
-     "today": {"kind": "cannot_verify", "line": 16, "lineText": "G53 G49 Z0.", "messageContains": "G53"},
-     "notes": "Cannot verify today: G53 moves are refused until V4 places machine-coordinate moves."},
+     "notes": "Verifiable since the runner moved to the V4 pipeline (2026-12-21): V4 applies G53."},
     {"id": "C14", "title": "G10 writes the job's own G54", "program": "clean/c14_g10_sets_g54.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
-     "needs": ["V4", "V7.offset_changes"],
-     "today": {"kind": "cannot_verify", "line": 9, "lineText": "G10 L2 P1", "messageContains": "G10"},
-     "notes": "Cannot verify today: G10 is refused by the interpreter and the V7 scan until V4 applies offset changes."},
+     "notes": "Verifiable since the runner moved to the V4 pipeline (2026-12-21): V4 applies G10."},
     {"id": "C15", "title": "G52 repeats a slot", "program": "clean/c15_g52_repeat_slot.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
-     "needs": ["V4", "V7.offset_changes"],
-     "today": {"kind": "cannot_verify", "line": 16, "lineText": "G52 X0. Y30.", "messageContains": "G52"},
-     "notes": "Cannot verify today: G52 is refused until V4 applies local shifts and the machine file gives Setting 33."},
+     "notes": "Verifiable since the runner moved to the V4 pipeline (2026-12-21): V4 applies G52."},
     {"id": "C16", "title": "G92 sets the XY origin at the tool", "program": "clean/c16_g92_xy_origin.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
-     "needs": ["V4", "V7.offset_changes"],
-     "today": {"kind": "cannot_verify", "line": 13, "lineText": "G92 X0. Y0.", "messageContains": "G92"},
-     "notes": "Cannot verify today: G92 is refused until V4 applies the shift and the machine file gives Setting 33."}
+     "notes": "Verifiable since the runner moved to the V4 pipeline (2026-12-21): V4 applies G92."}
   ]
 }

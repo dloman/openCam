@@ -9,10 +9,10 @@
 #include <set>
 #include <tuple>
 
+#include "engine/adapters/fcl/fcl_collision_world.h"
 #include "engine/sim/interp/gcode_interpreter.h"
+#include "engine/sim/machine/machine_sim.h"
 #include "engine/sim/setup/hsim_setup.h"
-#include "engine/sim/verify/posted_program_check.h"
-#include "engine/stock/heightmap/heightmap_stock.h"
 
 namespace cam::hsim {
 namespace {
@@ -20,7 +20,6 @@ namespace {
 namespace su = ::cam::sim::setup;
 
 constexpr const char* kBase = "tests/hsim/";
-constexpr double kStockResolution = 0.5;  // mm, height-map cell size for every case
 
 Error bad(const std::string& where, const std::string& what) {
   return makeError(ErrorCode::kParse, where + ": " + what);
@@ -226,6 +225,9 @@ Result<Manifest> loadManifest(const FileReader& readFile) {
       if (!contains(kTodayKinds, te.value().kind)) return bad(where, "'today' must use a kind today's pipeline reports");
       c.today = te.value();
     }
+    // Decision 0009 rule 1: a pending fault must state where the pipeline fails closed today.
+    if (!c.available() && !c.today)
+      return bad(where, "a pending fault case must have 'today' (the issue that stops it until its needs land)");
     if (const Json* o = f.find("overrides")) {
       if (auto st = onlyKeys(*o, {"workOffsets", "lengthOffsets", "diameterOffsets"}, where + ".overrides"); !st.ok())
         return st.error();
@@ -333,10 +335,28 @@ Result<su::Setup> loadSetupForCase(const FileReader& readFile, const Manifest& m
   return out;
 }
 
+std::vector<Finding> machineFindings(const sim::machine::MachineSimResult& result) {
+  namespace sm = ::cam::sim::machine;
+  std::vector<Finding> out;
+  for (const sm::Issue& is : result.issues) {
+    Finding f;
+    f.kind = sm::issueKindName(is.kind);
+    f.line = is.line;
+    f.message = is.message;
+    f.warning = is.severity == sm::Severity::kWarning;
+    f.bodies = is.bodies;
+    for (sm::BodyRole r : is.roles) f.roles.push_back(sm::bodyRoleName(r));
+    f.axis = is.axis;
+    out.push_back(std::move(f));
+  }
+  return out;
+}
+
 std::vector<Finding> runToday(std::string_view program, const su::Setup& setup) {
+  namespace sm = ::cam::sim::machine;
   std::vector<Finding> out;
   auto lineOf = [](const std::string& msg) {
-    // Interpreter and check errors in the main program start with "line N: ".
+    // Interpreter errors in the main program start with "line N: ".
     if (msg.rfind("line ", 0) != 0) return 0;
     return std::atoi(msg.c_str() + 5);
   };
@@ -347,17 +367,19 @@ std::vector<Finding> runToday(std::string_view program, const su::Setup& setup) 
     return out;
   };
 
-  // V7 pre-run checks. The fault and clean programs call no subprograms from the job.
+  // 1. V7 pre-run checks, as the web app runs them (app/core_api/web/hsim_api.cc step 3). The
+  //    fault and clean programs call no subprograms from the job.
   const su::ProgramUsage usage = su::scanProgramUsage(program, "", setup.machine.profile.blockDelete);
   for (const su::Issue& i : su::prerunCheck(setup, usage)) out.push_back({su::issueKindName(i.kind), i.line, i.message});
 
-  // V1/V6 interpreter with the V7 simulation inputs.
+  // 2. V1/V6 interpreter with the V7 simulation inputs (web app step 4).
   auto inputs = su::buildSimulationInputs(setup, {});
   if (!inputs.ok()) {
     out.push_back({"cannot_verify", 0, "simulation inputs: " + inputs.error().message});
     return finish();
   }
-  const sim::InterpOptions& options = inputs.value().options;
+  sim::InterpOptions options = inputs.value().options;
+  options.mainProgramName = "";  // as the web app: main program motions carry program ""
   sim::InterpFailure failure;
   auto interp = sim::interpret(program, options, &failure);
   if (!interp.ok()) {
@@ -365,33 +387,34 @@ std::vector<Finding> runToday(std::string_view program, const su::Setup& setup) 
     out.push_back({interpRefusalKind(failure.kind, msg), lineOf(msg), msg});
     return finish();
   }
-  stock::HeightMapStock stockModel(kStockResolution);
-  auto base = stockModel.createBox(setup.job.stock);
-  if (!base.ok()) {
-    out.push_back({"cannot_verify", 0, "stock: " + base.error().message});
+
+  // 3. V4 machine simulation with the FCL CollisionWorld and default SimOptions (web app step 5).
+  sm::MachineSimInput in;
+  in.setup = &setup;
+  in.assemblies = &inputs.value().assemblies;
+  in.interp = &interp.value();
+  in.interpOptions = &options;
+  in.mainText = program;
+  const sm::CollisionWorldFactory factory = [] { return adapters::makeFclCollisionWorld(); };
+  auto sim = sm::simulateOnMachine(in, factory, sm::SimOptions{});
+  if (!sim.ok()) {
+    out.push_back({"cannot_verify", 0, "machine simulation failed: " + sim.error().message});
     return finish();
   }
-  const std::map<int, ToolAssembly>& assemblies = inputs.value().assemblies;
-  const sim::ToolLookup lookup = [&assemblies](int t) -> std::optional<ToolAssembly> {
-    auto it = assemblies.find(t);
-    if (it == assemblies.end()) return std::nullopt;
-    return it->second;
-  };
-  auto check = sim::checkPostedProgram(program, stockModel, base.value(), lookup, options);
-  if (!check.ok()) {
-    out.push_back({"cannot_verify", lineOf(check.error().message), check.error().message});
-    return finish();
-  }
-  for (const sim::ProgramIssue& i : check.value().issues) {
-    std::string kind;
-    switch (i.kind) {
-      case sim::ProgramIssue::Kind::kRapidIntoStock: kind = "rapid_into_stock"; break;
-      case sim::ProgramIssue::Kind::kHolderCollision: kind = "holder_contact"; break;
-      case sim::ProgramIssue::Kind::kUnknownTool: kind = "unknown_tool"; break;
-      case sim::ProgramIssue::Kind::kUnsimulated: kind = "cannot_verify"; break;
-    }
-    out.push_back({kind, i.line, i.message});
-  }
+  for (Finding& f : machineFindings(sim.value())) out.push_back(std::move(f));
+  // Fail closed: V4 says every motion is simulated or the result is cannot-verify; the runner
+  // checks it again rather than trusting the status alone.
+  if (sim.value().simulatedMotions != sim.value().interpretedMotions &&
+      std::none_of(out.begin(), out.end(), [](const Finding& f) { return f.kind == "cannot_verify"; }))
+    out.push_back({"cannot_verify", 0,
+                   "machine simulation: " + std::to_string(sim.value().simulatedMotions) + " of " +
+                       std::to_string(sim.value().interpretedMotions) + " motions simulated"});
+  // A status other than verified with no blocking finding would read as clean: never let it.
+  if (sim.value().status != sm::RunStatus::kVerified &&
+      std::none_of(out.begin(), out.end(), [](const Finding& f) { return !f.warning; }))
+    out.push_back({"cannot_verify", 0,
+                   std::string("machine simulation status ") + sm::runStatusName(sim.value().status) +
+                       " without a blocking issue"});
   return finish();
 }
 
@@ -423,13 +446,58 @@ std::string interpRefusalKind(sim::RefusalKind kind, const std::string& message)
   return "program_error";
 }
 
+namespace {
+
+std::string normalName(std::string s) {
+  std::replace(s.begin(), s.end(), ' ', '_');
+  return s;
+}
+
+bool isContactKind(const std::string& k) {
+  return k == "rapid_into_stock" || k == "shank_contact" || k == "holder_contact" || k == "spindle_contact" ||
+         k == "fixture_contact" || k == "machine_contact";
+}
+
+bool kindMatches(const Finding& f, const std::string& kind) {
+  if (f.kind == kind) return true;
+  auto alias = kKindAliases.find(kind);
+  if (alias != kKindAliases.end() && f.kind == alias->second) return true;
+  // spindle_contact: V4 names a contact by what was hit, so a spindle body against a fixture is
+  // fixture_contact. Any contact with a spindle-link body satisfies spindle_contact.
+  if (kind == "spindle_contact" && isContactKind(f.kind) && !f.warning)
+    return std::find(f.roles.begin(), f.roles.end(), "spindle_body") != f.roles.end();
+  return false;
+}
+
+bool bodiesMatch(const Finding& f, const std::vector<std::string>& bodies) {
+  for (const std::string& b : bodies) {
+    bool found = false;
+    for (std::size_t i = 0; i < f.bodies.size() && !found; ++i) {
+      if (b == "tool") {
+        const std::string role = i < f.roles.size() ? f.roles[i] : "";
+        found = role == "flutes" || role == "shank" || role == "holder";
+      } else {
+        found = normalName(f.bodies[i]) == normalName(b);
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
 bool matches(const std::vector<Finding>& findings, const Expectation& e) {
-  auto alias = kKindAliases.find(e.kind);
   for (const Finding& f : findings)
-    if ((f.kind == e.kind || (alias != kKindAliases.end() && f.kind == alias->second)) && f.line == e.line &&
-        (e.messageContains.empty() || f.message.find(e.messageContains) != std::string::npos))
+    if (kindMatches(f, e.kind) && f.line == e.line &&
+        (e.messageContains.empty() || f.message.find(e.messageContains) != std::string::npos) &&
+        bodiesMatch(f, e.bodies) && (e.axis.empty() || f.axis == e.axis))
       return true;
   return false;
+}
+
+bool hasBlocking(const std::vector<Finding>& findings) {
+  return std::any_of(findings.begin(), findings.end(), [](const Finding& f) { return !f.warning; });
 }
 
 std::string describe(const std::vector<Finding>& findings) {
@@ -441,7 +509,7 @@ std::string describe(const std::vector<Finding>& findings) {
       break;
     }
     if (i) s += "; ";
-    s += findings[i].kind + " at line " + std::to_string(findings[i].line) + " (" + findings[i].message + ")";
+    s += findings[i].kind + (findings[i].warning ? " [warning]" : "") + " at line " + std::to_string(findings[i].line) + " (" + findings[i].message + ")";
   }
   return s;
 }
