@@ -77,16 +77,15 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
    Mill Programming Workbook (2005, p. 75); the machinist may still confirm.
 3. **What software version is on the diagnostics page?**
 4. **Does G28 cancel the tool length offset (G43)?** The 2005 workbook says only that G28
-   ignores it [p. 47]; later Haas manuals list G28 among the codes that cancel it. Machine file
-   key `g28_cancels_length_offset`, `"unset"` (and a placeholder) until answered. Until then a
-   Z move after a G28 made with G43 active, before the next G43 H or G49, is "cannot verify",
-   and so is a G91 Z after G28 Z. Test on the machine: with G43 H<n> active, run `G91 G28 Z0.`
-   and look at the position page (does it still show the length offset?), or ask what the
-   control shows for the active G codes (G43 or G49) after G28.
-5. **What do X and Y do at M06?** Do they stay where they were, or go to a tool-change
-   position? Key `tool_change_xy` (`stay`, `tool_change_position`), `"unset"` until answered:
-   until then X and Y are unknown after every M06 and a G91 X/Y move before the next absolute
-   X/Y is "cannot verify". Watch the machine X/Y readout across one tool change.
+   ignores it [p. 47]; later Haas manuals list G28 among the codes that cancel it. The
+   machinist (2026-12-22) will check: the control dates from **1996-1998**, so a manual of that
+   age is the authority, not the 2005 workbook. Machine file key `g28_cancels_length_offset`,
+   `"unset"` (and a placeholder) until answered. Until then a Z move after a G28 made with G43
+   active, before the next G43 H or G49, is "cannot verify", and so is a G91 Z after G28 Z.
+   Test on the machine: with G43 H<n> active, run `G91 G28 Z0.` and look at the position page
+   (does it still show the length offset?).
+5. ~~What do X and Y do at M06?~~ Answered by the machinist (2026-12-22): **X and Y stay put.**
+   The shop machine file has `tool_change_xy: stay`.
 6. **What path does G12/G13 take?** The manual gives the words but not the lead-in. hsim's
    assumed path (key `circular_pocket_path: semicircle_lead_in`): from the centre, a half circle
    (diameter = path radius) to the +X side of the finish circle, the full circle, a half circle
@@ -96,6 +95,12 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
    the step between circles is not documented; and please confirm from the shop's manual which
    of I and K is the first circle and which the finished one (hsim reads I as the finish
    radius when there is no K, as the 2005 workbook's single-pass examples do).
+   Machinist (2026-12-22): would have to try it. The lead-in is not a setting or parameter, so
+   the settings photos cannot settle it; it stays `"unset"` until tried in graphics mode.
+7. **Which way does a boring bar's insert point after M19?** Machinist (2026-12-22): not known
+   offhand. `boring_bars[].insert_direction_deg` stays `"unset"`, so G76/G77 shifts are
+   "cannot verify". Setting 27 (G76/G77 shift direction) is X- per the settings photos
+   (confirmed by the machinist).
 
 ## The control's graphics mode
 

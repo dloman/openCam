@@ -945,13 +945,14 @@ CAM_TEST(HsimSetup, G28ToolChangeAndPocketPathKeys) {
   auto shop = parseMachineFile(testdata::shopMachineText());
   CAM_ASSERT(shop.ok());
   CAM_EXPECT(shop.value().profile.g28CancelsLengthOffset == YesNoSetting::kUnset);
-  CAM_EXPECT(shop.value().profile.toolChangeXY == ToolChangeXYSetting::kUnset);
+  // Answered by the machinist (2026-12-22): X and Y stay put at M06.
+  CAM_EXPECT(shop.value().profile.toolChangeXY == ToolChangeXYSetting::kStay);
   CAM_EXPECT(shop.value().profile.circularPocketPath == sim::CircularPocketPath::kUnset);
   int listed = 0;
   for (const auto& p : shop.value().placeholders)
     listed += p.field == "controller_profile.g28_cancels_length_offset" || p.field == "controller_profile.tool_change_xy" ||
               p.field == "controller_profile.circular_pocket_path";
-  CAM_EXPECT(listed == 3);
+  CAM_EXPECT(listed == 2);
   const ControllerProfile d;
   CAM_EXPECT(d.g28CancelsLengthOffset == YesNoSetting::kUnset && d.toolChangeXY == ToolChangeXYSetting::kUnset &&
              d.circularPocketPath == sim::CircularPocketPath::kUnset);
