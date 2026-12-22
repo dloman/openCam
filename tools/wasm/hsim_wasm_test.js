@@ -182,7 +182,7 @@ async function main() {
     assert.equal(r.header.issues.length, 1);
     assert.equal(r.header.issues[0].severity, "cannot_verify");
     assert.equal(r.header.issues[0].line, 9);
-    assert.match(r.header.issues[0].message, /G187/);
+    assert.match(r.header.issues[0].message, /G150/);
     assert.equal(r.header.engineStatus, "not_run");
   });
 
