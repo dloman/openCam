@@ -232,6 +232,26 @@ struct ToolLengthReference {
   }
 };
 
+// A boring bar: a tool whose cutting edge is one insert on one side of the bar, not a solid of
+// revolution (job key "boring_bars", optional; see docs/formats/hsim-setup.md). While the
+// spindle turns, the insert sweeps the circle of radius insertReach and the machine model uses
+// the tool's ordinary revolved flutes (cutter.diameter must be 2 x insertReach). With the
+// spindle stopped at its oriented position (M19, the G76/G77 stop) the machine model uses the
+// bar (a cylinder of barDiameter, tip to flute length) plus the insert as a box, pointing
+// insertDirection. Lengths in mm, the direction in radians.
+struct BoringBarSpec {
+  int tool = 0;                              // T number; the tool must be in tool_library
+  double barDiameter = 0.0;                  // round bar, concentric with the spindle, > 0, <= 2 x reach
+  double insertReach = 0.0;                  // spindle axis to the cutting edge, > 0
+  double insertWidth = 0.0;                  // insert size across the direction it points, > 0
+  double insertHeight = 0.0;                 // insert size along the spindle axis, from the tip up, > 0
+  // Direction from the spindle axis to the cutting edge with the spindle oriented, in the
+  // program XY plane, from +X toward +Y (radians). It combines the control's orient position and
+  // how the bar sits in its holder. nullopt ("unset" in the file): not known; a motion that needs
+  // it is "cannot verify" (machine_sim.h).
+  std::optional<double> insertDirection;
+};
+
 struct SubprogramRef {
   int number = 0;                            // O number called by M98 P
   std::string path;                          // file the caller loads, relative to the job file
@@ -258,6 +278,9 @@ struct JobFile {
   // run is "cannot verify" (machine_sim.h, fail closed).
   std::optional<Vec3> g52AtStart;
   std::vector<Placeholder> placeholders;     // paths into the job file
+  // Optional "boring_bars" key: tools that are boring bars (sorted by T number, unique). Empty
+  // when the file does not have the key; the writer then leaves it out.
+  std::vector<BoringBarSpec> boringBars;
 };
 
 Result<JobFile> parseJobFile(std::string_view json);
@@ -265,6 +288,7 @@ std::string writeJobFile(const JobFile& file);
 
 const WorkOffset* findWorkOffset(const JobFile& job, std::string_view code);
 const Tool* findTool(const JobFile& job, int number);
+const BoringBarSpec* findBoringBar(const JobFile& job, int number);
 
 // --- Names used by the files -----------------------------------------------------------------
 

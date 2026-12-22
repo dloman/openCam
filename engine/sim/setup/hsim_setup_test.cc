@@ -184,6 +184,14 @@ void expectSameJob(const JobFile& a, const JobFile& b) {
     CAM_EXPECT(a.subprograms[i].number == b.subprograms[i].number && a.subprograms[i].path == b.subprograms[i].path);
   CAM_EXPECT(a.g52AtStart.has_value() == b.g52AtStart.has_value());
   if (a.g52AtStart && b.g52AtStart) CAM_EXPECT(*a.g52AtStart == *b.g52AtStart);
+  CAM_ASSERT(a.boringBars.size() == b.boringBars.size());
+  for (std::size_t i = 0; i < a.boringBars.size(); ++i) {
+    const BoringBarSpec &x = a.boringBars[i], &y = b.boringBars[i];
+    CAM_EXPECT(x.tool == y.tool && x.barDiameter == y.barDiameter && x.insertReach == y.insertReach &&
+               x.insertWidth == y.insertWidth && x.insertHeight == y.insertHeight);
+    CAM_EXPECT(x.insertDirection.has_value() == y.insertDirection.has_value());
+    if (x.insertDirection && y.insertDirection) CAM_EXPECT_NEAR(*x.insertDirection, *y.insertDirection, 1e-12);
+  }
 }
 
 void machineRoundTrip(const std::string& text) {
@@ -934,4 +942,103 @@ CAM_TEST(HsimSetup, G52AtStart) {
     CAM_EXPECT(again.value().g52AtStart.has_value() == j.g52AtStart.has_value());
     if (j.g52AtStart) CAM_EXPECT(*again.value().g52AtStart == *j.g52AtStart);
   }
+}
+
+// --- boring bars (optional job key "boring_bars") ---------------------------------------------
+
+namespace {
+// vise_basic (T1: 10 mm flat, flutes 22) with T1 declared a boring bar; `entry` replaces the
+// boring_bars array.
+std::string boringJob(const std::string& entry) {
+  return REPLACE(jobText("vise_basic"), R"("placeholders": [])", R"("boring_bars": )" + entry + R"(,
+  "placeholders": [])");
+}
+const char* kBar = R"([{"tool": 1, "bar_diameter": 6, "insert_reach": 5, "insert_width": 3, "insert_height": 3, "insert_direction_deg": 90}])";
+}  // namespace
+
+CAM_TEST(HsimSetup, BoringBarsLoad) {
+  // Absent: none, and the writer leaves the key out (version 3 files read and write as before).
+  auto basic = parseJobFile(jobText("vise_basic"));
+  CAM_ASSERT(basic.ok());
+  CAM_EXPECT(basic.value().boringBars.empty());
+  CAM_EXPECT(writeJobFile(basic.value()).find("boring_bars") == std::string::npos);
+  CAM_EXPECT(findBoringBar(basic.value(), 1) == nullptr);
+
+  auto j = parseJobFile(boringJob(kBar));
+  CAM_ASSERT(j.ok());
+  CAM_ASSERT(j.value().boringBars.size() == 1);
+  const BoringBarSpec& b = j.value().boringBars[0];
+  CAM_EXPECT(b.tool == 1 && b.barDiameter == 6.0 && b.insertReach == 5.0 && b.insertWidth == 3.0 && b.insertHeight == 3.0);
+  CAM_ASSERT(b.insertDirection.has_value());
+  CAM_EXPECT_NEAR(*b.insertDirection, kPi / 2, 1e-15);
+  CAM_EXPECT(findBoringBar(j.value(), 1) == &j.value().boringBars[0]);
+  CAM_EXPECT(findBoringBar(j.value(), 2) == nullptr);
+  jobRoundTrip(boringJob(kBar));
+
+  // "unset" direction: read, written back as "unset".
+  const std::string unset = REPLACE(std::string(kBar), R"("insert_direction_deg": 90)", R"("insert_direction_deg": "unset")");
+  auto u = parseJobFile(boringJob(unset));
+  CAM_ASSERT(u.ok());
+  CAM_EXPECT(!u.value().boringBars[0].insertDirection.has_value());
+  CAM_EXPECT(writeJobFile(u.value()).find(R"("insert_direction_deg": "unset")") != std::string::npos);
+  jobRoundTrip(boringJob(unset));
+  // A placeholder may name the field (then every run is "cannot verify", like any placeholder).
+  auto ph = parseJobFile(REPLACE(boringJob(kBar), R"("placeholders": [])",
+                                 R"("placeholders": [{"field": "boring_bars[0].insert_direction_deg", "note": "not read off the machine"}])"));
+  CAM_EXPECT(ph.ok());
+
+  // Two bars, written sorted by tool.
+  const std::string two = R"([{"tool": 3, "bar_diameter": 5, "insert_reach": 3.4, "insert_width": 2, "insert_height": 2, "insert_direction_deg": -45},
+    {"tool": 1, "bar_diameter": 6, "insert_reach": 5, "insert_width": 3, "insert_height": 3, "insert_direction_deg": 0}])";
+  auto t = parseJobFile(boringJob(two));
+  CAM_ASSERT(t.ok());
+  CAM_ASSERT(t.value().boringBars.size() == 2);
+  CAM_EXPECT(t.value().boringBars[0].tool == 1 && t.value().boringBars[1].tool == 3);
+  jobRoundTrip(boringJob(two));
+}
+
+CAM_TEST(HsimSetup, BoringBarsInInch) {
+  // Inch job: the four lengths x 25.4 at load, the direction unchanged.
+  auto j = parseJobFile(REPLACE(jobText("shop_template"), R"("placeholders": [)",
+                                R"("boring_bars": [{"tool": 2, "bar_diameter": 0.3, "insert_reach": 0.25, "insert_width": 0.05, "insert_height": 0.06, "insert_direction_deg": 180}],
+  "placeholders": [)"));
+  if (!j.ok()) testing::reportFailure(__FILE__, __LINE__, j.error().message);
+  CAM_ASSERT(j.ok());
+  const BoringBarSpec& b = j.value().boringBars.at(0);
+  CAM_EXPECT_NEAR(b.barDiameter, 7.62, 1e-12);
+  CAM_EXPECT_NEAR(b.insertReach, 6.35, 1e-12);
+  CAM_EXPECT_NEAR(b.insertWidth, 1.27, 1e-12);
+  CAM_EXPECT_NEAR(b.insertHeight, 1.524, 1e-12);
+  CAM_EXPECT_NEAR(*b.insertDirection, kPi, 1e-15);
+}
+
+CAM_TEST(HsimSetupErrors, BoringBars) {
+  const std::string bar = kBar;
+  auto with = [&](const std::string& from, const std::string& to) { return boringJob(REPLACE(bar, from, to)); };
+  EXPECT_JOB_ERROR(boringJob(R"({"tool": 1})"), ErrorCode::kParse, "job: boring_bars: expected an array");
+  EXPECT_JOB_ERROR(boringJob("[1]"), ErrorCode::kParse, "job: boring_bars[0]: expected an object");
+  EXPECT_JOB_ERROR(with(R"("tool": 1)", R"("tool": 4)"), ErrorCode::kInvalidArgument,
+                   "job: boring_bars[0].tool: T4 is not in tool_library");
+  EXPECT_JOB_ERROR(boringJob(REPLACE(bar, "]", ", " + bar.substr(1))), ErrorCode::kInvalidArgument,
+                   "job: boring_bars[1].tool: T1 is listed twice");
+  EXPECT_JOB_ERROR(with(R"("bar_diameter": 6, )", ""), ErrorCode::kParse, "job: boring_bars[0].bar_diameter: missing");
+  EXPECT_JOB_ERROR(with(R"(, "insert_direction_deg": 90)", ""), ErrorCode::kParse,
+                   "job: boring_bars[0].insert_direction_deg: missing");
+  EXPECT_JOB_ERROR(with(R"("insert_height": 3)", R"("insert_height": 3, "insert_length": 4)"), ErrorCode::kParse,
+                   "job: boring_bars[0].insert_length: unknown field");
+  EXPECT_JOB_ERROR(with(R"("insert_width": 3)", R"("insert_width": 0)"), ErrorCode::kInvalidArgument,
+                   "job: boring_bars[0].insert_width: must be > 0");
+  EXPECT_JOB_ERROR(with(R"("insert_direction_deg": 90)", R"("insert_direction_deg": 400)"), ErrorCode::kInvalidArgument,
+                   "job: boring_bars[0].insert_direction_deg: out of range");
+  EXPECT_JOB_ERROR(with(R"("insert_direction_deg": 90)", R"("insert_direction_deg": "up")"), ErrorCode::kParse,
+                   "job: boring_bars[0].insert_direction_deg: expected degrees or \"unset\"");
+  // The revolved flutes must be the circle the insert sweeps; the bar and insert must fit it.
+  EXPECT_JOB_ERROR(with(R"("insert_reach": 5)", R"("insert_reach": 6)"), ErrorCode::kInvalidArgument,
+                   "job: boring_bars[0].insert_reach: T1 cutter.diameter (10 mm) must be 2 x insert_reach (12 mm)");
+  EXPECT_JOB_ERROR(with(R"("bar_diameter": 6)", R"("bar_diameter": 11)"), ErrorCode::kInvalidArgument,
+                   "job: boring_bars[0].bar_diameter: exceeds 2 x insert_reach");
+  EXPECT_JOB_ERROR(with(R"("insert_width": 3)", R"("insert_width": 10)"), ErrorCode::kInvalidArgument,
+                   "job: boring_bars[0].insert_width: must be less than 2 x insert_reach");
+  EXPECT_JOB_ERROR(with(R"("insert_height": 3)", R"("insert_height": 23)"), ErrorCode::kInvalidArgument,
+                   "job: boring_bars[0].insert_height: exceeds T1 cutter.flute_length");
 }

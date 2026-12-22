@@ -114,6 +114,29 @@
 // Each issue carries program, line, motion index, body names, axis positions at the contact,
 // the work offset and the H register and value in use, and the stock snapshot.
 //
+// Boring bars (job "boring_bars", setup::BoringBarSpec). A boring bar cuts with one insert on
+// one side, so it is a solid of revolution only while its spindle turns. Per motion
+// (Motion::spindleOn, Motion::spindleOriented from the interpreter):
+//   - spindle turning: the tool's revolved flutes, which the job requires to be the circle the
+//     insert sweeps (cutter diameter = 2 x insert reach). Same as any other tool.
+//   - spindle oriented (M19, or the G76/G77 oriented stop) and the insert direction known:
+//     "boring bar" (a cylinder of the bar diameter, tip to flute length) and "insert" (a prism
+//     from the spindle axis out to the circle the cutting edge sweeps, insert width across,
+//     insert height up from the tip, turned to the job's direction in program XY;
+//     tool_bodies.h insertMesh) replace the flutes, with the flutes' role. So a G76/G77 shift
+//     away from the wall is clear and a shift into it (or a direction that points the insert
+//     the way the bar shifts) is kRapidIntoStock. The prism contains the real insert and its
+//     joint to the bar (conservative). Level 1 covers the prism by its local box, the bar by
+//     its profile bands.
+//   - spindle stopped otherwise (M05, M06, G86, or oriented with the direction "unset"): the
+//     revolved flutes contain the insert at every angle, so nothing found means nothing can
+//     touch; a contact they find is reported as kCannotVerify (the insert direction is not
+//     known), never as a pass. Near misses stay warnings.
+//   - a motion with a boring bar's spindle stopped removes no stock (a stopped insert does not
+//     cut; leaving the material is conservative) and is not given to V2's round-tool check.
+// A drag of the insert along the bore wall at zero clearance (a retract without a shift) is
+// below the stock resolution and is not reported (see "Stock contacts").
+//
 // Stock contacts. The stock is V2's height map (HeightMapStock), cut motion by motion by this
 // simulation, exported as a closed mesh (heightmap_mesh.h) into the CollisionWorld at each tool
 // change and whenever stockRefreshVolume mm^3 were removed since the last export. Between

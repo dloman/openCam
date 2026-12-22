@@ -197,10 +197,10 @@
     },
     {
       "id": "F28", "fault": "boring_shift_into_wall", "title": "G76 shift into the bore wall",
-      "program": "faults/f28_g76_shift_into_wall.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
-      "expect": {"kind": "rapid_into_stock", "line": 14, "lineText": "G98 G76 Z-10. R2. Q5."},
-      "detectedBy": "V4", "needs": ["V4", "V7.boring_shift"],
-      "notes": "Unverified test data. The machine file now gives Setting 27 (g76_g77_shift x_minus), so the interpreter expands G76 and V4 reports the shifted rapid out of the bore as rapid_into_stock on the cycle line. Caveat: V4 models T1 as a round cutter, so ANY G76 shift shows as a gouge (the clean counterpart C10 is a false alarm and is pending on V4.boring_insert). This detection is therefore not yet evidence that V4 tells a 5 mm shift from a 0.5 mm one; re-check it when V4 models the one-sided insert."
+      "program": "faults/f28_g76_shift_into_wall.nc", "job": "tests/hsim/jobs/vise_boring.job.json",
+      "expect": {"kind": "rapid_into_stock", "line": 14, "lineText": "G98 G76 Z-10. R2. Q5.", "bodies": ["boring bar", "stock"]},
+      "detectedBy": "V4", "needs": ["V4", "V7.boring_shift", "V4.boring_insert"],
+      "notes": "Unverified test data. T1 is a boring bar (job boring_bars: 6 mm bar, insert reaching 5 mm, pointing +X when oriented). Setting 27 (x_minus) shifts the bar 5 mm instead of 0.5 mm at the oriented stop; V4 models the oriented bar and insert (not a round cutter), so the bar side going into the bore wall is rapid_into_stock on the cycle line, while the 0.5 mm shift of C10 with the same tool verifies."
     },
     {
       "id": "F29", "fault": "g83_r_below_top", "title": "G83 R plane below the top (Setting 52)",
@@ -244,6 +244,13 @@
       "expect": {"kind": "rapid_into_stock", "line": 15, "lineText": "Z2."},
       "detectedBy": "V4", "needs": ["V4", "V7.offset_changes"],
       "notes": "Unverified test data. V4 applies the G92 change (enabled through buildSimulationInputs with Setting 33 HAAS from the machine file) and reports the Z2. rapid ending inside the part. Under V3 (no offset model) this passed silently once the interpreter accepted G92."
+    },
+    {
+      "id": "F35", "fault": "boring_insert_points_into_shift", "title": "G76 with the insert pointing the way it shifts",
+      "program": "faults/f35_g76_insert_points_into_shift.nc", "job": "tests/hsim/jobs/vise_boring_reversed.job.json",
+      "expect": {"kind": "rapid_into_stock", "line": 14, "lineText": "G98 G76 Z-10. R2. Q0.5 F50.", "bodies": ["insert", "stock"]},
+      "detectedBy": "V4", "needs": ["V4", "V7.boring_shift", "V4.boring_insert"],
+      "notes": "Unverified test data. The program is C10's (Q0.5), but the job says the oriented insert points -X (180 deg), the direction Setting 27 (x_minus) shifts: the bar is clamped half a turn off, or Setting 27 is wrong for the bar. The 0.5 mm shift drives the insert into the bore wall; V4 reports the insert / stock contact on the cycle line."
     }
   ],
   "clean": [
@@ -260,10 +267,9 @@
      "needs": ["V7.circular_pocket_path"],
      "today": {"kind": "cannot_verify", "line": 13, "lineText": "G13 Z-5. I15.", "messageContains": "circularPocketPath"},
      "notes": "Cannot verify today: G12/G13 need the lead-in path from the machine profile (no key yet)."},
-    {"id": "C10", "title": "G76 fine bore", "program": "clean/c10_g76_fine_bore.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+    {"id": "C10", "title": "G76 fine bore", "program": "clean/c10_g76_fine_bore.nc", "job": "tests/hsim/jobs/vise_boring.job.json",
      "needs": ["V4.boring_insert"],
-     "today": {"kind": "rapid_into_stock", "line": 12, "lineText": "G98 G76 Z-10. R2. Q0.5"},
-     "notes": "FALSE ALARM, pending (engine change needed in V4). Setting 27 is now in the machine file, so G76 is interpreted, and V4 reports rapid_into_stock on the cycle line: it models the boring bar (T1 here) as a full round cutter, so the 0.5 mm shift away from the wall puts the far side of the cylinder into the bore wall. A real boring bar has one insert on one side and the shift moves it away from the wall. Plan: V4 models a one-sided boring insert (tool type boring bar with insert direction, oriented by the oriented spindle stop of G76/G77) and checks the shifted rapid with it; then this case must verify. The check is not weakened meanwhile: the case stays pending and must keep reporting this issue."},
+     "notes": "Verifies since V4 models a boring bar's one-sided insert (2026-12-22). T1 is a boring bar (job boring_bars, insert pointing +X when oriented); at the oriented stop Setting 27 (x_minus) shifts it 0.5 mm away from the wall, and V4 checks the shift and the rapid out with the bar and the insert box instead of a round cutter. Was a false rapid_into_stock on line 12 while V4 modelled the bar as a full round cutter. With the insert direction \"unset\" the same program is cannot_verify on line 12 (engine/sim/machine tests)."},
     {"id": "C11", "title": "G83 peck drill with Setting 52", "program": "clean/c11_g83_setting52.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
      "machine": "tests/hsim/machines/test_vmc_setting52.machine.json"},
     {"id": "C12", "title": "Tool change, spindle restarted", "program": "clean/c12_tool_change_restarts_spindle.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json"},

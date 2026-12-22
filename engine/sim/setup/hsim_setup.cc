@@ -512,6 +512,74 @@ Status resolvePlaceholders(const char* file, const Node& root, const std::vector
   return Status::Ok();
 }
 
+// "boring_bars" (optional; absent = none): [{"tool", "bar_diameter", "insert_reach",
+// "insert_width", "insert_height", "insert_direction_deg"}]. Lengths are scaled like every other
+// length (inch job files); the direction is degrees in any job file, or "unset". Needs the
+// job's tools (read before).
+std::vector<BoringBarSpec> readBoringBars(Reader& r, const Node& root, const JobFile& j) {
+  std::vector<BoringBarSpec> out;
+  const std::vector<Node>* bars = r.array(root, "", "boring_bars", /*required=*/false);
+  if (!bars) return out;
+  std::set<int> numbers;
+  for (std::size_t i = 0; i < bars->size() && r.ok(); ++i) {
+    const std::string bp = at("boring_bars", i);
+    const Node& e = (*bars)[i];
+    if (!e.isObject()) {
+      r.fail(ErrorCode::kParse, bp, "expected an object");
+      break;
+    }
+    BoringBarSpec b;
+    b.tool = r.integer(e, bp, "tool", 1, kMaxToolNumber);
+    if (!r.ok()) break;
+    const Tool* t = findTool(j, b.tool);
+    if (!t) {
+      r.fail(ErrorCode::kInvalidArgument, at(bp, "tool"), "T" + std::to_string(b.tool) + " is not in tool_library");
+      break;
+    }
+    if (!numbers.insert(b.tool).second) {
+      r.fail(ErrorCode::kInvalidArgument, at(bp, "tool"), "T" + std::to_string(b.tool) + " is listed twice");
+      break;
+    }
+    b.barDiameter = r.positive(e, bp, "bar_diameter", kMaxLength);
+    b.insertReach = r.positive(e, bp, "insert_reach", kMaxLength);
+    b.insertWidth = r.positive(e, bp, "insert_width", kMaxLength);
+    b.insertHeight = r.positive(e, bp, "insert_height", kMaxLength);
+    if (const Node* d = r.ok() ? r.member(e, bp, "insert_direction_deg", true) : nullptr) {
+      if (d->isString() && d->string() == "unset") {
+        b.insertDirection.reset();
+      } else if (!d->isNumber()) {
+        r.fail(ErrorCode::kParse, at(bp, "insert_direction_deg"), "expected degrees or \"unset\"");
+      } else {
+        // An angle has no length unit: never scaled.
+        const double saved = r.lengthScale();
+        r.setLengthScale(1.0);
+        const double deg = r.numberValue(*d, at(bp, "insert_direction_deg"), -360.0, 360.0);
+        r.setLengthScale(saved);
+        b.insertDirection = degToRad(deg);
+      }
+    }
+    r.noUnknownKeys(e, bp);
+    if (!r.ok()) break;
+    const Cutter& c = t->assembly.cutter;
+    // The insert sweeps the circle of radius insert_reach while the spindle turns; the tool's
+    // revolved flutes (used then) must be that circle, not something smaller.
+    if (std::abs(c.diameter - 2.0 * b.insertReach) > 1e-6)
+      r.fail(ErrorCode::kInvalidArgument, at(bp, "insert_reach"),
+             "T" + std::to_string(b.tool) + " cutter.diameter (" + detail::number(c.diameter) +
+                 " mm) must be 2 x insert_reach (" + detail::number(2.0 * b.insertReach) + " mm), the circle the insert sweeps");
+    else if (b.barDiameter > 2.0 * b.insertReach)
+      r.fail(ErrorCode::kInvalidArgument, at(bp, "bar_diameter"), "exceeds 2 x insert_reach");
+    else if (!(b.insertWidth < 2.0 * b.insertReach))
+      r.fail(ErrorCode::kInvalidArgument, at(bp, "insert_width"), "must be less than 2 x insert_reach");
+    else if (b.insertHeight > c.fluteLength)
+      r.fail(ErrorCode::kInvalidArgument, at(bp, "insert_height"),
+             "exceeds T" + std::to_string(b.tool) + " cutter.flute_length");
+    out.push_back(b);
+  }
+  std::sort(out.begin(), out.end(), [](const BoringBarSpec& a, const BoringBarSpec& b) { return a.tool < b.tool; });
+  return out;
+}
+
 // The cam.tools/1 text of an inch job's tool library with "units" set to "mm", for the A2
 // reader (which reads mm only). The numbers stay in inch; scaleToolLengths() converts them.
 std::string libraryTextWithMmUnits(const Node& lib) {
@@ -881,6 +949,7 @@ Result<JobFile> parseJobFile(std::string_view json) {
     else if (g->isArray()) j.g52AtStart = r.vec3Value(*g, "g52_at_start");
     else r.fail(ErrorCode::kParse, "g52_at_start", "expected [x, y, z] or \"unset\"");
   }
+  if (r.ok()) j.boringBars = readBoringBars(r, root, j);
   if (r.ok()) j.placeholders = readPlaceholders(r, root);
   r.noUnknownKeys(root, "");
   if (!r.ok()) return r.error();
@@ -897,6 +966,12 @@ const WorkOffset* findWorkOffset(const JobFile& job, std::string_view code) {
 const Tool* findTool(const JobFile& job, int number) {
   for (const Tool& t : job.tools)
     if (t.number == number) return &t;
+  return nullptr;
+}
+
+const BoringBarSpec* findBoringBar(const JobFile& job, int number) {
+  for (const BoringBarSpec& b : job.boringBars)
+    if (b.tool == number) return &b;
   return nullptr;
 }
 

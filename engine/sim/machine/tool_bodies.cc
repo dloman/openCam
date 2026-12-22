@@ -116,4 +116,43 @@ Result<std::vector<Vec2>> erodeProfile(const std::vector<Vec2>& profile, double 
   return out;
 }
 
+Result<Mesh> insertMesh(double reach, double halfWidth, double height, double radial, double up, double direction) {
+  const double rho = reach - radial, hw = halfWidth - radial, x0 = radial;
+  if (!std::isfinite(rho) || !std::isfinite(hw) || !std::isfinite(height) || !std::isfinite(direction) ||
+      !(hw > 0) || !(rho > hw) || !(height > 0) || !(up >= 0))
+    return makeError(ErrorCode::kInvalidArgument, "insert: nothing left of the insert");
+  const double alpha = std::asin(hw / rho);
+  if (!(rho * std::cos(alpha) > x0)) return makeError(ErrorCode::kInvalidArgument, "insert: nothing left of the insert");
+  // Cross-section, counter-clockwise seen from +z: inner edge, lower side, outer arc
+  // (circumscribed polyline between the tangent points at -alpha and +alpha), upper side.
+  std::vector<Vec2> poly{{x0, -hw}, {rho * std::cos(alpha), -hw}};
+  int n = 1;
+  while (rho * (1.0 / std::cos(alpha / n) - 1.0) > kCornerPolylineOversize && n < 4096) ++n;
+  const double step = 2.0 * alpha / n, corner = rho / std::cos(step / 2.0);
+  for (int k = 0; k < n; ++k) {
+    const double a = -alpha + (k + 0.5) * step;
+    poly.push_back({corner * std::cos(a), corner * std::sin(a)});
+  }
+  poly.push_back({rho * std::cos(alpha), hw});
+  poly.push_back({x0, hw});
+  const double c = std::cos(direction), s = std::sin(direction);
+  Mesh m;
+  const auto count = static_cast<std::uint32_t>(poly.size());
+  for (const Vec2& p : poly) {
+    const Vec2 r{c * p.x - s * p.y, s * p.x + c * p.y};
+    m.vertices.push_back({r.x, r.y, up});
+    m.vertices.push_back({r.x, r.y, height + up});
+  }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const std::uint32_t j = (i + 1) % count;
+    const std::uint32_t b0 = 2 * i, t0 = b0 + 1, b1 = 2 * j, t1 = b1 + 1;
+    m.indices.insert(m.indices.end(), {b0, b1, t1, b0, t1, t0});  // side, outward
+  }
+  for (std::uint32_t i = 1; i + 1 < count; ++i) {
+    m.indices.insert(m.indices.end(), {0, 2 * (i + 1), 2 * i});          // bottom, facing -z
+    m.indices.insert(m.indices.end(), {1, 2 * i + 1, 2 * (i + 1) + 1});  // top, facing +z
+  }
+  return m;
+}
+
 }  // namespace cam::sim::machine

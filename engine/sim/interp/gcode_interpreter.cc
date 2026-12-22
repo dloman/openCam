@@ -561,6 +561,7 @@ class Machine {
   void allStop() {  // M00 / M01 / M06: spindle stopped, coolant off [WB p.19]
     spindleOn_ = false;
     spindleDir_ = 0;
+    oriented_ = false;
     flood_ = false;
     // ASSUMPTION: "turns off coolant" includes through-spindle coolant.
     tsc_ = false;
@@ -590,9 +591,11 @@ class Machine {
         if (spindleOn_ && spindleDir_ == -dir) spindleReversed(dir, 0);  // M03 <-> M04 while running
         spindleOn_ = true;
         spindleDir_ = dir;
+        oriented_ = false;
         break;
       }
-      case 5: spindleOn_ = false; spindleDir_ = 0; break;
+      // ASSUMPTION: after M05 the spindle angle is not known (an M19 orientation is not kept).
+      case 5: spindleOn_ = false; spindleDir_ = 0; oriented_ = false; break;
       case 6:
         tool_ = selectedTool_;
         allStop();  // M06 stops the spindle and the coolant [WB p.19]
@@ -612,6 +615,7 @@ class Machine {
       case 19:
         spindleOn_ = false;  // oriented spindle: stopped
         spindleDir_ = 0;
+        oriented_ = true;
         e.kind = EventKind::kSpindleOrient;
         addEvent(e);
         break;
@@ -682,6 +686,7 @@ class Machine {
     m.toolChangeBlock = blockToolChange_;
     m.requestedTool = selectedTool_;
     m.spindleDirection = spindleOn_ ? spindleDir_ : 0;
+    m.spindleOriented = !spindleOn_ && oriented_;
     m.floodCoolant = flood_;
     m.throughSpindleCoolant = tsc_;
     m.g28Block = blockG28_;
@@ -1154,8 +1159,11 @@ class Machine {
     auto dwellAtBottom = [&]() { if (known(cycleP_)) recordDwell(cycleP_, cyclePDecimal_, g); };
     const bool spindleWas = spindleOn_;
     const int dirWas = spindleDir_;
-    auto spindleStop = [&]() { spindleOn_ = false; spindleDir_ = 0; };
-    auto spindleRestore = [&]() { spindleOn_ = spindleWas; spindleDir_ = dirWas; };
+    const bool orientedWas = oriented_;
+    // G76/G77 stop the spindle at its oriented position before the shift [WB p.93-94]; G86
+    // just stops it (angle unknown).
+    auto spindleStop = [&](bool orient) { spindleOn_ = false; spindleDir_ = 0; oriented_ = orient; };
+    auto spindleRestore = [&]() { spindleOn_ = spindleWas; spindleDir_ = dirWas; oriented_ = orientedWas; };
     // Shift away from the wall (G76/G77): Setting 27 direction by Q, or I/J [WB p.93-94].
     Vec2 shift{shiftI_, shiftJ_};
     if (!shiftIJ_) {
@@ -1191,6 +1199,7 @@ class Machine {
         if (spindleOn_ && spindleDir_ == -fwd) spindleReversed(fwd, g);
         spindleOn_ = true;
         spindleDir_ = fwd;
+        oriented_ = false;
         rapid(at(cycleR_));
         feed(at(cycleZ_));
         spindleReversed(-fwd, g);  // at the hole bottom
@@ -1204,13 +1213,13 @@ class Machine {
       case 86:
         // Bore in, spindle stop, rapid out; ASSUMPTION: the spindle restarts at the retract level.
         rapid(at(cycleR_)); feed(at(cycleZ_));
-        spindleStop(); rapid(at(retractZ)); spindleRestore();
+        spindleStop(false); rapid(at(retractZ)); spindleRestore();
         break;
       case 76:
         // Bore in, dwell, orient (spindle stopped), shift, rapid out, shift back, spindle on.
         // ASSUMPTION: the shift moves are rapids; the spindle restarts after the shift back.
         rapid(at(cycleR_)); feed(at(cycleZ_)); dwellAtBottom();
-        spindleStop();
+        spindleStop(true);
         rapid(shifted(cycleZ_)); rapid(shifted(retractZ)); rapid(at(retractZ));
         spindleRestore();
         break;
@@ -1218,11 +1227,11 @@ class Machine {
         // Stop, shift, rapid in (to R, below the part), shift back, spindle on, bore up to Z, stop,
         // shift, rapid out, shift back [WB p.94]. ASSUMPTION: the tool goes over the hole before the
         // first shift, the shift moves are rapids, and the spindle restarts after the last shift back.
-        spindleStop();
+        spindleStop(true);
         rapid(shifted(clear)); rapid(shifted(cycleR_)); rapid(at(cycleR_));
         spindleRestore();
         feed(at(cycleZ_));
-        spindleStop();
+        spindleStop(true);
         rapid(shifted(cycleZ_)); rapid(shifted(initialZ_)); rapid(at(initialZ_));
         spindleRestore();
         break;
@@ -1397,6 +1406,7 @@ class Machine {
   double rpm_ = 0.0;
   bool spindleOn_ = false;
   int spindleDir_ = 0;
+  bool oriented_ = false;            // stopped at the oriented position (M19, G76/G77 stop)
   bool flood_ = false, tsc_ = false;
   int tool_ = 0, selectedTool_ = 0;
   bool lengthComp_ = false;
