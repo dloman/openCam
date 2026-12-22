@@ -361,7 +361,12 @@ ControllerProfile readProfile(Reader& r, const Node& obj, const std::string& pat
   p.g83Clearance = r.positive(obj, path, "g83_clearance", 50.0);
   p.g83RetractAboveR = r.number(obj, path, "g83_retract_above_r", 0.0, 50.0);
   p.arcRadiusTolerance = r.positive(obj, path, "arc_radius_tolerance", 1.0);
-  p.blockDelete = r.boolean(obj, path, "block_delete");
+  // true, false (a fixed switch), or "either" (the operator may run it on or off: both are checked).
+  if (const Node* g = r.member(obj, path, "block_delete", true)) {
+    if (g->isBool()) p.blockDelete = g->boolean();
+    else if (g->isString() && g->string() == "either") p.blockDeleteEither = true;
+    else r.fail(ErrorCode::kParse, at(path, "block_delete"), "expected true, false, or \"either\"");
+  }
   p.maxSubprogramNesting = r.integer(obj, path, "max_subprogram_nesting", 1, 20);
   p.compMaxNonPlaneBlocks = r.integer(obj, path, "comp_max_non_plane_blocks", 0, 10);
   p.dwellPWithoutDecimal = static_cast<DwellPWithoutDecimal>(r.choice(obj, path, "dwell_p_without_decimal", kDwell));

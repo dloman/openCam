@@ -172,6 +172,9 @@ struct Finding {
   std::vector<std::string> bodies;   // V4 contacts: moving body first
   std::vector<std::string> roles;    // sim::machine::bodyRoleName per body ("flutes", "spindle_body", ...)
   std::string axis;                  // V4 over-travel / feed: axis address
+  // Machine file block_delete "either" only: the switch position the finding occurs in, "on",
+  // "off", or "both" (found in both runs, or one run standing for both); "" for a fixed switch.
+  std::string blockDelete;
   bool operator==(const Finding&) const = default;
 };
 
@@ -202,7 +205,11 @@ Result<sim::setup::Setup> loadSetupForCase(const FileReader& readFile, const Man
 // The message argument is unused (kept for the call sites).
 std::string interpRefusalKind(sim::RefusalKind kind, const std::string& message);
 
-// Runs the pipeline (V7 pre-run, V1/V6 interpreter, V4 machine simulation with FCL).
+// Runs the pipeline (V7 pre-run, V1/V6 interpreter, V4 machine simulation with FCL). With
+// block_delete "either" it runs once per sim::setup::blockDeleteRuns position, as the web app
+// does (ON then OFF when the program has "/" lines, else once as "both"): a finding of the OFF run
+// equal to one of the ON run (kind, line, message, warning, bodies, roles, axis; each matched
+// once) is listed once as "both"; every other finding carries its position.
 std::vector<Finding> runToday(std::string_view program, const sim::setup::Setup& setup);
 
 // The findings for a V4 result, one per issue, kinds by sim::machine::issueKindName. Pre-run and

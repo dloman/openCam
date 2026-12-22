@@ -9,7 +9,9 @@
 // interrupted) and starts a fresh one; a cancelled run never produces a result.
 //
 // Messages in:
-//   {type: "run", id, machine, job, program, subprograms: [{name, text}]}   (type may be omitted)
+//   {type: "run", id, machine, job, program, subprograms: [{name, text}], blockDeleteShown}
+//                                         (type may be omitted; blockDeleteShown "on" | "off": the
+//                                         block delete run shown when both are checked, revision 4)
 //   {type: "retime", id, rapid, feed}    overrides in percent; re-estimates the last run's cycle time
 //   {type: "validate", id, machine, job}  reads the two files with the engine readers only
 //                                         (hsim_validate_setup, revision 3; the setup editor)
@@ -71,13 +73,13 @@ self.onmessage = async (event) => {
     }
     return;
   }
-  const { machine, job, program, subprograms } = msg;
+  const { machine, job, program, subprograms, blockDeleteShown } = msg;
   currentId = id;
   try {
     self.postMessage({ id, kind: "progress", stage: 0, fraction: -1 });
     const mod = await engine();
     const t0 = performance.now();
-    const { json, data } = callHsimRun(mod, machine, job, program, subprograms || []);
+    const { json, data } = callHsimRun(mod, machine, job, program, subprograms || [], { blockDeleteShown });
     const engineMs = performance.now() - t0;
     self.postMessage({ id, kind: "result", ok: true, header: JSON.parse(json), data, engineMs }, [data]);
   } catch (err) {

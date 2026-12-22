@@ -2,15 +2,19 @@
 // Copyright (C) 2026 The cam contributors
 //
 // The one place JavaScript calls the engine's C API (app/core_api/web/hsim_api.h, version 3,
-// revisions 1 to 3).
+// revisions 1 to 4).
 // Used by worker.js in the browser and by tools/wasm/hsim_wasm_test.js under Node.js, so the test
 // exercises the exact call sequence the app uses. No DOM.
 
 // Calls hsim_run (C API version 3) with heap-allocated strings and pointer arrays (ccall would put
 // string arguments on the small wasm stack). `subprograms` is [{name, text}].
+// `options.blockDeleteShown` (revision 4): "on" shows the block delete ON run when the engine checks
+// both switch positions (block_delete "either"); anything else the OFF run (the engine default). Set
+// on every run, so a previous run's choice never carries over. Display only.
 // Returns {json, data}: the result JSON text and a COPY of the binary blob (an ArrayBuffer of its
 // own, safe to transfer to another thread; the engine's memory is reused by the next run).
-export function callHsimRun(mod, machine, job, program, subprograms) {
+export function callHsimRun(mod, machine, job, program, subprograms, options = {}) {
+  if (typeof mod._hsim_set_block_delete_shown === "function") mod._hsim_set_block_delete_shown(options.blockDeleteShown === "on" ? 1 : 0);
   const owned = [];
   const str = (s) => {
     const p = mod.stringToNewUTF8(s);

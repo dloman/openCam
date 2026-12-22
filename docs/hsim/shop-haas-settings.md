@@ -32,6 +32,14 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
 | 45–48, 80 Mirror image | all OFF | (none) | Mirror image is not modelled; all off matches |
 | 71, 72 Default G51 scale / G68 rotation | 1.000 / 0.000 | (none) | G51 and G68 are refused by the interpreter |
 
+Block delete (front-panel switch, not a setting): **the machinist runs it sometimes on and
+sometimes off** (founder, 2026-12-22). The shop's post puts the tool check at the start behind
+`/`, and the founder notes the post decides what block delete does (for the shop, "it stops on
+each tool change"); that is the post's and the operator's choice, not hsim's. The machine file
+therefore has `block_delete: "either"` (no longer a placeholder): every program with `/` lines is
+checked with the switch ON and with it OFF, "verified" needs both, and each issue says the
+position it occurs in (`docs/formats/hsim-setup.md`, "Block delete `"either"`").
+
 The shop's CAM post (Fusion 360 "SBHX HAAS (pre-NGC)") and what hsim does with each block it
 writes are in `docs/hsim/fusion-sbhx-post.md`. Three machine-file keys matter for it: the new
 `g53_ignores_length_offset` (question 9) and `g28_cancels_length_offset` (question 4, only with the
@@ -150,7 +158,9 @@ are deliberately not recorded here.
     with chip breaking, which the post writes as repeated G84 blocks at one hole. hsim models each
     block as a full tap from R; if the parameter is off the control would alarm or behave
     differently.
-13. **Which Fusion post properties does the shop change from the defaults?** hsim's table
+13. **Which Fusion post properties does the shop change from the defaults?** Partly answered
+    (founder, 2026-12-22): the defaults are not known; the shop sometimes runs with block delete
+    on (now checked both ways, above). hsim's table
     (`docs/hsim/fusion-sbhx-post.md`) assumes the defaults: G1 F300. for multi-axis rapids, G53
     retracts, tool check at the start, preload, M1, home position centre. Also: Fusion work
     offsets 7 and up come out as `G154 P`, which on 9.24F is not a work offset (hsim refuses it).

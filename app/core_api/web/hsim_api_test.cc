@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 //
-// Native tests of the hsim C API version 3 revisions 1 to 3 (the same code the WebAssembly build runs), with the V7
+// Native tests of the hsim C API version 3 revisions 1 to 4 (the same code the WebAssembly build runs), with the V7
 // fixture files (fixtures/hsim). The result JSON is checked by exact substrings (the writer is
 // deterministic); the binary blob through the "binary" array table.
 #include <cmath>
@@ -104,7 +104,7 @@ CAM_TEST(HsimApi, Version) { CAM_EXPECT(hsim_api_version() == 3); }
 
 CAM_TEST(HsimApi, FixtureContourIsVerified) {
   const std::string out = run(file("fixtures/gcode/haas_simple_contour.nc"));
-  CAM_EXPECT(has(out, "\"apiVersion\":3,\"apiRevision\":3,\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "\"apiVersion\":3,\"apiRevision\":4,\"status\":\"verified\""));
   CAM_EXPECT(has(out, "\"engineStatus\":\"verified\""));
   CAM_EXPECT(has(out, "\"issues\":[]"));
   // 17 motions: XY rapid, G43 Z25, Z5, plunge, 11 contour moves (lead-in line + arc, 4 sides,
@@ -476,7 +476,7 @@ CAM_TEST(HsimApi, RetimeWithOverridesDoesNotSimulateAgain) {
   hsim_release();   // the app releases after copying the result; retime still works
   // 100 % gives the run's numbers exactly (same inputs, deterministic).
   const std::string same = hsim_retime(100, 100);
-  CAM_EXPECT(has(same, "{\"apiVersion\":3,\"apiRevision\":3,\"ok\":true,\"motionCount\":17,\"cycleTime\":{\"available\":true"));
+  CAM_EXPECT(has(same, "{\"apiVersion\":3,\"apiRevision\":4,\"ok\":true,\"motionCount\":17,\"cycleTime\":{\"available\":true"));
   CAM_EXPECT(numberAfter(same, "\"totalSeconds\":") == total);
   CAM_EXPECT(readArray<double>(same, "motion/t1") == t1);
   CAM_EXPECT(!has(same, "\"status\""));   // an estimate never carries a verdict
@@ -652,7 +652,7 @@ constexpr const char* kMachinePaths =
 
 CAM_TEST(HsimApi, MachineTimelineIsV4SweptPaths) {
   const std::string out = run(kMachinePaths);
-  CAM_EXPECT(has(out, "\"apiRevision\":3"));
+  CAM_EXPECT(has(out, "\"apiRevision\":4"));
   CAM_EXPECT(has(out, "\"motionCount\":5,\"simulatedMotions\":5"));
   const auto jfrom = readArray<float>(out, "timeline/from");
   const auto jto = readArray<float>(out, "timeline/to");
@@ -813,7 +813,7 @@ CAM_TEST(HsimApi, ValidateSetupReadsFilesOnly) {
   run(kRapidIntoStock);   // a run result with a blob, which validation must leave alone
   const std::size_t blobSize = hsim_result_data_size();
   std::string out = hsim_validate_setup(shopMachine().c_str(), job.c_str());
-  CAM_EXPECT(has(out, "{\"apiVersion\":3,\"apiRevision\":3,\"machine\":{\"ok\":true},\"job\":{\"ok\":true},\"setup\":{"));
+  CAM_EXPECT(has(out, "{\"apiVersion\":3,\"apiRevision\":4,\"machine\":{\"ok\":true},\"job\":{\"ok\":true},\"setup\":{"));
   CAM_EXPECT(has(out, "\"jobPlaceholders\":[{\"field\":\"g52_at_start\""));
   // Inch job: G54 X -15 in = -381 mm.
   CAM_EXPECT(has(out, "\"workOffsets\":[{\"code\":\"G54\",\"value\":[-381,"));
@@ -825,4 +825,108 @@ CAM_TEST(HsimApi, ValidateSetupReadsFilesOnly) {
   CAM_EXPECT(has(out, "\"setup\":null}"));
   out = hsim_validate_setup(nullptr, job.c_str());
   CAM_EXPECT(has(out, "\"machine\":{\"ok\":false,\"error\":\"machine: "));
+}
+
+// ---- Revision 4: block delete "either" (the operator may run the switch on or off) ----
+
+namespace {
+
+std::string eitherMachine() { return edit(testMachine(), "\"block_delete\": true", "\"block_delete\": \"either\""); }
+
+// The issue object (from its "{\"stage\":" to the next issue or the end of the list) that holds
+// `needle`; "" if none.
+std::string issueWith(const std::string& out, const std::string& needle) {
+  const auto list = out.find("\"issues\":[");
+  const auto end = out.find("],\"assumptions\":", list);
+  const auto at = out.find(needle, list);
+  if (list == std::string::npos || at == std::string::npos || at > end) return "";
+  const auto start = out.rfind("{\"stage\":", at);
+  auto next = out.find(",{\"stage\":", at);
+  if (next == std::string::npos || next > end) next = end;
+  return out.substr(start, next - start);
+}
+
+// A "/" plunge into the stock: dangerous only with the switch OFF (line 6).
+constexpr const char* kSlashPlunge =
+    "%\nO11\nT1 M06\nG00 G90 G54 X50. Y30. S5000 M03\nG43 H01 Z5.\n/ G00 Z-3.\nG00 Z25.\nM30\n%\n";
+// A "/" retract that is needed: skipped with the switch ON, the rapid on line 8 runs through the
+// stock at Z-1.
+constexpr const char* kSlashRetract =
+    "%\nO12\nT1 M06\nG00 G90 G54 X50. Y30. S5000 M03\nG43 H01 Z5.\nG01 Z-1. F200.\n/ G00 Z25.\nG00 X60.\nG00 Z25.\nM30\n%\n";
+
+}  // namespace
+
+CAM_TEST(HsimApiBlockDelete, OffOnlyDangerIsFoundWithTheSwitchOff) {
+  // A fixed switch ON skips the line: verified (what a single position would have said).
+  const std::string fixedOn = run(testMachine(), viseJob(), kSlashPlunge);
+  CAM_EXPECT(has(fixedOn, "\"status\":\"verified\""));
+  CAM_EXPECT(has(fixedOn, "\"blockDelete\":{\"setting\":\"on\",\"blockDeleteLines\":1,\"shown\":\"on\",\"runs\":[{\"position\":\"on\""));
+  CAM_EXPECT(!has(fixedOn, "\"blockDelete\":\"on\""));  // a fixed switch does not tag issues
+
+  const std::string out = run(eitherMachine(), viseJob(), kSlashPlunge);
+  CAM_EXPECT(has(out, "\"status\":\"issues found\""));
+  CAM_EXPECT(has(out, "\"summary\":\"Block delete either way: checked with the switch ON (verified) and OFF (issues found). "));
+  CAM_EXPECT(has(out, "\"blockDelete\":{\"setting\":\"either\",\"blockDeleteLines\":1,\"shown\":\"off\",\"runs\":[{\"position\":\"on\",\"status\":\"verified\","));
+  CAM_EXPECT(has(out, "{\"position\":\"off\",\"status\":\"issues found\","));
+  const std::string issue = issueWith(out, "\"kind\":\"rapid_into_stock\"");
+  CAM_EXPECT(has(issue, "\"line\":6,") && has(issue, "\"blockDelete\":\"off\""));
+  CAM_EXPECT(!has(issue, "\"time\":null"));  // the OFF run is shown: the issue is placed
+  CAM_EXPECT(has(out, "\"assumptions\":[\"Block delete: the machine file says the operator may run the switch on or off"));
+  CAM_EXPECT(run(eitherMachine(), viseJob(), kSlashPlunge) == out);  // deterministic
+
+  // Showing the ON run changes only the display: same status and issue, now without a place.
+  hsim_set_block_delete_shown(1);
+  const std::string onShown = run(eitherMachine(), viseJob(), kSlashPlunge);
+  hsim_set_block_delete_shown(0);
+  CAM_EXPECT(has(onShown, "\"status\":\"issues found\""));
+  CAM_EXPECT(has(onShown, "\"shown\":\"on\""));
+  const std::string unplaced = issueWith(onShown, "\"kind\":\"rapid_into_stock\"");
+  CAM_EXPECT(has(unplaced, "\"blockDelete\":\"off\"") && has(unplaced, "\"time\":null,\"position\":null,\"positionWcs\":null"));
+}
+
+CAM_TEST(HsimApiBlockDelete, OnOnlyDangerIsFoundWithTheSwitchOn) {
+  const std::string fixedOff =
+      run(edit(testMachine(), "\"block_delete\": true", "\"block_delete\": false"), viseJob(), kSlashRetract);
+  CAM_EXPECT(has(fixedOff, "\"status\":\"verified\""));
+  const std::string out = run(eitherMachine(), viseJob(), kSlashRetract);
+  CAM_EXPECT(has(out, "\"status\":\"issues found\""));
+  CAM_EXPECT(has(out, "\"runs\":[{\"position\":\"on\",\"status\":\"issues found\","));
+  CAM_EXPECT(has(out, "{\"position\":\"off\",\"status\":\"verified\","));
+  const std::string issue = issueWith(out, "\"kind\":\"rapid_into_stock\"");
+  CAM_EXPECT(has(issue, "\"line\":8,") && has(issue, "\"blockDelete\":\"on\""));
+  CAM_EXPECT(has(issue, "\"time\":null,\"position\":null"));  // found in the run not shown
+  CAM_EXPECT(!has(out, "\"blockDelete\":\"off\""));
+}
+
+CAM_TEST(HsimApiBlockDelete, CleanProgramWithSlashLinesVerifiesInBoth) {
+  std::string prog = edit(file("fixtures/gcode/haas_simple_contour.nc"), "G43 H01 Z25. M08\n", "G43 H01 Z25. M08\n/ G00 Z30.\n");
+  prog = edit(prog, "M09\n", "/ G00 Z40.\nM09\n");
+  const std::string out = run(eitherMachine(), viseJob(), prog);
+  CAM_EXPECT(has(out, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "\"issues\":[]"));
+  CAM_EXPECT(has(out, "\"blockDeleteLines\":2,\"shown\":\"off\",\"runs\":[{\"position\":\"on\",\"status\":\"verified\",\"motionCount\":17,"));
+  CAM_EXPECT(has(out, "{\"position\":\"off\",\"status\":\"verified\",\"motionCount\":19,"));
+  CAM_EXPECT(has(out, "\"motionCount\":19,\"simulatedMotions\":19"));  // the OFF run is shown
+  // Both cycle times are reported, and they differ (two more rapids with the switch OFF).
+  const double on = numberAfter(out, "{\"position\":\"on\",\"status\":\"verified\",\"motionCount\":17,\"simulatedMotions\":17,\"cycleSeconds\":");
+  const double off = numberAfter(out, "{\"position\":\"off\",\"status\":\"verified\",\"motionCount\":19,\"simulatedMotions\":19,\"cycleSeconds\":");
+  CAM_EXPECT(on > 0 && off > on);
+  // "cycleTime" is the shown (OFF) run's.
+  CAM_EXPECT_NEAR(numberAfter(out, "\"totalSeconds\":", out.find("\"cycleTime\":{")), off, 1e-9);
+  const std::vector<std::uint8_t> blob(hsim_result_data(), hsim_result_data() + hsim_result_data_size());
+  CAM_EXPECT(run(eitherMachine(), viseJob(), prog) == out);
+  CAM_EXPECT(std::vector<std::uint8_t>(hsim_result_data(), hsim_result_data() + hsim_result_data_size()) == blob);
+}
+
+CAM_TEST(HsimApiBlockDelete, ProgramWithoutSlashLinesRunsOnce) {
+  const std::string prog = file("fixtures/gcode/haas_simple_contour.nc");
+  const std::string out = run(eitherMachine(), viseJob(), prog);
+  CAM_EXPECT(has(out, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "\"blockDelete\":{\"setting\":\"either\",\"blockDeleteLines\":0,\"shown\":\"both\",\"runs\":[{\"position\":\"both\",\"status\":\"verified\",\"motionCount\":17,"));
+  CAM_EXPECT(!has(out, "{\"position\":\"on\""));
+  CAM_EXPECT(has(out, "the program has no block-delete line (\\\"/\\\"), so both positions run the same blocks and it was checked once."));
+  // Issues of the one run are tagged "both".
+  const std::string bad = run(eitherMachine(), viseJob(), kRapidIntoStock);
+  CAM_EXPECT(has(issueWith(bad, "\"kind\":\"rapid_into_stock\""), "\"blockDelete\":\"both\""));
+  CAM_EXPECT(!has(bad, "Block delete either way"));
 }

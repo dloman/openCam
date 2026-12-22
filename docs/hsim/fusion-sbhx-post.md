@@ -46,7 +46,7 @@ The status is what `tests/hsim/fusion_post_test.cc` and `engine/sim/interp/haas_
 | Shop addition: `G103 P1`, then a line `DPRNT[<text>]` without N, then `G103 P0`. Written for the file, job and host names (before the O line), at job start, at the start and end of the tool check and for each tool in it, at each operation (with the tool number), and at job end. The text is cleaned to letters, digits, `+ - / * .` and spaces | **modelled since this change**: `G103 P` is accepted (look-ahead only); a DPRNT with plain text is a note (serial output, no motion). Before: every program was refused at its first DPRNT line ("letter 'D' without a number"). DPRNT with `#` is refused |
 | `O<5 digits> (<comment>)` | modelled |
 | Comment lines (high-feed note, machine, tool list with D, CR, ZMIN, type) | modelled (ignored) |
-| Tool check (cycle tools at start): `/ N.. M0 (<note>)`, comments, then for each tool `/ N.. T<n> M6` and `/ N.. M0` | modelled for both switch positions: block delete on skips them; off loads each tool and stops (M0 stops spindle and coolant). The DPRNT/G103 lines between them are not block-deleted and run either way |
+| Tool check (cycle tools at start): `/ N.. M0 (<note>)`, comments, then for each tool `/ N.. T<n> M6` and `/ N.. M0` | modelled for both switch positions: block delete on skips them; off loads each tool and stops (M0 stops spindle and coolant). The DPRNT/G103 lines between them are not block-deleted and run either way. The shop file says `block_delete: "either"` (the machinist runs the switch both ways), so every program from this post is **checked twice**, switch ON and OFF; "verified" needs both, and each issue says the position (`"blockDelete"`) |
 | Measure tools at start: `/ G65 P9023 A.. T.. H.. D..` | not by default; refused (G65) when block delete is off; skipped when on |
 | `G90 G94 G17` then `G20` | modelled (G20 accepted on the inch control; G21 would be "cannot verify") |
 | Chip conveyor `M31` | not by default; refused (unsupported M code). The post never writes `M33` |
@@ -141,6 +141,12 @@ depth changes) blocks.
 - New optional machine-file key `shop_rules.positioning_feed` (V4, later the same day): `G1`/`G2`/
   `G3` at or above it (not in canned cycles) are checked as rapids against the stock. Closes the
   gap below ("Needed elsewhere", first item). V9 fault F36 is a `G1 F300.` link through the stock.
+- Block delete both ways (later the same day): the founder's answer is that the machinist runs
+  the switch sometimes on, sometimes off, and that what the `/` lines do is the post's business.
+  New machine-file value `block_delete: "either"` (the shop file has it): programs with `/` lines
+  are checked with the switch ON and with it OFF, each issue names its position, and the playback
+  shows the OFF run (the app can switch to ON). The clean Fusion test programs verify both ways
+  (`tests/hsim/fusion_post_test.cc`, `BlockDeleteEitherChecksBothPositions`).
 - Checked and unchanged (already right): G53 with G0 in its own block, the lone T preselect,
   both block delete positions, M88/M89, `G4 P` in milliseconds (`dwell_p_without_decimal`),
   `G103 P`.

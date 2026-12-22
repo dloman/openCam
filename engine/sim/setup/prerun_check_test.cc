@@ -108,6 +108,33 @@ CAM_TEST(ProgramScan, ToolTrackingAndBlockDelete) {
   const ProgramUsage off = scanProgramUsage(program, "O1", false);
   CAM_ASSERT(off.toolCalls.size() == 2);
   CAM_EXPECT(off.lengthOffsets[2].activeTool == 7);
+  // The block-delete line is listed whichever way the switch is.
+  for (const ProgramUsage* u : {&on, &off}) {
+    CAM_ASSERT(u->blockDeleteLines.size() == 1);
+    CAM_EXPECT(u->blockDeleteLines[0].line == 5 && u->blockDeleteLines[0].program == "O1");
+  }
+}
+
+// block_delete "either": both positions when a text has a block-delete line (ON first), one run
+// standing for both otherwise; a fixed switch is one run. A comment before the slash still makes
+// it a block-delete line (the interpreter strips comments first); a slash later in the line does not.
+CAM_TEST(ProgramScan, BlockDeleteRuns) {
+  ControllerProfile p;
+  ProgramUsage none = scanProgramUsage("G0 X0\n(a / comment)\nG1 X1 F100. ; / note\n", "", true);
+  CAM_EXPECT(none.blockDeleteLines.empty());
+  ProgramUsage sub = scanProgramUsage("O1000\n  (check) / M0\nM99\n", "O1000", true);
+  CAM_ASSERT(sub.blockDeleteLines.size() == 1);
+  CAM_EXPECT(sub.blockDeleteLines[0].line == 2);
+  p.blockDelete = true;
+  CAM_EXPECT(blockDeleteRuns(p, sub) == std::vector<BlockDeleteRun>{BlockDeleteRun::kOn});
+  p.blockDelete = false;
+  CAM_EXPECT(blockDeleteRuns(p, sub) == std::vector<BlockDeleteRun>{BlockDeleteRun::kOff});
+  p.blockDeleteEither = true;
+  CAM_EXPECT(blockDeleteRuns(p, none) == std::vector<BlockDeleteRun>{BlockDeleteRun::kBoth});
+  ProgramUsage merged = none;
+  mergeUsage(merged, sub);  // a subprogram with a slash line counts
+  CAM_EXPECT((blockDeleteRuns(p, merged) == std::vector<BlockDeleteRun>{BlockDeleteRun::kOn, BlockDeleteRun::kOff}));
+  CAM_EXPECT(std::string(blockDeleteRunName(BlockDeleteRun::kBoth)) == "both");
 }
 
 CAM_TEST(ProgramScan, ProblemsAreCannotVerify) {
@@ -448,9 +475,28 @@ CAM_TEST(SimulationInputs, InterpreterRunsWithTheBuiltOptions) {
   CAM_ASSERT(shop.ok());
   Setup s = viseBasicSetup();
   s.machine = shop.value();
+  // The shop file says block delete "either": one position per run.
+  CAM_EXPECT(!buildSimulationInputs(s, {}).ok());
+  s = withBlockDelete(s, BlockDeleteRun::kOn);
   auto unset = buildSimulationInputs(s, {});
   CAM_ASSERT(unset.ok());
   CAM_EXPECT(!sim::interpret(kClean, unset.value().options).ok());
+}
+
+// "either" is two runs: buildSimulationInputs refuses it until a position is chosen.
+CAM_TEST(SimulationInputs, BlockDeleteEitherNeedsAPosition) {
+  Setup s = viseBasicSetup();
+  s.machine.profile.blockDeleteEither = true;
+  auto refused = buildSimulationInputs(s, {});
+  CAM_ASSERT(!refused.ok());
+  CAM_EXPECT(refused.error().message.find("either") != std::string::npos);
+  for (BlockDeleteRun run : {BlockDeleteRun::kOn, BlockDeleteRun::kOff, BlockDeleteRun::kBoth}) {
+    const Setup one = withBlockDelete(s, run);
+    CAM_EXPECT(!one.machine.profile.blockDeleteEither);
+    auto r = buildSimulationInputs(one, {});
+    CAM_ASSERT(r.ok());
+    CAM_EXPECT(r.value().options.blockDelete == (run != BlockDeleteRun::kOff));
+  }
 }
 
 CAM_TEST(SimulationInputs, InchControlAndProfileValues) {

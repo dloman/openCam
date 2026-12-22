@@ -98,6 +98,9 @@ const kEnums = {
   tool_change_xy: ["unset", "stay", "tool_change_position"],
   circular_pocket_path: ["unset", "semicircle_lead_in"],
   g53_ignores_length_offset: ["unset", true, false],
+  // Block delete switch: fixed on (true) or off (false), or "either" (the operator runs it both
+  // ways: hsim checks the program in both positions).
+  block_delete: [true, false, "either"],
   skip_same_tool_change: ["unset", "off", "on"],
   kind: ["vise_jaw", "vise_body", "parallel", "clamp", "plate", "table"],
 };
