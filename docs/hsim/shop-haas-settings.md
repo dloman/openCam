@@ -134,6 +134,12 @@ are deliberately not recorded here.
    offset is ignored (`g53_ignores_length_offset: true`); Z = -H (or an over-travel alarm) means
    it is applied (`false`, not modelled). Until answered every program from this post is "cannot
    verify" at its second G53 retract.
+   Machinist (2026-12-22): expects that `G53 Z0` with an H > 0 active would drive Z past its
+   limit, so the control would alarm instead of moving. That contradicts the post's default
+   (G53 G0 Z0. before every M06 with G43 still on), so either the shop's post is set to "use
+   G28" (retracts are `G28 G91 Z0.`) or G53 ignores H on this control. One program as the post
+   writes it (the line before an M06) settles it. The key stays `"unset"` (refused, cannot
+   verify) until then.
 10. **Does software 9.24F know G187?** Only if the post's G187 option is turned on (it is off by
     default). hsim accepts `G187 P1`-`P3` as notes and refuses `G187` without P; on a control
     without G187 the program would alarm at that line.
@@ -149,14 +155,13 @@ are deliberately not recorded here.
     retracts, tool check at the start, preload, M1, home position centre. Also: Fusion work
     offsets 7 and up come out as `G154 P`, which on 9.24F is not a work offset (hsim refuses it).
 
-14. **What is the post's high feed in Fusion?** The post writes rapids that move more than one
-    axis as `G1 ... F<high feed>` (default 300 in/min; the post property for the high feed /
-    "use G0 for multi-axis rapids" in Fusion's post dialog, or in the post's settings as the shop
-    saved them). hsim checks every G1/G2/G3 at or above `shop_rules.positioning_feed` as a rapid:
-    the cutter must not enter stock on it. The shop file has 7620 mm/min (300 in/min) as a
-    placeholder. Please read the high feed value off the post settings the shop uses (and say if
-    "use G0" is ever turned on); if the shop ever cuts at or above that feed (outside canned
-    cycles), say so too, because such a cut would then be reported as a rapid into stock.
+14. ~~What is the post's high feed in Fusion?~~ Answered from the shop's own post file
+    (2026-12-22): the high feed is fixed in the post at **300 in/min** (not a post-dialog
+    property), so `shop_rules.positioning_feed` is 7620 mm/min and no longer a placeholder. Still
+    worth knowing: is "use G0" ever turned on in the post dialog (then rapids are real G0 and
+    this rule does not fire), and does the shop ever cut at or above 300 in/min outside canned
+    cycles (such a cut would be reported as a rapid into stock)? The founder did not know the
+    post defaults; one program as the post writes it would show them.
 
 ## The control's graphics mode
 

@@ -262,11 +262,10 @@ CAM_TEST(HsimSetup, ShopMachinePlaceholdersAndControlSettings) {
   CAM_EXPECT_NEAR(f.profile.g73Retract, 0.254, 1e-12);                     // Setting 22: 0.0100 in
   CAM_EXPECT_NEAR(f.profile.g83RetractAboveR, 0.12954, 1e-12);             // Setting 52: 0.0051 in
   CAM_EXPECT(f.shopRules.hMustMatchT);                                      // Setting 15
-  // The post's default high feed (300 in/min), marked as a placeholder until confirmed in Fusion.
+  // The shop's post file has its high feed fixed at 300 in/min (not a post property): confirmed,
+  // no longer a placeholder (2026-12-22).
   CAM_EXPECT(f.shopRules.positioningFeed == 7620.0);
-  bool positioningMarked = false;
-  for (const auto& ph : f.placeholders) positioningMarked = positioningMarked || ph.field == "shop_rules.positioning_feed";
-  CAM_EXPECT(positioningMarked);
+  for (const auto& ph : f.placeholders) CAM_EXPECT(ph.field != "shop_rules.positioning_feed");
   // Settings not seen yet stay unset, not guessed.
   CAM_EXPECT(f.profile.dwellPWithoutDecimal == DwellPWithoutDecimal::kUnset);
   // Every travel limit and every body dimension is marked.

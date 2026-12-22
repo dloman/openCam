@@ -491,6 +491,14 @@ async function main() {
     job: se.createEditor(shopJob, "job"),
     machine: se.createEditor(shopMachine, "machine", { entryUnits: "inch" }),
   });
+  // positioning_feed is confirmed in the shop file (the post fixes it at 300 in/min); the editor
+  // tests for that field mark it as a placeholder again.
+  const shopMachineFeedPlaceholder = (() => {
+    const d = JSON.parse(shopMachine);
+    d.placeholders.push({ field: "shop_rules.positioning_feed", note: "test: the post's high feed" });
+    return JSON.stringify(d, null, 2);
+  })();
+  const feedEditor = () => se.createEditor(shopMachineFeedPlaceholder, "machine", { entryUnits: "inch" });
   const leafText = (ed, id) => se.findLeaf(ed, id).text;
 
   test("setup editor: lists every placeholder of the shop files, grouped by control screen", () => {
@@ -529,11 +537,14 @@ async function main() {
     assert.deepEqual(se.findLeaf(machine, "controller_profile.g28_cancels_length_offset").options, ["unset", "true", "false"]);
     assert.deepEqual(se.findLeaf(machine, "controller_profile.g53_ignores_length_offset").options, ["unset", "true", "false"]);
     assert.equal(se.findLeaf(machine, "controller_profile.max_subprogram_nesting").kind, "integer");  // tool_capacity answered (20)
-    // shop_rules.positioning_feed: the Fusion post's high feed, a feed (in/min on an inch entry) or "unset".
-    assert.equal(se.findEntry(machine, "shop_rules.positioning_feed").group, "identity");
-    assert.equal(se.findLeaf(machine, "shop_rules.positioning_feed").kind, "numberOrUnset");
-    assert.equal(se.findLeaf(machine, "shop_rules.positioning_feed").unit, "in/min");
-    assert.equal(leafText(machine, "shop_rules.positioning_feed"), "300.0");   // 7620 mm/min
+    // shop_rules.positioning_feed: confirmed in the shop file, so not listed; as a placeholder it
+    // is a feed (in/min on an inch entry) or "unset".
+    assert.equal(se.findEntry(machine, "shop_rules.positioning_feed"), null);
+    const fe = feedEditor();
+    assert.equal(se.findEntry(fe, "shop_rules.positioning_feed").group, "identity");
+    assert.equal(se.findLeaf(fe, "shop_rules.positioning_feed").kind, "numberOrUnset");
+    assert.equal(se.findLeaf(fe, "shop_rules.positioning_feed").unit, "in/min");
+    assert.equal(leafText(fe, "shop_rules.positioning_feed"), "300.0");   // 7620 mm/min
     // Nothing edited: the written files read back unchanged (placeholders and values).
     const jb = se.buildFile(job);
     assert.deepEqual(jb.errors, []);
@@ -543,7 +554,7 @@ async function main() {
 
   test("setup editor: positioning_feed is typed in in/min, written in mm/min, or unset", () => {
     const edit = (text) => {
-      const { machine } = shopEditors();
+      const machine = feedEditor();
       se.setLeafText(machine, "shop_rules.positioning_feed", text);
       se.setConfirmed(machine, "shop_rules.positioning_feed", true);
       return se.buildFile(machine);
