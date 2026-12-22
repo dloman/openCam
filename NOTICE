@@ -11,6 +11,13 @@ tools/notice/generate_notice.py; do not edit it by hand.
 Linked libraries
 ----------------
 
+* ccd
+    License: BSD-3-Clause
+    Version: 2.1
+    Package: //third_party/ccd
+    Status: not yet in a released build
+    License files: none in this repository yet
+
 * clipper2
     License: BSL-1.0
     Version: 2.0.1
@@ -25,10 +32,55 @@ Linked libraries
     Status: not yet in a released build
     License files: none in this repository yet
 
+* eigen
+    License: MPL-2.0
+    Version: 3.4.1
+    Package: //third_party/eigen
+    Status: not yet in a released build
+    License files: none in this repository yet
+
+* emscripten-dlmalloc
+    License: CC0-1.0
+    Version: 7.0.5
+    Status: not yet in a released build
+    License files: none in this repository yet
+
+* emscripten-llvm-runtimes
+    License: Apache-2.0 WITH LLVM-exception
+    Version: 7.0.5
+    Status: not yet in a released build
+    License files: none in this repository yet
+
+* emscripten-musl
+    License: MIT
+    Version: 7.0.5
+    Status: not yet in a released build
+    License files: none in this repository yet
+
+* emscripten-runtime
+    License: MIT
+    Version: 7.0.5
+    Status: not yet in a released build
+    License files: none in this repository yet
+
+* fcl
+    License: BSD-3-Clause
+    Version: 0.7.0
+    Package: //third_party/fcl
+    Status: not yet in a released build
+    License files: none in this repository yet
+
 * occt
     License: LGPL-2.1-with-OCCT-exception
     Version: 8.0.1
     Package: //third_party/occt
+    Status: not yet in a released build
+    License files: none in this repository yet
+
+* three
+    License: MIT
+    Version: 0.188.0
+    Package: //third_party/three
     Status: not yet in a released build
     License files: none in this repository yet
 
@@ -56,6 +108,8 @@ Ported code (translated into this tree)
     License: LGPL-2.1-or-later
     Version: 9c2b215db1fd53729ce759051586c13718c8c50d
     Derived from: FreeCAD src/Mod/CAM/Path/Op/Base.py (updateDepths, checkDepths), src/Mod/CAM/PathScripts/PathUtils.py (depth_params), src/Mod/CAM/Path/Base/SetupSheet.py (default height offsets), src/Mod/CAM/Path/Op/Profile.py (side offset sign) at commit 9c2b215
+    License files: none in this repository yet
+
 * freecad-haas-post
     License: LGPL-2.1-or-later
     Version: 9c2b215db1fd53729ce759051586c13718c8c50d

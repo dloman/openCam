@@ -22,8 +22,10 @@ genrule(
 genrule(
     name = "export_h",
     outs = ["include/fcl/export.h"],
+    # FCL_DEPRECATED is empty: the GCC attribute breaks MSVC, and a standard [[deprecated]] is not
+    # allowed where FCL puts it (typedef FCL_DEPRECATED double ...). Warnings are off (-w) anyway.
     cmd = "printf '%s\\n' '#ifndef FCL_EXPORT_H' '#define FCL_EXPORT_H' '#define FCL_EXPORT' " +
-          "'#define FCL_NO_EXPORT' '#define FCL_DEPRECATED __attribute__((__deprecated__))' " +
+          "'#define FCL_NO_EXPORT' '#define FCL_DEPRECATED' " +
           "'#define FCL_DEPRECATED_EXPORT FCL_DEPRECATED' '#define FCL_DEPRECATED_NO_EXPORT FCL_DEPRECATED' " +
           "'#endif' > $@",
 )
