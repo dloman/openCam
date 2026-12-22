@@ -42,6 +42,7 @@
       <option value="placeholder">Simple contour on the shop Haas (PLACEHOLDER machine)</option>
       <option value="shop">Shop inch job template (table setter, placeholders) on the shop Haas</option>
       <option value="note">Simple contour with G187 P1: note, still verified</option>
+      <option value="g53">G52 shift, G53 retract, G28 home: machine paths and offset changes</option>
       <option value="load100k">Load test: 100,000 motions (synthetic; about a minute)</option>
       <option value="load1m">Load test: 1,000,000 motions (synthetic; many minutes, much memory)</option>
     </select>
@@ -85,6 +86,7 @@
         <span><i style="background:#0091ff"></i>arc</span>
         <span><i style="background:#8e4ec6"></i>cycle feed</span>
         <span><i style="background:#f76b15"></i>cycle rapid</span>
+        <span title="Faint: G28 / G53 / M06 moves, and the other paths V4 checked for the same move (dog-leg, Z first)"><i class="ghost"></i>other paths checked</span>
         <span><b class="dot dot-error"></b>contact</span>
         <span><b class="dot dot-warning"></b>near miss</span>
         <span><b class="dot dot-cannot_verify"></b>cannot verify</span>

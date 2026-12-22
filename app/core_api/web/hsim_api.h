@@ -27,6 +27,22 @@
  *     files, offsets, tool table);
  *   - hsim_set_progress(): phase progress during hsim_run (for a long program's progress bar).
  *
+ * Revision 2 of version 3 (additive):
+ *   - the machine timeline is V4's own swept paths (MachineSimResult::sweptPaths), no longer a
+ *     replay of V4's rules in the app; timeline kind 6 = G53 move; ghost paths ("machinePath/..."
+ *     dog-leg and G28 Z-first alternates, and the G28 / G53 / M06 moves the backplot cannot show);
+ *   - issues with a V4 contact point are placed AT the contact: "position" is the closest point on
+ *     the body that was hit ("positionKind": "contact"; "tool_tip" otherwise), "movingPosition"
+ *     the moving body's closest point, and "contact" carries V4's points in the machine frame and
+ *     in the motion's work coordinates;
+ *   - "offsetChanges" (G10 / G52 / G92) and per-motion G53 machine targets, G43 H and local shift
+ *     for the program view and the readout;
+ *   - the cycle time reads the machine file's "timing" (values listed as placeholders stay stubs)
+ *     and lists Settings 10 / 44 / 85 as stubs (no keys in the machine file); events come from the
+ *     interpreter, including G84/G74 spindle reversals and G82/G89 hole-bottom dwells;
+ *   - part zero includes the table-setter top Z (S) like V4, so stock, fixtures and path sit where
+ *     V4 checked them for "table_setter" jobs.
+ *
  * Contract
  *   - All strings are UTF-8, NUL-terminated.
  *   - hsim_run() never returns NULL. The returned JSON and the blob are owned by the library and
@@ -82,10 +98,16 @@
  *        "axis": "Z", "value": ..., "limit": ...,      // over-travel / feed
  *        "tool": 1, "workOffset": "G54", "workOffsetValue": [x,y,z],
  *        "lengthOffset": 1, "lengthOffsetValue": 95, "stockSnapshot": "...",
+ *        "contact": null | {machine, work, movingMachine, movingWork},   // rev. 2: V4's contact
+ *                                            // point on the body hit and on the moving body,
+ *                                            // machine frame / the motion's work coordinates
  *        // every issue (display; null when not placed):
  *        "time": 12.5,                       // playback time of the event, seconds
- *        "position": [x,y,z],                // tool tip at the event, workpiece-link home frame
- *        "positionWcs": [x,y,z]}],           // the same point in setup work coordinates
+ *        "position": [x,y,z],                // rev. 2: the contact point when V4 gives one, else
+ *                                            // the tool tip at the event; workpiece-link home frame
+ *        "positionWcs": [x,y,z],             // the same point in setup work coordinates
+ *        "positionKind": "contact" | "tool_tip",   // rev. 2, when "position" is set
+ *        "movingPosition": [x,y,z]}],        // rev. 2, contacts: the moving body's closest point
  *     "assumptions": ["..."],                // V4's assumptions for this run
  *     "stockChecks": [{index, throughMotion, reason, volume}],   // V4's stock meshes
  *     "toolChangeMoves": K,
@@ -122,6 +144,10 @@
  *                toolChangeSecondsIsPlaceholder, fallbackRapid},
  *     "stockResolution": 0.5,
  *     "stockSnapshots": [{throughMotion, time, reason, link, mesh}],
+ *     "offsetChanges": [{kind: "work_offset" | "tool_length" | "tool_length_wear" | "diameter" |
+ *                        "diameter_wear" | "local_shift" | "g92_shift", program, line, target
+ *                        ("G54", "H5", "G52", ...), incremental, xyz (null: not given), value,
+ *                        motionIndex (motions before it)}],   // rev. 2
  *     "displayNotes": ["..."],
  *     "binary": {"byteLength": B, "arrays": [{"name", "type": "u8"|"i32"|"u32"|"f32"|"f64",
  *                "offset", "length"}]}      // offsets in bytes (8-aligned), length in elements
@@ -134,9 +160,15 @@
  *   machine.workOffsets), motion/feed f32 (mm/min), motion/rpm f32, motion/from f32x3,
  *   motion/to f32x3, motion/center f32x3 (work coordinates; NaN = unknown / not an arc),
  *   motion/t0 f64, motion/t1 f64 (seconds);
+ *   rev. 2: motion/flags also 16 G53 machine-coordinate move, 32 G43 active; motion/machineTo
+ *   f32x3 (G53 target in machine coordinates, NaN on axes not commanded and on other motions),
+ *   motion/localShift f32x3 (G52 + G92 shift), motion/hRegister i32 (-1: no G43);
+ *   machinePath/positions f32x6 (segment start and end, tool tip, workpiece-link home frame),
+ *   machinePath/t0 f64 (time from which it is drawn; sorted), machinePath/motion i32 (-1: M06
+ *   move), machinePath/kind u8 (0 G28 path, 1 G53 path, 2 M06 move, 3 alternate swept path);
  *   timeline/t0 f64, timeline/t1 f64, timeline/from f32x3, timeline/to f32x3 (machine joint
  *   values X, Y, Z), timeline/motion i32 (-1: M06 move), timeline/tool i32, timeline/kind u8
- *   (0 rapid, 1 feed, 2 arc chord, 3 home, 4 M06 move, 5 tool swap);
+ *   (0 rapid, 1 feed, 2 arc chord, 3 home, 4 M06 move, 5 tool swap, 6 G53 move);
  *   <mesh>/positions f32x3 and <mesh>/indices u32 for every "mesh" named above (frames in
  *   hsim_scene.h).
  */
@@ -150,7 +182,7 @@ extern "C" {
 #endif
 
 #define HSIM_API_VERSION 3
-#define HSIM_API_REVISION 1
+#define HSIM_API_REVISION 2
 
 int32_t hsim_api_version(void);
 int32_t hsim_api_revision(void);

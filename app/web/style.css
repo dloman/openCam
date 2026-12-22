@@ -91,6 +91,8 @@ dialog#about h2 { margin-top: 0; }
 .muted { color: var(--muted); font-size: 12px; }
 .issue-info { border-left-color: #5d8bd6; }
 .pv-info .pv-num { background: #5d8bd6; color: #000; }
+.pv-note { color: #8fb3e8; margin-left: 2ch; font-style: italic; }
+.legend i.ghost { background: #aab4c0; opacity: 0.6; }
 .progress { height: 3px; background: #252a31; }
 .progress #progress-bar { height: 100%; width: 0; background: #4a90d9; transition: width .2s; }
 .progress.indeterminate #progress-bar { width: 30%; animation: slide 1.2s linear infinite; }

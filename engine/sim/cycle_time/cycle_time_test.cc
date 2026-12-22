@@ -435,6 +435,10 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   // Rates and travels are placeholders in the shop file: they stay stubs.
   CAM_EXPECT(!m.value().axes[0].rapidRate && !m.value().axes[2].maxFeed && !m.value().axes[1].unknownDistance);
   CAM_EXPECT(m.value().dwellPWithoutDecimal == setup::DwellPWithoutDecimal::kUnset);
+  // Its timing values are placeholders too: every one stays a stub.
+  CAM_EXPECT(!m.value().axes[0].accel && !m.value().axes[2].accel);
+  CAM_EXPECT(!m.value().toolChangeSeconds && !m.value().spindleStartSeconds && !m.value().spindleStopSeconds);
+  CAM_EXPECT(m.value().settingsAreStubs);
 
   const std::string test = ::cam::testing::readDataFile("fixtures/hsim/machines/test_vmc.machine.json");
   auto tf = setup::parseMachineFile(test);
@@ -444,25 +448,64 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   CAM_EXPECT(tm.value().axes[0].rapidRate.has_value() && *tm.value().axes[0].rapidRate > 0);
   CAM_EXPECT(tm.value().axes[0].unknownDistance.has_value());
   CAM_EXPECT(tm.value().dwellPWithoutDecimal == setup::DwellPWithoutDecimal::kMilliseconds);
-  CAM_EXPECT(!tm.value().axes[0].accel);  // no field in the machine file yet
+  // "timing" (format 3) is read when it is not a placeholder.
+  CAM_EXPECT(tm.value().axes[0].accel && *tm.value().axes[0].accel == 2500.0);
+  CAM_EXPECT(tm.value().axes[2].accel && *tm.value().axes[2].accel == 2500.0);
+  CAM_EXPECT(tm.value().toolChangeSeconds && *tm.value().toolChangeSeconds == 4.2);
+  CAM_EXPECT(tm.value().spindleStartSeconds && *tm.value().spindleStartSeconds == 2.0);
+  CAM_EXPECT(tm.value().spindleStopSeconds && *tm.value().spindleStopSeconds == 1.5);
+  CAM_EXPECT(!tm.value().spindleReverseSeconds && !tm.value().coolantOnSeconds);  // no key: stubs
+  CAM_EXPECT(tm.value().settingsAreStubs);
+
+  // One axis placeholder, 0 = not given, and a placeholder timing value.
+  setup::MachineFile edited = tf.value();
+  edited.placeholders.push_back({"timing.axis_acceleration[1]", "Y not measured"});
+  edited.placeholders.push_back({"timing.spindle_stop_seconds", "not timed"});
+  edited.timing.axisAcceleration.z = 0.0;
+  edited.timing.toolChangeSeconds = 0.0;
+  auto em = modelFromMachine(edited);
+  CAM_ASSERT(em.ok());
+  CAM_EXPECT(em.value().axes[0].accel && !em.value().axes[1].accel && !em.value().axes[2].accel);
+  CAM_EXPECT(!em.value().toolChangeSeconds && !em.value().spindleStopSeconds && em.value().spindleStartSeconds);
+}
+
+// Settings the machine file does not give are listed as stubs when the estimate uses them.
+CAM_TEST(CycleTimeMachine, SettingsListedAsStubsWhenNotInTheFile) {
+  CycleTimeModel m = model(6000, 6000, 1000);
+  // A rapid and two feed moves with a 90 degree corner between them.
+  const std::vector<Motion> ms{rapid({0, 0, 10}, {0, 0, 0}), line({0, 0, 0}, {10, 0, 0}, 600),
+                               line({10, 0, 0}, {10, 10, 0}, 600)};
+  auto shop = estimateCycleTime(ms, m);
+  CAM_ASSERT(shop.ok());
+  CAM_EXPECT(!hasStub(shop.value(), "setting_10_limit_rapid_50") && !hasStub(shop.value(), "setting_85_max_corner_rounding"));
+  m.settingsAreStubs = true;
+  auto stub = estimateCycleTime(ms, m);
+  CAM_ASSERT(stub.ok());
+  CAM_EXPECT(hasStub(stub.value(), "setting_10_limit_rapid_50") && hasStub(stub.value(), "setting_85_max_corner_rounding"));
+  CAM_EXPECT(!hasStub(stub.value(), "setting_44_min_feed_radius_comp"));  // no comp arc
+  CAM_EXPECT(stub.value().totalSeconds == shop.value().totalSeconds);    // same values, only listed
 }
 
 // ------------------------------------------------------------------ program scan and corpus
 
-CAM_TEST(ProgramEvents, ScanPlacesEventsBeforeNextMotion) {
+CAM_TEST(ProgramEvents, InterpreterEventsPlacedBetweenMotions) {
   const std::string prog =
       "%\nO1\nG21 G90 G54 G17\nT1 M06\nG00 X0 Y0 S1000 M03\nG43 H01 Z10. M08\nG01 Z-1. F100.\n"
       "G04 P1.5\nM01\nG04 P250\nG00 Z10.\nM04\nG01 X5. F100.\nM00\nM30\n%\n";
   InterpOptions opt;
   opt.mainProgramName = "O1";
+  // Switch off: M01 does not stop the spindle, so M04 reverses it (with the switch on or unknown
+  // the interpreter stops the spindle at M01 and M04 is a start, not a reversal).
+  opt.optionalStop = OptionalStopSwitch::kOff;
   auto r = interpret(prog, opt);
   CAM_ASSERT(r.ok());
   const auto& ms = r.value().motions;
-  const EventScan scan = scanProgramEvents(prog, ms, opt);
+  const EventScan scan = eventsFromInterpreter(r.value());
   CAM_ASSERT(scan.events.size() == 6);
   CAM_EXPECT(scan.warnings.empty());
-  // M08 shares its line with the Z10 rapid (motion 1): before it.
-  CAM_EXPECT(scan.events[0].kind == EventKind::kCoolantOn && scan.events[0].beforeMotion == 1);
+  // M08 shares its line with the Z10 rapid (motion 1); M codes act after the motion (Haas), so
+  // the coolant comes on before motion 2.
+  CAM_EXPECT(scan.events[0].kind == EventKind::kCoolantOn && scan.events[0].beforeMotion == 2);
   CAM_EXPECT(scan.events[1].kind == EventKind::kDwell && scan.events[1].dwellP == 1.5 && scan.events[1].dwellPHasDecimal);
   CAM_EXPECT(scan.events[1].beforeMotion == 3);
   CAM_EXPECT(scan.events[2].kind == EventKind::kOptionalStop);
@@ -541,10 +584,37 @@ CAM_TEST(CycleTimeCorpus, LocalSubroutineDrilling) {
   CAM_EXPECT(e.perTool[0].tool == 2 && e.perTool[1].tool == 3);
   // The 6.8 drill pecks 12 mm deep at F120 in four holes: cutting time is at least 4 * 12 / 2 s.
   CAM_EXPECT(e.perTool[1].breakdown.cutting >= 24.0);
-  // M97 calls: the scan warns that event placement is approximate.
-  bool warned = false;
-  for (const auto& n : e.notes) warned = warned || n.find("M97") != std::string::npos;
-  CAM_EXPECT(warned);
+  // Events come from the interpreter, so M97 calls need no approximate placement.
+  for (const auto& n : e.notes) CAM_EXPECT(n.find("M97") == std::string::npos);
+}
+
+// Events inside subprograms and tapping reversals reach the estimate (the old text scan missed
+// both); the hole-bottom dwell of G82 counts as dwell.
+CAM_TEST(ProgramEvents, SubprogramDwellAndTapReversals) {
+  const std::string prog =
+      "O1\nG21 G90 G54 G17\nT1 M06\nG00 X0 Y0 Z10. S500 M03\nM98 P2000\n"
+      "G98 G84 X5. Y5. Z-6. R2. F625.\nG80 G00 Z20.\nM30\n";
+  InterpOptions opt;
+  opt.mainProgramName = "O1";
+  opt.subprograms[2000] = "O2000\nG98 G82 X1. Y1. Z-2. R2. P0.5 F100.\nG80 G00 Z10.\nM99\n";
+  auto r = interpret(prog, opt);
+  CAM_ASSERT(r.ok());
+  const EventScan scan = eventsFromInterpreter(r.value());
+  int dwells = 0, reversals = 0;
+  for (const auto& e : scan.events) {
+    if (e.kind == EventKind::kDwell) {
+      ++dwells;
+      CAM_EXPECT(e.program == "O2000" && e.dwellP == 0.5 && e.dwellPHasDecimal);
+    }
+    reversals += e.kind == EventKind::kSpindleReverse;
+  }
+  CAM_EXPECT(dwells == 1 && reversals == 2);
+  CycleTimeModel m = model();
+  m.spindleReverseSeconds = 0.25;
+  auto est = estimateProgram(prog, opt, m);
+  CAM_ASSERT(est.ok());
+  CAM_EXPECT_NEAR(est.value().estimate.breakdown.dwell, 0.5, kTol);
+  CAM_EXPECT_NEAR(est.value().estimate.breakdown.other, 0.5, kTol);  // two reversals, every other value 0
 }
 
 // ------------------------------------------------------------------ calibration

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 //
-// NC program text view: line numbers, current-line highlight, issue marks, click to jump.
+// NC program text view: line numbers, current-line highlight, issue marks, annotations (offset
+// changes, G53 moves: what the engine read on that line), click to jump.
 // Virtualised (only visible rows are in the DOM) so million-line programs stay responsive.
 
 const kRowHeight = 18; // px, must match .pv-row in style.css
@@ -18,6 +19,7 @@ export function createProgramView(container, { onLineClick }) {
   let lines = [];
   let current = 0;
   let marks = new Map(); // line -> severity
+  let notes = new Map(); // line -> annotation text
 
   function render() {
     const first = Math.max(0, Math.floor(container.scrollTop / kRowHeight) - 5);
@@ -41,6 +43,13 @@ export function createProgramView(container, { onLineClick }) {
       text.className = "pv-text";
       text.textContent = lines[i];
       row.append(num, text);
+      const note = notes.get(n);
+      if (note) {
+        const tag = document.createElement("span");
+        tag.className = "pv-note";
+        tag.textContent = note;
+        row.append(tag);
+      }
       frag.appendChild(row);
     }
     rows.replaceChildren(frag);
@@ -72,6 +81,11 @@ export function createProgramView(container, { onLineClick }) {
         const prev = marks.get(i.line);
         if (!prev || rank[sev] > rank[prev]) marks.set(i.line, sev);
       }
+      render();
+    },
+    // Annotations: Map line -> short text shown after the line (offset changes, G53 targets).
+    setAnnotations(map) {
+      notes = map instanceof Map ? map : new Map();
       render();
     },
     // Highlights `line`; scrolls it into view if `reveal` or if it is off screen while playing.

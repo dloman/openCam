@@ -7,12 +7,24 @@
 // binary blob of named typed arrays (BlobWriter) next to the small JSON header.
 //
 // DISPLAY ONLY. Nothing here decides "verified": the verdict and every issue come from the V4
-// machine simulation (engine/sim/machine/machine_sim.h). The machine timeline below replays the
-// same rules as machine_sim (axis = program value + work offset, + H on Z under G43; axes a block
-// does not name stay; G28 through the intermediate point to joint 0; M06 retracts Z to the
-// tool-change position) but where machine_sim says a position is UNKNOWN, the display holds the
-// last shown value (program start: machine home, all joints 0). Needed engine change (V4): expose
-// machine_sim's own joint path per motion so the display can use it instead of this replay.
+// machine simulation (engine/sim/machine/machine_sim.h). The machine timeline is V4's own result:
+// MachineSimResult::sweptPaths (joint values at every segment boundary of the path V4 swept, in
+// execution order: motions, G28 via point and home, G53, arc chords, M06 moves). Nothing here
+// re-derives machine positions. Where V4 reports an axis as UNKNOWN (NaN), the display holds the
+// last shown value (program start: machine home, all joints 0). Motions V4 did not simulate
+// ("cannot verify") have no path: the machine holds its position and a display note says so.
+// Without a V4 result (it failed, or the interpreter stopped) the machine is not moved.
+//   - Tool changes: InterpEvent kToolChange from MachineSimResult::events; the M06 move V4 swept
+//     (its tool-change-move path before that motion), then a swap segment.
+//   - Ghost paths ("machinePath/*"): the alternates V4 swept for the same move (dog-leg of each
+//     rapid leg, Z-first for G28 without axis words) and the main path of moves the program
+//     backplot does not show (G28, G53, M06 moves), as tool-tip polylines in the workpiece-link
+//     home frame, drawn faintly.
+//   - Issue places: at V4's contact point (Issue::contactMachine, the closest point on the body
+//     that was hit, moved from the machine frame at the contact pose into the workpiece-link home
+//     frame) and the moving body's closest point (movingPointMachine); the tool tip for issues
+//     without a contact point. The playback time is the nearest point of the motion's path to the
+//     issue's machine axes.
 //
 // Frames (all meshes are in the HOME MACHINE FRAME of the link that carries them; the viewer
 // translates each link by its joint chain):
@@ -102,6 +114,7 @@ enum class SegmentKind : std::uint8_t {
   kHome = 3,         // G28 (rapid)
   kToolChangeMove = 4,  // M06: Z to the tool-change position (rapid, old tool)
   kToolSwap = 5,     // M06: the swap itself (no motion, new tool)
+  kMachineCoordinates = 6,  // G53 (rapid, machine coordinates)
 };
 
 struct SceneInput {
@@ -114,6 +127,7 @@ struct SceneInput {
   DisplayPacing timing;
   const CycleTimeSetup* cycleSetup = nullptr;   // may be null (no interpreter result)
   const CycleTimeRun* cycle = nullptr;          // may be null or unavailable: display pacing only
+  const sim::machine::MachineSimResult* sim = nullptr;   // V4's result; null: the machine is not moved
   // Progress of the stock display, fraction in [0, 1] (UI only; may be null).
   void (*progress)(double fraction) = nullptr;
 };
@@ -121,8 +135,10 @@ struct SceneInput {
 // Where to show an issue: playback time (seconds) and a 3D point (workpiece-link home frame).
 struct IssuePlace {
   std::optional<double> time;
-  std::optional<Vec3> point;        // tool tip at the event (the contact is on the named bodies)
+  std::optional<Vec3> point;        // V4's contact point on the body hit (atContact), else the tool tip
   std::optional<Vec3> pointWcs;     // the same point in setup work coordinates
+  std::optional<Vec3> movingPoint;  // the moving body's closest point (contacts only)
+  bool atContact = false;           // point is V4's contact point
 };
 
 // Keeps a pointer to the SceneInput (and what it points to): build() and every later call need
@@ -176,6 +192,15 @@ class Scene {
   std::vector<double> t0_, t1_;
   std::vector<ToolChange> toolChanges_;
   std::vector<StockSnapshot> stock_;
+  struct Ghost {                    // see "Ghost paths"
+    std::int32_t motion = -1;       // -1: M06 move
+    std::int32_t change = -1;       // M06 move: index into the tool changes
+    sim::machine::PathKind kind = sim::machine::PathKind::kRapid;
+    bool alternate = false;         // an alternate path, not the main one
+    int tool = 0;
+    std::vector<Vec3> joints;
+  };
+  std::vector<Ghost> ghosts_;
   double stockResolution_ = 0.0;
   double total_ = 0.0;
   Vec3 setupOrigin_;

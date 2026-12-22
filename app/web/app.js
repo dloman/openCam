@@ -15,7 +15,15 @@
 //
 // Cycle time: the V8 estimate from the engine; the rapid and feed override menus re-estimate it
 // in the worker (hsim_retime) without simulating again, and the playback clock follows.
-import { createTimeline, jointMap, linkOffsets, sampleTimeline, TimelineKind } from "./machine_model.js";
+import {
+  createMachinePaths,
+  createTimeline,
+  jointMap,
+  linkOffsets,
+  machinePathsUntil,
+  sampleTimeline,
+  TimelineKind,
+} from "./machine_model.js";
 import { buildPath, stateAt } from "./path_model.js";
 import { createPlayback } from "./playback.js";
 import { createProgramView } from "./program_view.js";
@@ -37,6 +45,15 @@ const kStageName = {
 };
 const kMotionName = ["rapid", "feed", "arc", "G28 home"];
 const kSegmentName = { 4: "M06: Z to tool change", 5: "M06: tool change" };
+const kOffsetKindLabel = {
+  work_offset: "G10",
+  tool_length: "G10 length",
+  tool_length_wear: "G10 length wear",
+  diameter: "G10 diameter",
+  diameter_wear: "G10 diameter wear",
+  local_shift: "G52 shift",
+  g92_shift: "G92 shift",
+};
 const kStageLabel = { input: "files", prerun: "pre-run", simulation: "simulation" };
 const kKindLabel = {
   fixture_contact: "fixture contact",
@@ -61,6 +78,7 @@ const state = {
   result: null, // decoded {header, arrays}
   path: null,
   timeline: null,
+  machinePaths: null,
   stockTimes: [],
   toolDiameters: new Map(),
   selectedIssue: -1,
@@ -208,6 +226,7 @@ const kExamples = {
   crash: { machine: "test_vmc.machine.json", job: "vise_basic.job.json", program: "hsim_fixture_crash.nc" },
   nolength: { machine: "test_vmc.machine.json", job: "vise_basic.job.json", program: "hsim_missing_g43.nc" },
   unknown: { machine: "test_vmc.machine.json", job: "vise_basic.job.json", program: "hsim_unknown_code.nc" },
+  g53: { machine: "test_vmc.machine.json", job: "vise_basic.job.json", program: "hsim_g53_offsets.nc" },
   // The shop's machine file is a placeholder: every run must say "cannot verify". The job is the
   // test machine's, so a machine mismatch is reported as well.
   placeholder: { machine: "shop_haas_vmc.machine.json", job: "vise_basic.job.json", program: "haas_simple_contour.nc" },
@@ -355,6 +374,53 @@ function showProgramText(index) {
   if (sel.value !== String(index)) sel.value = String(index);
   const name = header().programs[index] || "";
   programView.setMarks(header().issues.filter((i) => (i.program || "") === name));
+  programView.setAnnotations(annotationsOf(index));
+}
+
+// ---- Offset changes and G53 moves (what the engine read on a line) ----
+
+const axesText = (v) =>
+  ["X", "Y", "Z"]
+    .map((a, k) => (Array.isArray(v) && Number.isFinite(v[k]) ? `${a}${len(v[k])}` : ""))
+    .filter(Boolean)
+    .join(" ");
+
+function offsetChangeText(c) {
+  const label = kOffsetKindLabel[c.kind] || c.kind;
+  if (c.kind === "local_shift" || c.kind === "g92_shift") return `${label} now ${axesText(c.xyz)}`;
+  const inc = c.incremental ? " (+)" : "";
+  if (c.kind === "work_offset") return `${label} ${c.target}${inc} ${axesText(c.xyz)}`;
+  return `${label} ${c.target}${inc} = ${len(c.value)}`;
+}
+
+// Map line -> annotation for program `index` (0 = main): offset changes and G53 targets.
+function annotationsOf(index) {
+  const out = new Map();
+  if (!state.result) return out;
+  const h = header();
+  const name = h.programs[index] || "";
+  const add = (line, text) => out.set(line, out.has(line) ? out.get(line) + " · " + text : text);
+  for (const c of h.offsetChanges || []) if ((c.program || "") === name && c.line > 0) add(c.line, offsetChangeText(c));
+  const r = state.result;
+  const flags = arrayOf(r, "motion/flags", Uint8Array);
+  const line = arrayOf(r, "motion/line", Int32Array);
+  const prog = arrayOf(r, "motion/program", Int32Array);
+  const mto = arrayOf(r, "motion/machineTo");
+  const seen = new Set();
+  for (let i = 0; i < flags.length; ++i) {
+    if (!(flags[i] & 16) || Math.max(0, prog[i]) !== index || seen.has(line[i])) continue;
+    seen.add(line[i]);
+    add(line[i], `G53 machine ${axesText(Array.from(mto.subarray(3 * i, 3 * i + 3)))}`);
+  }
+  return out;
+}
+
+// The last offset change made before motion `motion` (motionIndex <= motion), or null.
+function offsetChangeBefore(motion) {
+  const list = header().offsetChanges || [];
+  let last = null;
+  for (const c of list) if (c.motionIndex <= motion) last = c;
+  return last;
 }
 
 $("program-select").addEventListener("change", (e) => showProgramText(Number(e.target.value)));
@@ -613,7 +679,12 @@ async function showResult(result) {
     }
   }
   if (renderer) {
-    renderer.setScene({ stock: h.stock || null, path: state.path, machine: machineScene(result) });
+    renderer.setScene({
+      stock: h.stock || null,
+      path: state.path,
+      machine: machineScene(result),
+      machinePaths: h.machine && h.machine.drawn ? state.machinePaths : null,
+    });
     showMarkers();
     renderer.setHighlight([]);
   }
@@ -631,6 +702,7 @@ function loadPlayback(result) {
   const h = result.header;
   state.path = buildPath(result);
   state.timeline = createTimeline(result);
+  state.machinePaths = createMachinePaths(result);
   state.stockTimes = (h.stockSnapshots || []).map((s) => (Number.isFinite(s.time) ? s.time : 0));
   state.toolDiameters = new Map((h.tools || []).map((t) => [t.number, t.diameter]));
   playback.load(result, state.path);
@@ -665,7 +737,9 @@ function showIssues(h) {
       if (i.bodies && i.bodies.length) facts.push("bodies: " + i.bodies.join(" / "));
       if (i.axes && Object.keys(i.axes).length)
         facts.push("machine " + Object.entries(i.axes).map(([a, v]) => `${a}${len(v)}`).join(" "));
-      if (Array.isArray(i.positionWcs)) facts.push(`tool tip at work ${pt(i.positionWcs)}`);
+      if (i.positionKind === "contact" && i.contact && Array.isArray(i.contact.work))
+        facts.push(`contact at work ${pt(i.contact.work)}`);
+      else if (Array.isArray(i.positionWcs)) facts.push(`tool tip at work ${pt(i.positionWcs)}`);
       if (i.workOffset) facts.push(`${i.workOffset} ${pt(i.workOffsetValue)}`);
       if (i.tool) facts.push(`T${i.tool}` + (i.lengthOffset >= 0 ? ` H${i.lengthOffset}=${len(i.lengthOffsetValue)}` : " no H"));
       if (i.kind === "near_miss" && Number.isFinite(i.distance)) facts.push(`clearance ${lenU(i.distance)}`);
@@ -720,6 +794,7 @@ $("units").addEventListener("change", (e) => {
   if (!state.result) return;
   showSetup(state.result.header);
   showIssues(state.result.header);
+  programView.setAnnotations(annotationsOf(state.shownProgram));
   for (const li of $("issues").children) li.classList.toggle("issue-selected", Number(li.dataset.index) === state.selectedIssue);
   playback.seekTime(playback.time);
 });
@@ -808,6 +883,7 @@ function showFrame({ time, total, playing, motion }) {
       partial: s.partial,
       tool: s.tool,
       toolDiameter: state.toolDiameters.get(tool || (motion >= 0 ? arrayOf(r, "motion/tool", Int32Array)[motion] : 0)) || 0,
+      machinePathCount: machinePathsUntil(state.machinePaths, time),
     });
     if (h.machine && h.machine.drawn) {
       renderer.setPose({
@@ -837,6 +913,19 @@ function showFrame({ time, total, playing, motion }) {
       `F ${feedText(feed, state.units)}`,
       `S ${rpm > 0 && flags & 8 ? rpm.toFixed(0) : "off"}`,
     );
+    const hreg = arrayOf(r, "motion/hRegister", Int32Array);
+    if (hreg.length > motion) parts.push(flags & 32 ? `G43 H${hreg[motion]}` : "G49");
+    if (flags & 16) {
+      const mto = arrayOf(r, "motion/machineTo");
+      parts.push(`G53 machine ${axesText(Array.from(mto.subarray(3 * motion, 3 * motion + 3)))}`);
+    }
+    const shift = arrayOf(r, "motion/localShift");
+    if (shift.length >= 3 * motion + 3) {
+      const s3 = Array.from(shift.subarray(3 * motion, 3 * motion + 3));
+      if (s3.some((v) => v !== 0)) parts.push(`shift ${axesText(s3)}`);
+    }
+    const oc = offsetChangeBefore(motion);
+    if (oc) parts.push(`last offset change: ${oc.program ? oc.program + " " : ""}line ${oc.line} ${offsetChangeText(oc)}`);
   }
   const w = s.toolWcs;
   if (w) parts.push(`work ${pt(w)}`);

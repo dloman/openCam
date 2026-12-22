@@ -39,7 +39,8 @@ async function main() {
     await imp("result_model.js");
   const units = await imp("units.js");
   const { buildPath, stateAt } = await imp("path_model.js");
-  const { createTimeline, sampleTimeline, linkOffsets, jointMap } = await imp("machine_model.js");
+  const { createTimeline, sampleTimeline, linkOffsets, jointMap, createMachinePaths, machinePathsUntil, MachinePathKind } =
+    await imp("machine_model.js");
   const { createPlayback } = await imp("playback.js");
   // The exact call sequence of app/web/worker.js (C API version 3, pointer arrays for subprograms,
   // blob copied out of the wasm heap).
@@ -120,7 +121,8 @@ async function main() {
     assert.deepEqual(h.stockSnapshots.map((s) => s.reason), ["initial", "end of program"]);
     assert.ok(h.stockSnapshots.every((s) => meshOf(r, s.mesh)));
     assert.equal(h.toolChanges.length, 1);
-    assert.ok(h.timing.totalSeconds > 0 && h.timing.toolChangeSecondsIsPlaceholder === true);
+    // The test machine file gives "timing": the tool-change time is its value, not a placeholder.
+    assert.ok(h.timing.totalSeconds > 0 && h.timing.toolChangeSecondsIsPlaceholder === false);
   });
 
   test("single block visits every block in order, back and forward", () => {
@@ -164,8 +166,11 @@ async function main() {
     assert.equal(c.severity, "error");
     assert.equal(c.line, 10); // G00 X-20.
     assert.deepEqual(c.bodies, ["flutes", "fixed jaw"]);
-    assert.deepEqual(round3(c.positionWcs), [-35.01, -10, -8]);
-    assert.ok(c.position.every(Number.isFinite));
+    // Revision 2: the marker sits at V4's contact point on the jaw (face X-30), not at the tool tip.
+    assert.equal(c.positionKind, "contact");
+    assert.deepEqual(round3(c.positionWcs), [-30, -10, -8]);
+    assert.deepEqual(round3(c.contact.work), [-30, -10, -8]);
+    assert.ok(c.position.every(Number.isFinite) && c.movingPosition.every(Number.isFinite));
     const p = buildPath(r);
     assert.ok(c.time > p.motionStart[c.motion] && c.time < p.motionEnd[c.motion]);
     // The machine pose at that time is the contact position from the engine.
@@ -271,16 +276,19 @@ async function main() {
 
   // ---- Revision 1: cycle time, retime, setup panel, notes, progress, units ----
 
-  test("api revision 1 and the V8 cycle time drive the playback clock", () => {
-    assert.equal(mod._hsim_api_revision(), 1);
+  test("api revision 2 and the V8 cycle time drive the playback clock", () => {
+    assert.equal(mod._hsim_api_revision(), 2);
     const r = run(contour);
     const h = r.header;
-    assert.equal(h.apiRevision, 1);
+    assert.equal(h.apiRevision, 2);
     assert.equal(h.cycleTime.available, true);
     assert.equal(h.timing.v8, true);
     const b = h.cycleTime.breakdown;
     assert.ok(Math.abs(b.cutting + b.rapid + b.toolChange + b.dwell + b.other - h.cycleTime.totalSeconds) < 1e-9);
-    assert.ok(h.cycleTime.stubsUsed.some((x) => x.field === "tool_change_seconds" && x.value === 4.2));
+    // The machine file's timing is read (not stubs); the settings it has no keys for are listed.
+    assert.ok(!h.cycleTime.stubsUsed.some((x) => x.field === "tool_change_seconds"));
+    assert.ok(h.cycleTime.stubsUsed.some((x) => x.field === "setting_85_max_corner_rounding"));
+    assert.equal(h.cycleTime.breakdown.toolChange, 4.2);
     assert.deepEqual(h.cycleTime.perTool.map((t) => t.tool), [1]);
     const p = buildPath(r);
     assert.ok(Math.abs(p.total - h.cycleTime.totalSeconds) < 1e-9);
@@ -332,6 +340,57 @@ async function main() {
     const p = buildPath(next);
     assert.ok(c1.time > c0.time); // rapids at 5 %: later
     assert.ok(c1.time >= p.motionStart[c1.motion] - 1e-9 && c1.time <= p.motionEnd[c1.motion] + 1e-9);
+  });
+
+  // ---- Revision 2: V4's swept paths, ghost paths, offset changes, G53 ----
+
+  const machinePathsProgram =
+    "T1 M06\nG00 G90 G54 X50. Y30. S5000 M03\nG43 H01 Z25.\nG00 X60. Y40. Z30.\nG52 X10.\nG00 X50. Y30.\n" +
+    "G52 X0.\nG53 G49 Z0.\nT2 M06\nM30\n";
+
+  test("machine timeline and ghost paths are V4's swept paths", () => {
+    const r = run(machinePathsProgram);
+    const h = r.header;
+    assert.equal(h.motionCount, 5);
+    assert.equal(h.simulatedMotions, 5);
+    const tl = createTimeline(r);
+    const p = buildPath(r);
+    // End of motion 2: machine X 60 - 350, Y 40 - 200, Z 30 - 400 + 95.
+    assert.deepEqual(round3(sampleTimeline(tl, p.motionEnd[2]).joints), [-290, -160, -275]);
+    // G53 G49 Z0.: timeline kind 6 ends at machine Z 0.
+    const s = sampleTimeline(tl, p.motionEnd[4]);
+    assert.equal(s.joints[2], 0);
+    assert.ok(Array.from(tl.kind).includes(6));
+    const mp = createMachinePaths(r);
+    assert.ok(mp.count > 0);
+    const kinds = Array.from(mp.kind);
+    assert.ok(kinds.includes(MachinePathKind.ALTERNATE) && kinds.includes(MachinePathKind.MACHINE_COORDINATES));
+    // Drawn as a prefix in time: none before motion 2 starts, all at the end.
+    assert.equal(machinePathsUntil(mp, p.motionStart[2] - 1e-6), 0);
+    assert.equal(machinePathsUntil(mp, p.total), mp.count);
+    // Malformed arrays are not drawn (display fails closed).
+    const broken = { header: r.header, arrays: new Map(r.arrays) };
+    broken.arrays.set("machinePath/kind", new Uint8Array(1));
+    assert.equal(createMachinePaths(broken).count, 0);
+    // Offset changes and G53 data for the program view and the readout.
+    assert.deepEqual(h.offsetChanges.map((c) => [c.kind, c.line, c.target, c.motionIndex]), [
+      ["local_shift", 5, "G52", 3],
+      ["local_shift", 7, "G52", 4],
+    ]);
+    assert.deepEqual(h.offsetChanges[0].xyz, [10, 0, 0]);
+    const flags = arrayOf(r, "motion/flags", Uint8Array);
+    const mto = arrayOf(r, "motion/machineTo");
+    assert.ok(flags[4] & 16 && !(flags[3] & 16));
+    assert.equal(mto[14], 0);
+    assert.ok(Number.isNaN(mto[12]));
+    assert.equal(arrayOf(r, "motion/localShift")[9], 10);
+    assert.deepEqual(Array.from(arrayOf(r, "motion/hRegister", Int32Array)), [-1, 1, 1, 1, -1]);
+    // Retime keeps the ghost times sorted and mapped.
+    const x = callHsimRetime(mod, 25, 100);
+    const next = applyRetime(r, decodeResult(JSON.parse(x.json), x.data));
+    const t0 = arrayOf(next, "machinePath/t0", Float64Array);
+    for (let k = 1; k < t0.length; ++k) assert.ok(t0[k] >= t0[k - 1]);
+    assert.equal(createMachinePaths(next).count, mp.count);
   });
 
   test("timeMap: linear inside motions, shifted across gaps, monotone", () => {

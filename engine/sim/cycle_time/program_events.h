@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 //
-// Package V8: program events for the cycle-time estimate that the interpreter's motions do not
-// carry (G04 dwells, M00, M01, M08, M03 <-> M04 reversal), and a one-call estimate of a program.
+// Package V8: program events for the cycle-time estimate that the motions do not carry, taken
+// from the interpreter's own event stream (InterpResult::events, V6), and a one-call estimate of
+// a program.
 //
-// Interim. The interpreter (V6) does not report these events yet, so this scans the main
-// program's text and places each event before the first main-program motion that comes after it
-// in the file. That is exact for programs that run top to bottom. With M97/M98/M99 jumps the
-// placement is approximate (each event counts once, at the first motion past its line) and a
-// warning says so; events inside M98 subprograms are not seen. Replace with interpreter events
-// when V6 emits them (requested in tasks/V8.md).
+// The interpreter reports every event in execution order with the number of motions before it,
+// subprograms (M97/M98) and loops included, so placement is exact. Mapping (V6 -> V8):
+//   kDwell (G04 P, and the hole-bottom dwell of G82/G89/G73/G76/G83) -> kDwell (P as written,
+//     decimal point or not; the machine's dwell P reading decides the seconds);
+//   kProgramStop (M00) -> kProgramStop; kOptionalStop (M01) -> kOptionalStop;
+//   kCoolant "M08" -> kCoolantOn (other coolant codes take no time here);
+//   kSpindleReverse (M03 <-> M04 while running, G84/G74 at the hole bottom and back at R) ->
+//     kSpindleReverse;
+//   kToolChange: not passed (V8 derives tool changes from the motions); kSpindleOrient,
+//     kToolLengthOffset, kNote: no time.
+// The interim text scan of the main program (scanProgramEvents) is gone: it missed events in
+// subprograms and placed events of jumping programs approximately.
 #pragma once
 
 #include <string>
@@ -23,23 +30,22 @@
 namespace cam::sim::cycle_time {
 
 struct EventScan {
-  std::vector<TimedEvent> events;      // sorted by beforeMotion
-  std::vector<std::string> warnings;
+  std::vector<TimedEvent> events;      // sorted by beforeMotion (execution order kept)
+  std::vector<std::string> warnings;   // events that could not be used (counted as zero)
 };
 
-// `program` is the main program text that produced `motions` with `options` (only
-// mainProgramName and blockDelete are read). Never fails: lines it cannot read are skipped (the
-// interpreter has already accepted the program).
-EventScan scanProgramEvents(std::string_view program, const std::vector<Motion>& motions,
-                            const InterpOptions& options);
+// Converts the interpreter's events (see the mapping above). Never fails: a dwell without a
+// readable P is left out with a warning.
+EventScan eventsFromInterpreter(const InterpResult& interp);
 
 struct ProgramEstimate {
   InterpResult interp;
-  CycleTimeEstimate estimate;          // scan warnings are appended to estimate.notes
+  CycleTimeEstimate estimate;          // conversion warnings are appended to estimate.notes
 };
 
-// interpret() + scanProgramEvents() + estimateCycleTime(). Scanned events are merged with
-// inputs.events (scanned first at equal indices). Interpreter errors are returned unchanged.
+// interpret() + eventsFromInterpreter() + estimateCycleTime(). Interpreter events are merged
+// with inputs.events (interpreter events first at equal indices). Interpreter errors are
+// returned unchanged.
 Result<ProgramEstimate> estimateProgram(std::string_view program, const InterpOptions& options,
                                         const CycleTimeModel& model,
                                         const CycleTimeInputs& inputs = {});

@@ -56,6 +56,9 @@ class CutterComp {
   Status add(const Motion& programmed, std::vector<Motion>& out);
   // The G40 block's programmed motion (G0/G1 with XY motion): flushes everything and ends comp.
   Status cancel(const Motion& programmed, std::vector<Motion>& out);
+  // True when the last error of start/add/cancel was the control's interference alarm (offset
+  // path running backwards on a block, or offset elements not meeting at an inside corner).
+  bool lastErrorWasInterference() const { return interference_; }
 
  private:
   struct Element {
@@ -73,6 +76,7 @@ class CutterComp {
   std::optional<Element> pending_;   // last XY element, end point not yet resolved
   Vec3 tool_{};                      // current tool-centre position (end of what was emitted)
   std::vector<Motion> held_;         // Z-only moves after pending_
+  bool interference_ = false;        // see lastErrorWasInterference()
 };
 
 }  // namespace cam::sim::detail

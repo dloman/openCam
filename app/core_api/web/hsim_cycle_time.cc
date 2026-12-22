@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "app/core_api/web/json_write.h"
+#include "engine/sim/cycle_time/program_events.h"
 
 namespace cam::hsim {
 namespace {
@@ -43,53 +44,15 @@ CycleTimeSetup prepareCycleTime(const sim::setup::Setup& setup, const sim::Inter
   s.inputs.machineFrame = ct::machineFrameFromJob(setup.job);
   s.inputs.initialTool = 0;   // spindle tool at cycle start: unknown / none
 
-  // Events from the interpreter (V6), in execution order. motionIndex = motions before the event.
-  const std::vector<sim::Motion>& motions = interp.motions;
-  std::vector<ct::TimedEvent> events;
-  bool dwellWithoutP = false;
-  for (const sim::InterpEvent& e : interp.events) {
-    ct::TimedEvent t;
-    t.beforeMotion = std::min(e.motionIndex, motions.size());
-    t.line = e.line;
-    t.program = e.program;
-    switch (e.kind) {
-      case sim::EventKind::kDwell:
-        if (!std::isfinite(e.dwellP) || e.dwellP < 0) {
-          dwellWithoutP = true;
-          continue;
-        }
-        t.kind = ct::EventKind::kDwell;
-        t.dwellP = e.dwellP;
-        t.dwellPHasDecimal = e.dwellPHasDecimal;
-        break;
-      case sim::EventKind::kProgramStop: t.kind = ct::EventKind::kProgramStop; break;
-      case sim::EventKind::kOptionalStop: t.kind = ct::EventKind::kOptionalStop; break;
-      case sim::EventKind::kCoolant:
-        if (e.text != "M08") continue;
-        t.kind = ct::EventKind::kCoolantOn;
-        break;
-      default:
-        continue;   // tool changes are derived from the motions; orient and notes take no time here
-    }
-    events.push_back(std::move(t));
-  }
-  // Spindle reversal (M03 <-> M04 while running) between two motions.
-  for (std::size_t i = 1; i < motions.size(); ++i) {
-    const sim::Motion& a = motions[i - 1];
-    const sim::Motion& b = motions[i];
-    if (a.spindleOn && b.spindleOn && a.tool == b.tool && a.spindleDirection * b.spindleDirection < 0) {
-      ct::TimedEvent t;
-      t.kind = ct::EventKind::kSpindleReverse;
-      t.beforeMotion = i;
-      t.line = b.line;
-      t.program = b.program;
-      events.push_back(std::move(t));
-    }
-  }
-  std::stable_sort(events.begin(), events.end(),
-                   [](const ct::TimedEvent& x, const ct::TimedEvent& y) { return x.beforeMotion < y.beforeMotion; });
-  s.inputs.events = std::move(events);
-  if (dwellWithoutP) s.notes.push_back("a dwell without a readable P word is counted as zero seconds");
+  // Events from the interpreter (V6), in execution order, subprograms included: dwells (G04 and
+  // the G82/G89 hole-bottom dwell), M00, M01, M08, spindle reversals (M03 <-> M04 while running,
+  // G84/G74 at the hole bottom and back at R). V8 derives tool changes and spindle start/stop.
+  ct::EventScan scan = ct::eventsFromInterpreter(interp);
+  s.inputs.events = std::move(scan.events);
+  s.notes.insert(s.notes.end(), scan.warnings.begin(), scan.warnings.end());
+  if (s.model.settingsAreStubs)
+    s.notes.push_back("Settings 10, 44, 57 and 85 are not in the machine file: the shop values are assumed "
+                      "(listed as stubs where the estimate uses them)");
   return s;
 }
 

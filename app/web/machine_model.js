@@ -9,7 +9,51 @@
 // Display only: what the machine is shown doing. Issues and the verdict come from the engine.
 import { arrayOf } from "./result_model.js";
 
-export const TimelineKind = Object.freeze({ RAPID: 0, FEED: 1, ARC: 2, HOME: 3, TOOL_CHANGE_MOVE: 4, TOOL_SWAP: 5 });
+export const TimelineKind = Object.freeze({
+  RAPID: 0,
+  FEED: 1,
+  ARC: 2,
+  HOME: 3,
+  TOOL_CHANGE_MOVE: 4,
+  TOOL_SWAP: 5,
+  MACHINE_COORDINATES: 6, // G53 (revision 2)
+});
+
+// Kinds of machine-path segments ("machinePath/kind", revision 2).
+export const MachinePathKind = Object.freeze({ HOME: 0, MACHINE_COORDINATES: 1, TOOL_CHANGE_MOVE: 2, ALTERNATE: 3 });
+
+// V4's swept paths the backplot cannot show (G28, G53, M06 moves) and the alternates it swept
+// for the same moves (dog-leg rapids, G28 Z first): tool-tip segments in the workpiece frame,
+// sorted by t0 (the time from which each is drawn). count 0 when the result has none or the
+// arrays do not agree (fail closed for the display: nothing drawn).
+export function createMachinePaths(result) {
+  const t0 = arrayOf(result, "machinePath/t0", Float64Array);
+  const mp = {
+    positions: arrayOf(result, "machinePath/positions"),
+    t0,
+    motion: arrayOf(result, "machinePath/motion", Int32Array),
+    kind: arrayOf(result, "machinePath/kind", Uint8Array),
+    count: t0.length,
+  };
+  let sorted = true;
+  for (let i = 1; i < t0.length && sorted; ++i) sorted = t0[i] >= t0[i - 1];
+  if (!sorted || mp.positions.length !== 6 * mp.count || mp.motion.length !== mp.count || mp.kind.length !== mp.count)
+    mp.count = 0;
+  return mp;
+}
+
+// Number of machine-path segments to draw at time t (those with t0 <= t).
+export function machinePathsUntil(mp, t) {
+  if (!mp || mp.count === 0) return 0;
+  let lo = 0;
+  let hi = mp.count;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (mp.t0[mid] <= t + 1e-9) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
 
 export function createTimeline(result) {
   const t0 = arrayOf(result, "timeline/t0", Float64Array);
