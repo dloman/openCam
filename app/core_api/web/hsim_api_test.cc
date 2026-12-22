@@ -512,28 +512,30 @@ CAM_TEST(HsimApi, SetupPanelDataForAMmJob) {
 }
 
 CAM_TEST(HsimApi, SetupPanelDataForTheShopInchTemplate) {
-  // The shop template (inch job, table setter, every value a placeholder) on the shop machine.
+  // The shop template (inch job, Haimer reference tool, every value a placeholder) on the shop machine.
   const std::string out = run(shopMachine(), file("fixtures/hsim/jobs/shop_template.job.json"),
                               file("fixtures/gcode/haas_simple_contour.nc"));
   CAM_EXPECT(has(out, "\"status\":\"cannot verify\""));
   CAM_EXPECT(has(out, "\"controlUnits\":\"inch\""));
-  // setter_top_z -21 in = -533.4 mm; tolerance 0.002 in = 0.0508 mm (converted at load).
-  CAM_EXPECT(has(out, "\"lengthReference\":{\"kind\":\"table_setter\",\"setterTopZ\":-533.4,\"offset\":-533.4}"));
+  // Haimer length 6 in = 152.4 mm, S = -152.4; tolerance 0.002 in = 0.0508 mm (converted at load).
+  CAM_EXPECT(has(out, "\"lengthReference\":{\"kind\":\"reference_tool\",\"referenceTool\":1,\"referenceGaugeLength\":"));
+  CAM_EXPECT_NEAR(numberAfter(out, "\"referenceGaugeLength\":"), 152.4, 1e-9);
+  CAM_EXPECT_NEAR(numberAfter(out, "\"offset\":", out.find("\"lengthReference\":")), -152.4, 1e-9);
   CAM_EXPECT_NEAR(numberAfter(out, "\"lengthCheckTolerance\":"), 0.0508, 1e-12);
   CAM_EXPECT(has(out, "\"jobPlaceholders\":[{\"field\":\"g52_at_start\",\"note\":"));
-  CAM_EXPECT(has(out, "{\"field\":\"tool_length_reference.setter_top_z\",\"note\":\"machine Z of the tool setter top"));
+  CAM_EXPECT(has(out, "{\"field\":\"tool_length_reference.gauge_length\",\"note\":\"T1 Haimer length"));
   CAM_EXPECT(has(out, "{\"field\":\"length_check_tolerance\",\"note\":"));
   CAM_EXPECT(has(out, "\"machinePlaceholders\":[{\"field\":"));
-  // T1: H1 = -17 in = -431.8 mm; implied H - S = 101.6 mm = 4.0 in = the gauge length.
-  const auto t1 = out.find("\"toolTable\":[{\"number\":1,");
-  CAM_ASSERT(t1 != std::string::npos);
-  CAM_EXPECT_NEAR(numberAfter(out, "\"hTotal\":", t1), -431.8, 1e-9);
-  CAM_EXPECT_NEAR(numberAfter(out, "\"impliedLength\":", t1), 101.6, 1e-9);
-  CAM_EXPECT_NEAR(numberAfter(out, "\"gaugeLength\":", t1), 101.6, 1e-9);
-  CAM_EXPECT(has(out.substr(t1, out.find('}', t1) - t1 + 1), "\"lengthMismatch\":false}"));
-  const auto t2 = out.find("{\"number\":2,", t1);
+  // T2: H2 = -2 in = -50.8 mm; implied H - S = 101.6 mm = 4.0 in = the gauge length.
+  const auto t2 = out.find("{\"number\":2,");
   CAM_ASSERT(t2 != std::string::npos);
-  CAM_EXPECT_NEAR(numberAfter(out, "\"impliedLength\":", t2), 114.3, 1e-9);
+  CAM_EXPECT_NEAR(numberAfter(out, "\"hTotal\":", t2), -50.8, 1e-9);
+  CAM_EXPECT_NEAR(numberAfter(out, "\"impliedLength\":", t2), 101.6, 1e-9);
+  CAM_EXPECT_NEAR(numberAfter(out, "\"gaugeLength\":", t2), 101.6, 1e-9);
+  CAM_EXPECT(has(out.substr(t2, out.find('}', t2) - t2 + 1), "\"lengthMismatch\":false}"));
+  const auto t3 = out.find("{\"number\":3,", t2);
+  CAM_ASSERT(t3 != std::string::npos);
+  CAM_EXPECT_NEAR(numberAfter(out, "\"impliedLength\":", t3), 114.3, 1e-9);
 }
 
 CAM_TEST(HsimApi, ToolTableFlagsALengthMismatch) {

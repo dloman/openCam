@@ -269,9 +269,16 @@ std::string writeJobFile(const JobFile& j) {
   o += j.subprograms.empty() ? "],\n" : "\n  ],\n";
   const ToolLengthReference& t = j.toolLengthReference;
   o += "  \"tool_length_reference\": ";
-  o += t.kind == ToolLengthReferenceKind::kTableSetter
-           ? "{\"kind\": \"table_setter\", \"setter_top_z\": " + number(t.setterTopZ) + "},\n"
-           : std::string("{\"kind\": \"tool_length\"},\n");
+  switch (t.kind) {
+    case ToolLengthReferenceKind::kTableSetter:
+      o += "{\"kind\": \"table_setter\", \"setter_top_z\": " + number(t.setterTopZ) + "},\n";
+      break;
+    case ToolLengthReferenceKind::kReferenceTool:
+      o += "{\"kind\": \"reference_tool\", \"tool\": " + std::to_string(t.referenceTool) +
+           ", \"gauge_length\": " + number(t.referenceGaugeLength) + "},\n";
+      break;
+    case ToolLengthReferenceKind::kToolLength: o += "{\"kind\": \"tool_length\"},\n"; break;
+  }
   o += "  \"length_check_tolerance\": " + number(j.lengthCheckTolerance) + ",\n";
   o += "  \"g52_at_start\": " + (j.g52AtStart ? vec(*j.g52AtStart) : std::string("\"unset\"")) + ",\n";
   o += placeholdersText(j.placeholders);

@@ -428,15 +428,16 @@ async function main() {
     const s = r.header.setup;
     assert.equal(r.header.status, "cannot verify");
     assert.equal(s.controlUnits, "inch");
-    assert.equal(s.lengthReference.kind, "table_setter");
-    assert.ok(Math.abs(s.lengthReference.setterTopZ + 533.4) < 1e-9);
+    assert.equal(s.lengthReference.kind, "reference_tool");
+    assert.equal(s.lengthReference.referenceTool, 1);
+    assert.ok(Math.abs(s.lengthReference.referenceGaugeLength - 152.4) < 1e-9);
     assert.ok(s.jobPlaceholders.length >= 10);
     assert.ok(s.machinePlaceholders.length > 0);
-    const t1 = s.toolTable.find((t) => t.number === 1);
-    assert.equal(t1.lengthMismatch, false);
+    const t2 = s.toolTable.find((t) => t.number === 2);
+    assert.equal(t2.lengthMismatch, false);
     // Shown in inch as the control shows them.
-    assert.equal(units.lengthText(s.lengthReference.setterTopZ, "inch"), "-21.0000");
-    assert.equal(units.lengthText(t1.impliedLength, "inch"), "4.0000");
+    assert.equal(units.lengthText(s.lengthReference.referenceGaugeLength, "inch"), "6.0000");
+    assert.equal(units.lengthText(t2.impliedLength, "inch"), "4.0000");
     assert.equal(units.lengthText(s.lengthCheckTolerance, "inch"), "0.0020");
     assert.equal(units.jobUnitsOf(read("fixtures/hsim/jobs/shop_template.job.json")), "inch");
     assert.equal(units.defaultSystem(units.jobUnitsOf(viseJob), "mm"), "mm");

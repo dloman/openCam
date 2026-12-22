@@ -310,6 +310,34 @@ CAM_TEST(MachineSimFake, WrongHIsAToolLengthMismatchOnTheG43Line) {
   CAM_EXPECT(w.status != RunStatus::kVerified);
 }
 
+// The shop's reference-tool scheme (Haimer T9, H = L - Lref, G54 Z with the Haimer on the part)
+// is the same physical setup as viseSetup: same contacts at the same machine Z.
+CAM_TEST(MachineSimFake, ReferenceToolPlacesPartZeroLikeToolLength) {
+  const double L = 150.0;
+  auto ref = viseSetup();
+  ref.job.toolLengthReference = {setup::ToolLengthReferenceKind::kReferenceTool, 0.0, 9, L};
+  ref.job.workOffsets[0].value.z = -400.0 + L;
+  for (auto& [n, r] : ref.job.lengthOffsets) r.geometry -= L;
+  ref.job.lengthCheckTolerance = 0.01;
+  const std::vector<std::string> peck = {"T3 M06", "G00 G90 G54 X120. Y30. S2000 M03", "G43 H03 Z25. M08",
+                                         "G83 Z-45. R2. Q5. F150.", "G80", "G00 Z25.", "M30"};
+  const auto base = run(peck);
+  const auto r = run(peck, {}, ref);
+  const Issue* a = findIssue(base, IssueKind::kFixtureContact, 7);
+  const Issue* b = findIssue(r, IssueKind::kFixtureContact, 7);
+  CAM_ASSERT(a != nullptr && b != nullptr);
+  CAM_EXPECT(a->bodies == b->bodies);
+  CAM_EXPECT_NEAR(b->axes[2].value, a->axes[2].value, 1e-9);
+  CAM_EXPECT(findIssue(r, IssueKind::kToolLengthMismatch, 6) == nullptr);
+  // H1 touched off 3 mm short: caught on the G43 line, with the reference length in the message.
+  ref.job.lengthOffsets[1].geometry -= 3.0;
+  const auto w = run({"T1 M06", "G00 G90 G54 X50. Y30. S8000 M03", "G43 H01 Z25. M08", "Z50.", "M30"}, {}, ref);
+  const Issue* is = findIssue(w, IssueKind::kToolLengthMismatch, 6);
+  CAM_ASSERT(is != nullptr);
+  CAM_EXPECT(is->message.find("plus reference tool length 150") != std::string::npos);
+  CAM_EXPECT(w.status != RunStatus::kVerified);
+}
+
 CAM_TEST(MachineSimFake, JobPlaceholderCannotVerify) {
   auto s = viseSetup();
   s.job.placeholders.push_back({"work_offsets.G54", "not read off the control"});

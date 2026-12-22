@@ -256,6 +256,11 @@ void writeSetupPanel(std::string& o, const su::Setup& setup) {
     str(o, "table_setter");
     o += ",\"setterTopZ\":";
     num(o, job.toolLengthReference.setterTopZ);
+  } else if (job.toolLengthReference.kind == su::ToolLengthReferenceKind::kReferenceTool) {
+    str(o, "reference_tool");
+    o += ",\"referenceTool\":" + std::to_string(job.toolLengthReference.referenceTool);
+    o += ",\"referenceGaugeLength\":";
+    num(o, job.toolLengthReference.referenceGaugeLength);
   } else {
     str(o, "tool_length");
   }

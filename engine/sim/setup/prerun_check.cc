@@ -348,7 +348,33 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
   // for "tool_length"), H - S must equal L. A difference is exactly how far the real tip is off
   // from where the program expects it (a wrong H, a wrong tool in the pocket, or a wrong S).
   // Reported once per (H, spindle tool) pair, on its first line.
-  const double s0 = job.toolLengthReference.offset();
+  const ToolLengthReference& lref = job.toolLengthReference;
+  const double s0 = lref.offset();
+  // "minus setter top Z -305" / "plus reference length 150": how H becomes a tool length.
+  const std::string sTerm =
+      lref.kind == ToolLengthReferenceKind::kTableSetter     ? " minus setter top Z " + fmt(s0)
+      : lref.kind == ToolLengthReferenceKind::kReferenceTool ? " plus reference tool T" + std::to_string(lref.referenceTool) +
+                                                                   " length " + fmt(-s0)
+                                                             : std::string();
+  // Reference tool: every H is measured from it, so its own H must read 0 (geometry + wear), and
+  // if the job describes it as a tool its gauge length must be the reference length. Either
+  // mismatch moves every tool by the same amount.
+  if (lref.kind == ToolLengthReferenceKind::kReferenceTool) {
+    const int rt = lref.referenceTool;
+    auto it = job.lengthOffsets.find(rt);
+    if (it != job.lengthOffsets.end() && !(std::fabs(it->second.total()) <= job.lengthCheckTolerance))
+      add(Severity::kError, IssueKind::kToolLengthMismatch,
+          reg('H', rt) + " " + fmt(it->second.total()) + ": T" + std::to_string(rt) +
+              " is the reference tool, so its H must be 0 (tolerance " + fmt(job.lengthCheckTolerance) +
+              " mm); every other H is measured from it, so every tool would be off by this much");
+    const Tool* t = findTool(job, rt);
+    if (t && t->assembly.gaugeLength > 0.0 &&
+        !(std::fabs(t->assembly.gaugeLength - lref.referenceGaugeLength) <= job.lengthCheckTolerance))
+      add(Severity::kError, IssueKind::kToolLengthMismatch,
+          "T" + std::to_string(rt) + " (" + t->id.value + ") has gauge length " + fmt(t->assembly.gaugeLength) +
+              " mm, but tool_length_reference gives the reference tool length " + fmt(lref.referenceGaugeLength) +
+              " mm");
+  }
   std::set<std::pair<int, int>> lengthChecked;
   for (const WordUse& h : usage.lengthOffsets) {
     if (!lengthChecked.insert({h.value, h.activeTool}).second) continue;
@@ -366,8 +392,7 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
     if (!(std::fabs(implied - real) <= job.lengthCheckTolerance))
       addAt(Severity::kError, IssueKind::kToolLengthMismatch, h.program, h.line,
             reg('H', h.value) + " " + fmt(it->second.total()) +
-                (s0 != 0.0 ? " minus setter top Z " + fmt(s0) : std::string()) + " gives tool length " + fmt(implied) +
-                " mm, but T" + std::to_string(t->number) + " (" + t->id.value + ") has gauge length " + fmt(real) +
+                sTerm + " gives tool length " + fmt(implied) + " mm, but T" + std::to_string(t->number) + " (" + t->id.value + ") has gauge length " + fmt(real) +
                 " mm (difference " + fmt(implied - real) + " mm, tolerance " + fmt(job.lengthCheckTolerance) +
                 " mm): the real tool tip would be " + fmt(std::fabs(implied - real)) + " mm " +
                 (implied > real ? "above" : "below") + " where the program expects it");

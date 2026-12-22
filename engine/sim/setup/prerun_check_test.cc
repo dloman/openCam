@@ -283,6 +283,49 @@ CAM_TEST(PrerunCheck, ToolLengthCheckWithTableSetter) {
   EXPECT_ISSUE(check(s, "G43 H1 Z10.\n"), IssueKind::kToolLengthMismatch, Severity::kCannotVerify, 1);
 }
 
+// Fault injection for the shop's reference-tool scheme: T9 (the Haimer, dial at zero-zero,
+// Lref = 150 mm) has H9 = 0; every other H = L - Lref (touched off on the setter by macro); G54 Z
+// is the machine Z with the Haimer on the part, so part zero is at G54.z - Lref.
+CAM_TEST(PrerunCheck, ToolLengthCheckWithReferenceTool) {
+  const double L = 150.0;
+  Setup s = viseBasicSetup();
+  s.job.toolLengthReference = {ToolLengthReferenceKind::kReferenceTool, 0.0, 9, L};
+  s.job.workOffsets[0].value.z = -400.0 + L;  // same part zero as the tool_length job
+  for (auto& [n, r] : s.job.lengthOffsets) r.geometry -= L;  // H = L - Lref
+  s.job.lengthOffsets[9] = {0.0, 0.0};                       // the reference tool itself
+  EXPECT_NO_ISSUES(check(s, kClean));
+
+  // T2 touched off 2 mm wrong.
+  Setup bad = s;
+  bad.job.lengthOffsets[2].geometry -= 2.0;
+  const auto issues = check(bad, kClean);
+  EXPECT_ISSUE(issues, IssueKind::kToolLengthMismatch, Severity::kError, 14);
+  CAM_EXPECT(issues.size() == 1);
+  CAM_EXPECT(issues[0].message.find("plus reference tool T9 length 150") != std::string::npos);
+  CAM_EXPECT(issues[0].message.find("2 mm below") != std::string::npos);
+
+  // The reference tool's own H not zero: reported once, as a setup issue.
+  Setup refOff = s;
+  refOff.job.lengthOffsets[9].wear = 0.3;
+  const auto r2 = check(refOff, kClean);
+  EXPECT_ISSUE(r2, IssueKind::kToolLengthMismatch, Severity::kError, 0);
+  CAM_EXPECT(r2[0].message.find("reference tool, so its H must be 0") != std::string::npos);
+
+  // The same H values read as plain tool lengths (scheme forgotten) are all wrong.
+  Setup forgot = s;
+  forgot.job.toolLengthReference = {};
+  int mismatches = 0;
+  for (const Issue& i : check(forgot, kClean)) mismatches += i.kind == IssueKind::kToolLengthMismatch;
+  CAM_EXPECT(mismatches == 2);
+
+  // A wrong reference length shows up on every tool.
+  Setup wrongL = s;
+  wrongL.job.toolLengthReference.referenceGaugeLength = L + 1.0;
+  mismatches = 0;
+  for (const Issue& i : check(wrongL, kClean)) mismatches += i.kind == IssueKind::kToolLengthMismatch;
+  CAM_EXPECT(mismatches == 2);
+}
+
 CAM_TEST(PrerunCheck, JobPlaceholdersCannotVerify) {
   Setup s = viseBasicSetup();
   s.job.placeholders = {{"work_offsets.G54", "not read off the control yet"}};
@@ -297,8 +340,8 @@ CAM_TEST(PrerunCheck, ShopTemplateIsCannotVerifyOnly) {
   CAM_ASSERT(machine.ok() && job.ok());
   Setup s{machine.value(), job.value()};
   const char* program =
-      "%\nO1000\nG20 G90 G17 G40 G49 G80\nT1 M06\nG00 G54 X0. Y0. S5000 M03\nG43 H01 Z1.\nG01 Z-0.1 F10.\n"
-      "G41 D01 X1. F20.\nG40 X0.\nG00 Z1.\nT2 M06\nG43 H02 Z1.\nG81 Z-0.5 R0.1 F5.\nG80\nM30\n%\n";
+      "%\nO1000\nG20 G90 G17 G40 G49 G80\nT2 M06\nG00 G54 X0. Y0. S5000 M03\nG43 H02 Z1.\nG01 Z-0.1 F10.\n"
+      "G41 D02 X1. F20.\nG40 X0.\nG00 Z1.\nT3 M06\nG43 H03 Z1.\nG81 Z-0.5 R0.1 F5.\nG80\nM30\n%\n";
   const auto issues = check(s, program);
   std::size_t jobPlaceholders = 0;
   for (const Issue& i : issues) {

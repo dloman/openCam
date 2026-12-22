@@ -200,18 +200,36 @@ struct FixtureSpec {
 };
 
 // How the shop measured the H values (decides where part zero is; see machine_sim.h).
-//   kToolLength   H is the tool's gauge-line-to-tip length (S = 0).
-//   kTableSetter  H is the machine Z reading with the tool tip on a tool setter mounted on the
-//                 table: H = S + L, where S = setterTopZ is the machine Z (spindle gauge-point
-//                 frame) of the setter top, and L the tool's real gauge length. G54 Z is then
-//                 measured from the setter top, so part zero sits at machine Z = G54.z + S.
-enum class ToolLengthReferenceKind { kToolLength, kTableSetter };
+// In every kind H = S + L, where L is the tool's real gauge length and S is offset() below.
+//   kToolLength     H is the tool's gauge-line-to-tip length (S = 0).
+//   kTableSetter    H is the machine Z reading with the tool tip on a tool setter mounted on the
+//                   table: S = setterTopZ is the machine Z (spindle gauge-point frame) of the
+//                   setter top. G54 Z is then measured from the setter top, so part zero sits at
+//                   machine Z = G54.z + S.
+//   kReferenceTool  A reference tool (the shop's Haimer 3D taster, its dial at zero-zero) has
+//                   H = 0; every other tool is touched off on the table setter by a macro, so its
+//                   H is its length minus the reference tool's: H = L - Lref, S = -Lref with
+//                   Lref = referenceGaugeLength (gauge line to the Haimer ball, dial at zero-zero).
+//                   G54 Z is the machine Z with the reference tool resting on the part surface at
+//                   zero-zero, so part zero sits at machine Z = G54.z - Lref = G54.z + S. The
+//                   setter's height cancels out and is not needed. referenceTool is the T number
+//                   whose H register (H = T, Setting 15) must read 0.
+enum class ToolLengthReferenceKind { kToolLength, kTableSetter, kReferenceTool };
 
 struct ToolLengthReference {
   ToolLengthReferenceKind kind = ToolLengthReferenceKind::kToolLength;
-  double setterTopZ = 0.0;                   // mm, S; 0 for kToolLength
+  double setterTopZ = 0.0;                   // mm, S; kTableSetter only
+  int referenceTool = 0;                     // T number; kReferenceTool only
+  double referenceGaugeLength = 0.0;         // mm, Lref > 0; kReferenceTool only
   // S: the amount every H exceeds the real gauge length.
-  double offset() const { return kind == ToolLengthReferenceKind::kTableSetter ? setterTopZ : 0.0; }
+  double offset() const {
+    switch (kind) {
+      case ToolLengthReferenceKind::kTableSetter: return setterTopZ;
+      case ToolLengthReferenceKind::kReferenceTool: return -referenceGaugeLength;
+      case ToolLengthReferenceKind::kToolLength: break;
+    }
+    return 0.0;
+  }
 };
 
 struct SubprogramRef {

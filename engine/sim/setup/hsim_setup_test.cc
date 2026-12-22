@@ -462,6 +462,18 @@ CAM_TEST(HsimSetupErrors, JobFile) {
                    "tool_length_reference.setter_top_z: missing");
   EXPECT_JOB_ERROR(REPLACE(j, ref, R"("tool_length_reference": {"kind": "tool_length", "setter_top_z": -300},)"),
                    ErrorCode::kParse, "tool_length_reference.setter_top_z: unknown field");
+  EXPECT_JOB_ERROR(REPLACE(j, ref, R"("tool_length_reference": {"kind": "reference_tool", "gauge_length": 150},)"),
+                   ErrorCode::kParse, "tool_length_reference.tool: missing");
+  EXPECT_JOB_ERROR(REPLACE(j, ref, R"("tool_length_reference": {"kind": "reference_tool", "tool": 1},)"),
+                   ErrorCode::kParse, "tool_length_reference.gauge_length: missing");
+  EXPECT_JOB_ERROR(REPLACE(j, ref, R"("tool_length_reference": {"kind": "reference_tool", "tool": 1, "gauge_length": 0},)"),
+                   ErrorCode::kInvalidArgument, "tool_length_reference.gauge_length");
+  EXPECT_JOB_ERROR(REPLACE(j, ref, R"("tool_length_reference": {"kind": "reference_tool", "tool": 1000, "gauge_length": 150},)"),
+                   ErrorCode::kInvalidArgument, "tool_length_reference.tool");
+  EXPECT_JOB_ERROR(REPLACE(j, ref, R"("tool_length_reference": {"kind": "reference_tool", "tool": 1, "gauge_length": 150, "setter_top_z": -300},)"),
+                   ErrorCode::kParse, "tool_length_reference.setter_top_z: unknown field");
+  EXPECT_JOB_ERROR(REPLACE(j, ref, R"("tool_length_reference": {"kind": "table_setter", "setter_top_z": -300, "tool": 1},)"),
+                   ErrorCode::kParse, "tool_length_reference.tool: unknown field");
   EXPECT_JOB_ERROR(REPLACE(j, R"("length_check_tolerance": 0.05,)", R"("length_check_tolerance": 0,)"),
                    ErrorCode::kInvalidArgument, "length_check_tolerance: must be > 0");
   EXPECT_JOB_ERROR(REPLACE(j, R"("length_check_tolerance": 0.05,)", ""), ErrorCode::kParse,
@@ -770,6 +782,20 @@ CAM_TEST(HsimSetup, ToolLengthReferenceLoads) {
                        R"("tool_length_reference": {"kind": "table_setter", "setter_top_z": -305.5})"));
 }
 
+// The shop's scheme: T1 (Haimer at zero-zero) is the reference tool with H = 0; S = -Lref.
+CAM_TEST(HsimSetup, ReferenceToolLoads) {
+  const char* kRef = R"("tool_length_reference": {"kind": "reference_tool", "tool": 1, "gauge_length": 152.5})";
+  auto job = parseJobFile(REPLACE(jobText("vise_basic"), R"("tool_length_reference": {"kind": "tool_length"})", kRef));
+  if (!job.ok()) testing::reportFailure(__FILE__, __LINE__, job.error().message);
+  CAM_ASSERT(job.ok());
+  const ToolLengthReference& r = job.value().toolLengthReference;
+  CAM_EXPECT(r.kind == ToolLengthReferenceKind::kReferenceTool);
+  CAM_EXPECT(r.referenceTool == 1);
+  CAM_EXPECT(r.referenceGaugeLength == 152.5);
+  CAM_EXPECT(r.offset() == -152.5);
+  jobRoundTrip(REPLACE(jobText("vise_basic"), R"("tool_length_reference": {"kind": "tool_length"})", kRef));
+}
+
 CAM_TEST(HsimSetup, InchJobLoadsToItsMmTwin) {
   auto inch = parseJobFile(kInchJob);
   if (!inch.ok()) testing::reportFailure(__FILE__, __LINE__, inch.error().message);
@@ -812,14 +838,19 @@ CAM_TEST(HsimSetup, ShopTemplateLoads) {
   CAM_ASSERT(r.ok());
   const JobFile& j = r.value();
   CAM_EXPECT(j.machineId == "shop-haas-vmc");
-  CAM_EXPECT(j.toolLengthReference.kind == ToolLengthReferenceKind::kTableSetter);
-  CAM_EXPECT_NEAR(j.toolLengthReference.setterTopZ, -21.0 * 25.4, 1e-9);
-  CAM_EXPECT_NEAR(j.workOffsets[0].value.z, 3.0 * 25.4, 1e-9);
-  CAM_EXPECT_NEAR(j.lengthOffsets.at(1).total(), -17.0 * 25.4, 1e-9);
+  // The shop's scheme: T1 is the Haimer (reference tool, H1 = 0), H = L - Lref for the others.
+  CAM_EXPECT(j.toolLengthReference.kind == ToolLengthReferenceKind::kReferenceTool);
+  CAM_EXPECT(j.toolLengthReference.referenceTool == 1);
+  CAM_EXPECT_NEAR(j.toolLengthReference.referenceGaugeLength, 6.0 * 25.4, 1e-9);
+  CAM_EXPECT_NEAR(j.workOffsets[0].value.z, -12.0 * 25.4, 1e-9);
+  CAM_EXPECT(j.lengthOffsets.at(1).total() == 0.0);
+  CAM_EXPECT_NEAR(j.lengthOffsets.at(2).total(), -2.0 * 25.4, 1e-9);
   CAM_EXPECT_NEAR(j.tools[0].assembly.gaugeLength, 4.0 * 25.4, 1e-9);
+  CAM_EXPECT(j.tools[0].number == 2);
   // Every value to be copied off the control is marked.
-  for (const char* field : {"tool_length_reference.setter_top_z", "work_offsets.G54", "length_offsets.1",
-                            "length_offsets.2", "diameter_offsets.1", "diameter_offsets.2", "tool_library.tools[0]",
+  for (const char* field : {"tool_length_reference.gauge_length", "work_offsets.G54", "length_offsets.1",
+                            "length_offsets.2", "length_offsets.3", "diameter_offsets.2", "diameter_offsets.3",
+                            "tool_library.tools[0]",
                             "tool_library.tools[1]", "stock", "fixtures"}) {
     bool found = false;
     for (const Placeholder& p : j.placeholders) found = found || p.field == field;

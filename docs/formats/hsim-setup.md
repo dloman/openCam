@@ -254,7 +254,7 @@ sense (`subprograms: []`), but the key must be there.
 | `fixtures` | workholding, see below |
 | `subprograms` | `{"number", "path"}`: O numbers the program calls with M98 (1..99999, unique) and the file the caller loads for each |
 | `tool_length_reference` | how the H values were measured, see below. Required: hsim never assumes it |
-| `length_check_tolerance` | > 0, <= 10 mm: how far H minus S may differ from a tool's `gauge_length` (pre-run check `tool_length_mismatch`) |
+| `length_check_tolerance` | > 0, <= 10 mm: how far H minus S (S from `tool_length_reference`) may differ from a tool's `gauge_length` (pre-run check `tool_length_mismatch`) |
 | `g52_at_start` | `[x, y, z]` (mm, or inch in an inch job) or `"unset"`: the G52 shift in force on the control when the program starts. With Setting 33 HAAS a G52 shift survives power-up, RESET and M30, so a program inherits what the last one left; read it off the work offset page (usually `[0, 0, 0]`). `"unset"` makes every run "cannot verify" (`g52_at_start_unset`). A non-zero value is added to every work offset by the machine model; a program that then changes G52 or G92 is "cannot verify" at that block (the interpreter's G52/G92 arithmetic starts from zero). Stock and fixtures stay where `setup_wcs` alone puts them |
 | `placeholders` | values that were not read off the control yet; may be empty. Same rules as the machine file's (`field` is a path into this file, listed once). Each is a `placeholder_data` "cannot verify" before the run. Paths into `tool_library.tools[i]` use the file's order; the writer writes tools sorted by `id`, so keep ids in T order when using indexed placeholders |
 
@@ -266,14 +266,16 @@ sense (`subprograms: []`), but the key must be there.
 | `tool_length` | none | 0 | H is the gauge-line-to-tip length (a presetter, or lengths typed in). Work offset Z is the machine Z of part zero in gauge-point terms |
 | `table_setter` | `setter_top_z` (mm, -100 000..100 000) | `setter_top_z` | Tool lengths are set by jogging each tool down to a tool setter mounted on the table and pressing TOOL OFFSET MESUR, so each H is a machine Z reading S + L; work offset Z is measured from the setter top (a Haimer 3D taster on the stock, then the difference to the setter). `setter_top_z` is the machine Z of the setter top in the spindle gauge-point frame: the machine Z a tool of zero length would read on it |
 
-`setter_top_z` is forbidden with `tool_length` (unknown key). How Haas Setting 64 (T OFS MEAS
-USES WORK, ON on the shop's control) changes what TOOL OFFSET MESUR stores is still open
-(docs/hsim/shop-haas-settings.md); if it folds G54 Z into H, the tool length check below will
-report every tool.
+| `reference_tool` | `tool` (T number, 1..999), `gauge_length` (mm, > 0) | -`gauge_length` | The shop's scheme: a reference tool (a Haimer 3D taster, its dial at zero-zero) has H = 0, G54 Z is set with it resting on the part, and every other tool is touched off on a table setter relative to it (by macro), so H = L - `gauge_length`. `gauge_length` is the reference tool's gauge-line-to-tip length (Haimer compressed to zero-zero). The setter's height cancels out. The pre-run check also requires the reference tool's own H register (H = T) to read 0 within `length_check_tolerance`, and, if the job lists the reference tool as a tool, its `gauge_length` to match |
+
+Keys of another kind are refused (unknown key). How Haas Setting 64 (T OFS MEAS USES WORK, ON on
+the shop's control) changes what TOOL OFFSET MESUR stores is open for the `table_setter` kind
+(docs/hsim/shop-haas-settings.md); the shop's H values are written by a macro under
+`reference_tool`, so it does not apply there.
 
 **Inch job files.** `"units": "inch"` lets every value be copied straight off an inch control's
 screens. The reader multiplies every length in the file by exactly 25.4 once, at load: work
-offsets, H and D registers, `setter_top_z`, `length_check_tolerance`, stock, fixture shapes,
+offsets, H and D registers, `setter_top_z`, the reference tool `gauge_length`, `length_check_tolerance`, stock, fixture shapes,
 and every tool length (diameter, corner radius, tip diameter, flute, shoulder, shank, overall
 length, pitch, holder profile, stick-out, gauge length). Angles (`_deg` keys) and unit vectors
 (`axis`) are unchanged. Bounds (100 000 mm, 2000 mm for registers) apply after conversion. The
@@ -348,7 +350,7 @@ control it sets `controlInInch`; values stay in mm. `allowMachineCoordinateMoves
 
 ## Template for the shop
 
-`fixtures/hsim/jobs/shop_template.job.json` is an inch job for `shop-haas-vmc` with a table
-setter, a vise, and two tools, every value marked in `placeholders` (`g52_at_start` is
+`fixtures/hsim/jobs/shop_template.job.json` is an inch job for `shop-haas-vmc` with the
+Haimer as reference tool T1 (`reference_tool`), a vise, and two tools (T2, T3), every value marked in `placeholders` (`g52_at_start` is
 `"unset"` until read off the control). Copy it per job, replace
 each value with what the control shows, and delete its placeholder entry.

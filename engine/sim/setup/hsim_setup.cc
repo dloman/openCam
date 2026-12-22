@@ -862,12 +862,17 @@ Result<JobFile> parseJobFile(std::string_view json) {
 
   // How H was measured. Required: the H = gauge length assumption must be stated, never implied.
   if (const Node* t = r.ok() ? r.object(root, "", "tool_length_reference") : nullptr) {
-    static const char* const kKinds[] = {"tool_length", "table_setter"};
+    static const char* const kKinds[] = {"tool_length", "table_setter", "reference_tool"};
     const std::string tp = "tool_length_reference";
-    j.toolLengthReference.kind = static_cast<ToolLengthReferenceKind>(r.choice(*t, tp, "kind", kKinds));
-    if (r.ok() && j.toolLengthReference.kind == ToolLengthReferenceKind::kTableSetter)
-      j.toolLengthReference.setterTopZ = r.number(*t, tp, "setter_top_z", -kMaxLength, kMaxLength);
-    r.noUnknownKeys(*t, tp);  // setter_top_z with "tool_length" is an unknown key
+    ToolLengthReference& ref = j.toolLengthReference;
+    ref.kind = static_cast<ToolLengthReferenceKind>(r.choice(*t, tp, "kind", kKinds));
+    if (r.ok() && ref.kind == ToolLengthReferenceKind::kTableSetter)
+      ref.setterTopZ = r.number(*t, tp, "setter_top_z", -kMaxLength, kMaxLength);
+    if (r.ok() && ref.kind == ToolLengthReferenceKind::kReferenceTool) {
+      ref.referenceTool = r.integer(*t, tp, "tool", 1, kMaxToolNumber);
+      if (r.ok()) ref.referenceGaugeLength = r.positive(*t, tp, "gauge_length", kMaxLength);
+    }
+    r.noUnknownKeys(*t, tp);  // keys of another kind are unknown keys
   }
   if (r.ok()) j.lengthCheckTolerance = r.positive(root, "", "length_check_tolerance", 10.0);
   // G52 left on the control: [x, y, z] (a length, scaled in inch files) or "unset".

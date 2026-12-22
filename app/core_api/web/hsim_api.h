@@ -115,8 +115,9 @@
  *               placeholders (machine file's; same as machinePlaceholders), fixtures,
  *               lengthOffsets ({"1": total}),
  *               controlUnits: "mm" | "inch" (Setting 9 of the machine profile),
- *               lengthReference: {kind: "tool_length" | "table_setter", setterTopZ (table_setter),
- *                                 offset (S)},
+ *               lengthReference: {kind: "tool_length" | "table_setter" | "reference_tool",
+ *                                 setterTopZ (table_setter), referenceTool and
+ *                                 referenceGaugeLength (reference_tool), offset (S)},
  *               lengthCheckTolerance, machinePlaceholders: [{field, note}],
  *               jobPlaceholders: [{field, note}], workOffsets: [{code, value}],
  *               lengthRegisters / diameterRegisters: {"1": {geometry, wear, total}},

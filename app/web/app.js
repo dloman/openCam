@@ -539,6 +539,10 @@ function showSetupPanel(h) {
       el("div", {}, ref.kind === "table_setter"
         ? `Table tool setter: setter top at machine Z ${lenU(ref.setterTopZ)}. Each H is the machine Z reading on the setter, ` +
           `so H = setter Z + gauge length; G54 Z is measured from the setter top.`
+        : ref.kind === "reference_tool"
+        ? `Reference tool T${ref.referenceTool} (Haimer at zero-zero, length ${lenU(ref.referenceGaugeLength)}) has H = 0. ` +
+          `Every other H is that tool's length minus the reference length (touched off on the setter by macro); ` +
+          `G54 Z is set with the reference tool on the part.`
         : "Tool length: each H is the tool's gauge-line-to-tip length (presetter or typed in)."),
       el("div", {}, `Length check tolerance ±${lenU(s.lengthCheckTolerance)} (H − S against each tool's gauge length).`),
     );

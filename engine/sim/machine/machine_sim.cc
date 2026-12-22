@@ -448,7 +448,12 @@ class Simulator {
            "block's Z word (a G43/G49 block without Z makes Z unknown)");
     assume("the physical tool hangs from the gauge line by the tool's gauge length from the job; H is used only for "
            "the control's arithmetic");
-    if (job_.toolLengthReference.kind == setup::ToolLengthReferenceKind::kTableSetter)
+    if (job_.toolLengthReference.kind == setup::ToolLengthReferenceKind::kReferenceTool)
+      assume("H values are measured from reference tool T" + std::to_string(job_.toolLengthReference.referenceTool) +
+             " (H = gauge length - " + fmt(job_.toolLengthReference.referenceGaugeLength) +
+             " mm) and work offset Z is set with the reference tool on the part: part zero is at machine Z = "
+             "work offset Z - " + fmt(job_.toolLengthReference.referenceGaugeLength) + " mm");
+    else if (job_.toolLengthReference.kind == setup::ToolLengthReferenceKind::kTableSetter)
       assume("H values are tool setter readings (H = setter top Z + gauge length, setter top Z " +
              fmt(job_.toolLengthReference.setterTopZ) + " mm) and work offset Z is measured from the setter top: "
              "part zero is at machine Z = work offset Z + setter top Z");
@@ -971,7 +976,12 @@ class Simulator {
     is.value = implied;
     is.limit = real;
     is.message = where(is.program, is.line) + ": H" + std::to_string(hRegister_) + " " + fmt(hValue_) +
-                 (s0 != 0.0 ? " minus setter top Z " + fmt(s0) : std::string()) + " gives tool length " + fmt(implied) +
+                 (job_.toolLengthReference.kind == setup::ToolLengthReferenceKind::kTableSetter
+                      ? " minus setter top Z " + fmt(s0)
+                  : job_.toolLengthReference.kind == setup::ToolLengthReferenceKind::kReferenceTool
+                      ? " plus reference tool length " + fmt(-s0)
+                      : std::string()) +
+                 " gives tool length " + fmt(implied) +
                  " mm, but T" + std::to_string(tool_) + " has gauge length " + fmt(real) + " mm (tolerance " +
                  fmt(job_.lengthCheckTolerance) + " mm)";
     addIssue(std::move(is));
