@@ -10,7 +10,7 @@ in the repository.
 
 Not yet seen: the software version (diagnostics page), and settings 89–102, 105–107 and 113.
 These may not exist on this software version, or may be on a page that wasn't photographed.
-The parameter pages (travel limits, rapid and feed rates) and the offset pages are still to come.
+The parameter pages (travel limits, rapid and feed rates) and the offset pages are still to come; the model, software version and options come from the ID plate and data checklist (below).
 
 ## Settings the simulator uses
 
@@ -51,6 +51,20 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
 | 116 Pivot length, 117 G143 global offset | 0 | Five-axis only |
 | RS-232 (11–14, 24, 25, 37, 41) | 38400 baud, even, 1 stop, 8 data, XMODEM, LF only | For sending programs to the machine, not for simulation |
 
+## The machine (ID plate and data checklist, photos 2026-12-22)
+
+From the Haas ID plate and the "Vertical Data Checklist" inside the cabinet door. Serial numbers
+are deliberately not recorded here.
+
+| Item | Value | Used for |
+| --- | --- | --- |
+| Model | VF-3 (plate says "3"; confirmed by the founder 2026-12-22) | travel and rapid placeholders use the VF-3 catalogue (40 x 20 x 25 in, 710 in/min rapid, 500 in/min feed) until the parameter pages arrive |
+| Built | 3/97 | the control is a classic Haas of that era: 1996-1998 manuals are the authority |
+| Software | 9.24F; MON30 12-16-96; floppy 1.09; MoCon ROM 6.08 | `controller_profile.control` (answers question 3) |
+| Spindle | 50 taper, BT tool changer; 10,000 rpm (10K HT option); 15/20 hp | `max_spindle_rpm` 10000; holders are BT50 (template), spindle nose body still to measure |
+| Tool changer | not the 32-pocket option | `tool_capacity` still a placeholder: count the pockets |
+| Options | brushless servos, rigid tap, macros, coordinate rotation/scaling, through-spindle coolant, programmable coolant, quick code, 1000 blocks/s, floppy, 1 MB memory; no 4th or 5th axis; not probe ready | rigid tap: G84 is modelled as rigid; macros: the shop's touch-off macro (question 1). Macro programs (#variables, G65) are refused by hsim today |
+
 ## Questions for the machinist
 
 1. **How are tool lengths set?** Answered by the machinist (2026-12-22): **T1, the Haimer 3D
@@ -75,7 +89,7 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
    that H1 reads 0 and the other H values are small, as this scheme predicts.
 2. ~~Does G83 rapid back down to Setting 22 above the last peck?~~ Answered yes by the Haas
    Mill Programming Workbook (2005, p. 75); the machinist may still confirm.
-3. **What software version is on the diagnostics page?**
+3. ~~What software version is on the diagnostics page?~~ 9.24F, from the data checklist in the cabinet (2026-12-22).
 4. **Does G28 cancel the tool length offset (G43)?** The 2005 workbook says only that G28
    ignores it [p. 47]; later Haas manuals list G28 among the codes that cancel it. The
    machinist (2026-12-22) will check: the control dates from **1996-1998**, so a manual of that

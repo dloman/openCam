@@ -522,9 +522,9 @@ async function main() {
     assert.equal(leafText(job, "boring_bars[0].insert_reach"), "0.3750");
     assert.equal(leafText(job, "boring_bars[0].insert_direction_deg"), "unset");
     assert.equal(leafText(job, "g52_at_start[0]"), "");   // "unset" on the control page until read
-    assert.equal(leafText(machine, "links[2].joint.min"), "-30.0000");   // -762 mm
+    assert.equal(leafText(machine, "links[2].joint.min"), "-40.0000");   // -1016 mm (VF-3 catalogue placeholder)
     assert.equal(se.findLeaf(machine, "links[2].joint.rapid_rate").unit, "in/min");
-    assert.equal(leafText(machine, "links[2].joint.rapid_rate"), "1000.0");
+    assert.equal(leafText(machine, "links[2].joint.rapid_rate"), "710.0");
     // tool_change_xy was answered (stay); g28_cancels_length_offset is still a placeholder.
     assert.deepEqual(se.findLeaf(machine, "controller_profile.g28_cancels_length_offset").options, ["unset", "true", "false"]);
     assert.equal(se.findLeaf(machine, "tool_capacity").kind, "integer");
@@ -570,7 +570,7 @@ async function main() {
     assert.equal(md.links[1].joint.min, -406.4);
     assert.equal(md.links[1].joint.rapid_rate, 18034);
     assert.equal(md.controller_profile.g28_cancels_length_offset, true);
-    assert.equal(md.links[2].joint.min, -762);   // untouched value kept exactly
+    assert.equal(md.links[2].joint.min, -1016);   // untouched value kept exactly
     const v = callHsimValidate(mod, mb.text, jb.text);
     assert.equal(v.apiRevision, 3);
     assert.deepEqual(v.machine, { ok: true });
