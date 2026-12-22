@@ -1748,6 +1748,9 @@ class Simulator {
                    const std::vector<const WorldBody*>& statics, const std::vector<Box3>& staticBoxes) const {
     const double T = clr + kLevel1Margin;
     if (!std::isfinite(T)) return false;
+    // Step (2) assumes the body only translates between `from` and `to` (true for linear axes).
+    // A move that also turns it (a rotary axis) is left to level 2.
+    if (!(from.x == to.x) || !(from.y == to.y) || !(from.z == to.z)) return false;
     std::vector<Box3> bands;
     if (!wb.profile.empty()) {
       for (std::size_t k = 0; k + 1 < wb.profile.size(); ++k) {
