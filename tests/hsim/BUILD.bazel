@@ -48,3 +48,20 @@ cc_test(
         "//engine/testing",
     ],
 )
+
+# Hand-written programs in the style of the shop's Fusion 360 Haas post (fixtures/hsim/fusion).
+cc_test(
+    name = "fusion_post_test",
+    size = "medium",
+    srcs = ["fusion_post_test.cc"],
+    data = [
+        ":assets",
+        "//fixtures/hsim:fusion",
+    ],
+    deps = [
+        ":fault_set",
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/setup",
+        "//engine/testing",
+    ],
+)

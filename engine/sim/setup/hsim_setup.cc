@@ -390,6 +390,12 @@ ControllerProfile readProfile(Reader& r, const Node& obj, const std::string& pat
   p.toolChangeXY = static_cast<ToolChangeXYSetting>(r.choice(obj, path, "tool_change_xy", kToolChangeXY));
   static const char* const kPocketPath[] = {"unset", "semicircle_lead_in"};
   p.circularPocketPath = static_cast<CircularPocketPath>(r.choice(obj, path, "circular_pocket_path", kPocketPath));
+  // Optional (added after version 3 files were written): true, false, or "unset"; absent = "unset".
+  if (const Node* g = r.member(obj, path, "g53_ignores_length_offset", false)) {
+    if (g->isBool()) p.g53IgnoresLengthOffset = g->boolean() ? YesNoSetting::kYes : YesNoSetting::kNo;
+    else if (g->isString() && g->string() == "unset") p.g53IgnoresLengthOffset = YesNoSetting::kUnset;
+    else r.fail(ErrorCode::kParse, at(path, "g53_ignores_length_offset"), "expected true, false, or \"unset\"");
+  }
   r.noUnknownKeys(obj, path);
   return p;
 }

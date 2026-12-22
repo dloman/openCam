@@ -25,7 +25,10 @@
 // Every word in a block must be read by some code in that block: an I, J, K, R, Q, P, L or H word
 // that nothing uses is an error ("has no meaning in this block"), never silently dropped.
 // Refused (cannot verify): G51/G50 scaling, G68/G69 rotation, G60, G87 (manual retract), G44,
-// macros (#), M codes not listed. See haas_dialect_test.cc for the behaviour of each code and the
+// G47 engraving, G65 macro calls (probing, tool measuring), macros (#, [ ]: #3006 messages,
+// parametric feeds), M codes not listed.
+// DPRNT[text] (Haas macro serial output) with literal text only is accepted as a note: it sends
+// text out of the RS-232 port and moves nothing (findDprnt below); DPRNT with '#' is refused. See haas_dialect_test.cc for the behaviour of each code and the
 // assumptions (marked ASSUMPTION in gcode_interpreter.cc) for the machinist to confirm.
 //
 // Subprograms: M97 P<n> [L<k>] calls the block labelled N<n> in the program that is running;
@@ -159,6 +162,15 @@ struct InterpOptions {
   // G53 moves are reported in machine coordinates (Motion::machineCoords / machineTo); refused
   // unless the caller places them.
   bool allowMachineCoordinateMoves = false;
+  // G53 Z while G43 is active ("G90 G53 G0 Z0." as the Fusion 360 Haas posts retract). The 2005
+  // workbook only says to cancel the offset with G49 in the G53 block [WB p.48].
+  //   false (not known): refused.
+  //   true: the control ignores the tool length offset for the G53 move itself (Motion::machineTo
+  //     is the gauge line's machine Z, as the machine simulator places it). G43 stays modal, but
+  //     whether H applies again on the next program Z move is not documented, so a block that
+  //     moves Z in program coordinates (a Z word, a canned cycle, G12/G13, a pattern, G28) is
+  //     refused until a G43 H or G49 block sets the tool length state again.
+  bool g53IgnoresLengthOffset = false;
 
   // Machine home after G28. G28 sends the named axes (every axis without axis words) to machine
   // zero: machine coordinate 0 on that axis (the machine file's convention, as the machine
@@ -325,6 +337,20 @@ struct InterpFailure {
   RefusalKind kind = RefusalKind::kNone;
   std::string message;               // same text as the returned Error's message
 };
+
+// Haas macro output statement "DPRNT[text]": sends text out of the RS-232 port (Haas does not
+// need POPEN/PCLOS). It moves no axis and changes no modal state. `block` is one block's text with
+// comments, ';' remarks and the block-delete slash already removed. nullopt: no "DPRNT" in the
+// block. Otherwise `start` is where "DPRNT" begins (the caller reads the words before it) and
+// `plainText` says whether it is the modelled form: "DPRNT", '[', text without '#', '[' or ']',
+// then ']' ending the block. The interpreter and the scanners treat a plain DPRNT as no block
+// words; every other form is refused (macro variables).
+struct DprntStatement {
+  std::size_t start = 0;
+  bool plainText = false;
+  std::string text;                  // between the brackets (plainText only)
+};
+std::optional<DprntStatement> findDprnt(std::string_view block);
 
 Result<InterpResult> interpret(std::string_view program, const InterpOptions& options = {});
 // Same, and on error fills *failure (when not null) with the refusal kind.

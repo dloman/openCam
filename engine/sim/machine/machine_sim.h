@@ -46,7 +46,9 @@
 //     interpreter's G52/G92 arithmetic starts from a zero G52).
 //   - G53 (Motion::machineCoords): a rapid to Motion::machineTo on its non-NaN axes, in machine
 //     coordinates with no tool length offset; other axes stay. Straight and dog-leg paths are
-//     swept. The interpreter refuses G53 Z while G43 is active (program G53 G49 Z..), G53 in
+//     swept. The interpreter refuses G53 Z while G43 is active (program G53 G49 Z..) unless the
+//     machine file says g53_ignores_length_offset (then this rule is the one the control
+//     follows, and the interpreter refuses program Z moves until G43 H / G49 again), G53 in
 //     G91 and in a canned cycle.
 //   - G43 / G49: a G43/G49 in a block that places Z (G0/G1 with Z, G28 with Z, G53 with Z)
 //     takes effect on that Z move; anywhere else Z is unknown afterwards (the control may move Z

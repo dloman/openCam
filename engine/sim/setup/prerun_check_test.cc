@@ -660,3 +660,32 @@ CAM_TEST(SimulationInputs, MachineHomeAndPocketPath) {
   CAM_ASSERT(n.ok());
   CAM_EXPECT(n.value().options.g28LengthOffset == sim::G28LengthOffset::kUnset);
 }
+
+// The machine-file key reaches the interpreter only as "true".
+CAM_TEST(SimulationInputs, G53IgnoresLengthOffset) {
+  Setup s = viseBasicSetup();
+  auto unset = buildSimulationInputs(s, {});
+  CAM_ASSERT(unset.ok());
+  CAM_EXPECT(!unset.value().options.g53IgnoresLengthOffset);
+  s.machine.profile.g53IgnoresLengthOffset = YesNoSetting::kNo;
+  auto no = buildSimulationInputs(s, {});
+  CAM_ASSERT(no.ok());
+  CAM_EXPECT(!no.value().options.g53IgnoresLengthOffset);
+  s.machine.profile.g53IgnoresLengthOffset = YesNoSetting::kYes;
+  auto yes = buildSimulationInputs(s, {});
+  CAM_ASSERT(yes.ok());
+  CAM_EXPECT(yes.value().options.g53IgnoresLengthOffset);
+}
+
+// DPRNT[text] lines (the shop's Fusion post) are read as no words; the words before one are read.
+// DPRNT with macro variables is a problem like other macro syntax.
+CAM_TEST(ProgramScan, DprntLines) {
+  const ProgramUsage u =
+      scan("%\nDPRNT[JOB - 1001 - START]\nN10 T2 M6\nN15 DPRNT[OP - FACE T2]\nN20 G0 G43 Z1. H2\n/ DPRNT[X]\nM30\n");
+  CAM_EXPECT(u.problems.empty());
+  CAM_ASSERT(u.toolChanges.size() == 1 && u.lengthOffsets.size() == 1);
+  CAM_EXPECT(u.toolChanges[0].line == 3 && u.lengthOffsets[0].line == 5 && u.lengthOffsets[0].activeTool == 2);
+  const ProgramUsage bad = scan("DPRNT[SN #599[44]]\nM30\n");
+  CAM_ASSERT(bad.problems.size() == 1);
+  CAM_EXPECT(bad.problems[0].line == 1 && bad.problems[0].reason == "macro variables or expressions");
+}

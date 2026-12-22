@@ -52,7 +52,8 @@
     "optional_stop": "unset",
     "g28_cancels_length_offset": "unset",
     "tool_change_xy": "stay",
-    "circular_pocket_path": "unset"
+    "circular_pocket_path": "unset",
+    "g53_ignores_length_offset": "unset"
   },
   "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2, "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
   "shop_rules": {"h_must_match_t": true, "d_must_match_t": true},
@@ -92,6 +93,7 @@
     {"field": "timing.spindle_stop_seconds", "note": "M05 to stop in seconds; cycle time only, guess 1.5"},
     {"field": "shop_rules.d_must_match_t", "note": "shop rule to confirm: is D always the tool number?"},
     {"field": "controller_profile.g28_cancels_length_offset", "note": "does G28 cancel G43 on this control (classic Haas, 1996-1998 era; the machinist will check a manual of that age)? Test: G43 H<n> active, G91 G28 Z0, then check whether the position page still shows the tool length offset (or MDI G90 G00 Z<safe> and see where Z goes)"},
+    {"field": "controller_profile.g53_ignores_length_offset", "note": "does G53 Z ignore the tool length offset while G43 is active (the Fusion post retracts with G53 G0 Z0. and no G49)? Test: G43 H<n> active (H not 0), MDI G53 G0 Z0. and check that the POS page in machine coordinates shows Z 0 (not Z = -H) - docs/hsim/shop-haas-settings.md question 9"},
     {"field": "controller_profile.circular_pocket_path", "note": "G12/G13 lead-in path: run G13 I15. D0 F200. in graphics mode and compare with docs/hsim (half-circle lead-in from the centre to +X, full circle, half-circle back)"}
   ]
 }

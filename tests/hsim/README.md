@@ -73,6 +73,17 @@ no issues). A part of a card that lands early
 (`V6.subprograms`) is listed in `kKnownCardParts` and named in `needs` instead of the card; a case
 moves to the part only when the part alone detects it on the expected line.
 
+## Fusion 360 post programs (`fusion_post_test.cc`)
+
+Not part of the V9 manifest (the 35 faults and 16 clean cases stay as they are). Hand-written
+programs in the style of the shop's Fusion 360 post (`fixtures/hsim/fusion/`,
+`docs/hsim/fusion-sbhx-post.md`) run through `runToday` on
+`fixtures/hsim/fusion/test_vmc_inch_g53.machine.json` with `vise_fusion.job.json`: three clean
+programs verify with block delete on and off (twice, identical findings), the tool check at the
+start runs only with block delete off, a fault program is found on its line, six programs with
+codes hsim does not model are refused on their line, and on `machines/test_vmc_inch.machine.json`
+(no `g53_ignores_length_offset`) the first G53 retract with G43 active is `cannot_verify`.
+
 ## Manifest format (`hsim.faults/1`)
 
 ```jsonc
@@ -269,8 +280,8 @@ since V4 models the boring bar's one-sided insert (2026-12-22); it was a false
 - Machinist: `g28_cancels_length_offset`, `tool_change_xy`, `circular_pocket_path` for the shop's
   control (questions 4-6 in `docs/hsim/shop-haas-settings.md`).
 - V7 (`engine/sim/setup`): done 2026-12-22: machine-file keys `circular_pocket_path` (F27, C09),
-  `tool_change_xy` (F14) and `g28_cancels_length_offset` (F14). `dwell_p_without_decimal` is not
-  passed to `InterpOptions::dwellPUnits` yet. A `table_setter` reference with `setter_top_z`
+  `tool_change_xy` (F14) and `g28_cancels_length_offset` (F14); `dwell_p_without_decimal` is
+  passed to `InterpOptions::dwellPUnits`. A `table_setter` reference with `setter_top_z`
   exactly 0 is almost surely forgotten (F23): a dedicated message would help the operator.
 - `tools/dev/smoke_build.sh` does not build this test yet (not owned here). It needs
   `tests/hsim/{fault_set,hsim_json,fault_set_test}.cc` with the interp, setup, machine, FCL

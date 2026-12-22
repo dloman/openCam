@@ -76,6 +76,27 @@ const char* refusalKindName(RefusalKind kind) {
   return "unknown";
 }
 
+std::optional<DprntStatement> findDprnt(std::string_view block) {
+  std::string up(block);
+  for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  const std::size_t at = up.find("DPRNT");
+  if (at == std::string::npos) return std::nullopt;
+  DprntStatement d;
+  d.start = at;
+  std::size_t i = at + 5;
+  while (i < block.size() && block[i] == ' ') ++i;
+  if (i >= block.size() || block[i] != '[') return d;  // not the modelled form
+  const std::size_t close = block.rfind(']');
+  if (close == std::string_view::npos || close < i) return d;
+  for (std::size_t k = close + 1; k < block.size(); ++k)
+    if (!std::isspace(static_cast<unsigned char>(block[k]))) return d;
+  const std::string_view text = block.substr(i + 1, close - i - 1);
+  if (text.find_first_of("#[]") != std::string_view::npos) return d;
+  d.plainText = true;
+  d.text = std::string(text);
+  return d;
+}
+
 namespace {
 
 using K = RefusalKind;
@@ -90,7 +111,8 @@ struct Block {
   std::vector<double> m;
   std::map<char, double> words;     // all other letters, at most once each
   std::set<char> decimal;           // letters whose number was written with a decimal point
-  bool empty() const { return g.empty() && m.empty() && words.empty(); }
+  std::optional<std::string> dprnt;  // a plain DPRNT[text] statement (findDprnt): its text
+  bool empty() const { return g.empty() && m.empty() && words.empty() && !dprnt; }
   std::optional<double> get(char c) const {
     auto it = words.find(c);
     if (it == words.end()) return std::nullopt;
@@ -99,6 +121,41 @@ struct Block {
 };
 
 Error lineError(int line, const std::string& msg) { return detail::locatedError("", line, msg); }
+
+// True if `s` holds the G code G<code> as a word (G65, G065, G65.0; not G650 or G6.5).
+bool hasGWord(const std::string& s, int code) {
+  for (std::size_t i = 0; i < s.size(); ++i) {
+    if (std::toupper(static_cast<unsigned char>(s[i])) != 'G') continue;
+    std::size_t j = i + 1;
+    while (j < s.size() && s[j] == ' ') ++j;
+    std::size_t k = j;
+    while (k < s.size() && std::isdigit(static_cast<unsigned char>(s[k]))) ++k;
+    if (k == j) continue;
+    double v = 0.0;
+    std::size_t e = k;
+    if (e < s.size() && s[e] == '.') {
+      ++e;
+      while (e < s.size() && std::isdigit(static_cast<unsigned char>(s[e]))) ++e;
+    }
+    if (std::from_chars(s.data() + j, s.data() + e, v).ec != std::errc()) continue;
+    if (std::fabs(v - code) < 1e-9) return true;
+  }
+  return false;
+}
+
+// Why a block with a word the interpreter cannot read is refused, for the codes that bring such
+// words (G47 engraving E/I/J, G65 arguments, macro variables). `bad` is the unreadable character.
+Error unreadableWord(const std::string& s, char bad, int line, RefusalKind* kind) {
+  *kind = K::kUnsupportedCode;
+  if (hasGWord(s, 47)) return lineError(line, "G47 engraving is not modelled (cannot verify)");
+  if (hasGWord(s, 65))
+    return lineError(line, "G65 macro call (probing, tool measuring or a shop macro) is not modelled (cannot verify)");
+  *kind = K::kUnsupportedWord;
+  if (bad == '#' || bad == '[' || bad == ']')
+    return lineError(line, "macro variables and expressions (#, [ ]) are not modelled: a #3006 stop message, "
+                           "parametric feeds or a macro (cannot verify)");
+  return lineError(line, std::string("unsupported word '") + bad + "'");
+}
 
 // Strip comments and parse words. Returns an empty Block for blank / comment-only lines.
 Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt, bool* skipped, RefusalKind* kind) {
@@ -122,20 +179,29 @@ Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt
     ++i;
   }
   Block b;
+  // DPRNT[text]: serial output, no motion (findDprnt). Only an N word may come before it.
+  if (auto dp = findDprnt(std::string_view(s).substr(i))) {
+    if (!dp->plainText) {
+      *kind = K::kCannotVerify;
+      return lineError(line, "DPRNT with macro variables or an unusual form is not modelled (cannot verify)");
+    }
+    b.dprnt = dp->text;
+    s.resize(i + dp->start);
+  }
   static const std::string kLetters = "GMNOTSFHDLXYZIJKRQP";
   while (i < s.size()) {
     const char ch = static_cast<char>(std::toupper(static_cast<unsigned char>(s[i])));
     if (std::isspace(static_cast<unsigned char>(ch))) { ++i; continue; }
-    if (kLetters.find(ch) == std::string::npos) {
-      *kind = K::kUnsupportedWord;
-      return lineError(line, std::string("unsupported word '") + s[i] + "'");
-    }
+    if (kLetters.find(ch) == std::string::npos) return unreadableWord(s, s[i], line, kind);
     ++i;
     while (i < s.size() && s[i] == ' ') ++i;
     std::size_t j = i;
     if (j < s.size() && (s[j] == '+' || s[j] == '-')) ++j;
     while (j < s.size() && (std::isdigit(static_cast<unsigned char>(s[j])) || s[j] == '.')) ++j;
-    if (j == i) return lineError(line, std::string("letter '") + ch + "' without a number");
+    if (j == i) {
+      if (j < s.size() && (s[j] == '#' || s[j] == '[')) return unreadableWord(s, s[j], line, kind);  // F#101
+      return lineError(line, std::string("letter '") + ch + "' without a number");
+    }
     std::string num(s.substr(i, j - i));
     const bool hasDecimal = num.find('.') != std::string::npos;
     if (!num.empty() && num[0] == '+') num.erase(0, 1);
@@ -154,6 +220,10 @@ Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt
       b.words[ch] = v;
       if (hasDecimal) b.decimal.insert(ch);
     }
+  }
+  if (b.dprnt && (!b.g.empty() || !b.m.empty() || b.words.size() != b.words.count('N'))) {
+    *kind = K::kCannotVerify;
+    return lineError(line, "DPRNT in a block with other words (cannot verify)");
   }
   *kind = K::kNone;
   return b;
@@ -234,6 +304,12 @@ class Machine {
     blockY_ = b.get('Y').has_value();
     blockZ_ = b.get('Z').has_value();
     if (auto o = b.get('O')) out.programNumber = std::to_string(static_cast<long long>(*o));
+    if (b.dprnt) {
+      // ASSUMPTION (machinist question 8): DPRNT only sends its text out of the RS-232 port; it
+      // neither waits for a listener nor stops the program.
+      note("DPRNT[" + *b.dprnt + "] accepted: serial output only, no motion");
+      return Status::Ok();
+    }
     const Plane planeBefore = plane_;
     const double scaleBefore = scale_;
 
@@ -254,6 +330,11 @@ class Machine {
         case 890:
           motionG = gi / 10;
           break;
+        case 470:
+          return err(K::kUnsupportedCode, "G47 engraving is not modelled (cannot verify)");
+        case 650:
+          return err(K::kUnsupportedCode, "G65 macro call (probing, tool measuring or a shop macro) is not modelled "
+                                          "(cannot verify)");
         case 870: case 880:
           return err(K::kUnsupportedCode, "unsupported G code G" + fmt(g) +
                                                " (bore and manual retract: the operator jogs the tool out; cannot verify)");
@@ -371,7 +452,7 @@ class Machine {
       lengthComp_ = false;
       hRegister_ = -1;
     }
-    if (g43 || g49) lengthUnknownAfterG28_ = false;  // the block sets the tool length state again
+    if (g43 || g49) lengthUnknownAfterG28_ = lengthUnknownAfterG53_ = false;  // the block sets the tool length state again
 
     if (auto d = b.get('D')) {
       if (!isInteger(*d) || *d < 0) return err(K::kControlAlarm, "D must be a non-negative integer");
@@ -498,6 +579,9 @@ class Machine {
     const bool xyWords = b.get('X') || b.get('Y');
 
     if (g53) return doG53(b);
+    if (lengthUnknownAfterG53_ && (home || pocket || pattern || b.get('Z') || (isCycle(motion_) && (hasAxis || definingCycle))))
+      return err(K::kCannotVerify, "Z move after a G53 Z made with G43 active: whether the tool length offset applies "
+                                   "again is not documented; program G43 H or G49 again first (cannot verify)");
     if (home) {
       if (comp_.active() || compRequest) return err(K::kCutterComp, "G28 with cutter compensation active");
       return doHome(b);
@@ -864,8 +948,15 @@ class Machine {
     if (incremental_) return err(K::kCannotVerify, "G53 in G91 (cannot verify)");
     // The workbook says to cancel the tool length offset with G49 in the G53 block [WB p.48]; with
     // G43 still active the control's behaviour is not documented.
-    if (lengthComp_ && b.get('Z'))
-      return err(K::kCannotVerify, "G53 Z with tool length compensation active (program G53 G49 Z..; cannot verify)");
+    if (lengthComp_ && b.get('Z')) {
+      if (!opt_.g53IgnoresLengthOffset)
+        return err(K::kNeedsMachineSetting, "G53 Z with tool length compensation active: whether G53 ignores the tool "
+                                            "length offset is not set (machine file g53_ignores_length_offset; or "
+                                            "program G53 G49 Z..) (cannot verify)");
+      // ASSUMPTION (machinist question 9): the G53 move goes to the commanded machine Z with no
+      // tool length offset; what H does on the next program Z move is not known (see options).
+      lengthUnknownAfterG53_ = true;
+    }
     if (!b.get('X') && !b.get('Y') && !b.get('Z')) return err(K::kControlAlarm, "G53 without axis words");
     blockG53_ = true;
     Vec3 to = pos_;
@@ -1464,6 +1555,7 @@ class Machine {
   bool lengthComp_ = false;
   int hRegister_ = -1;
   bool lengthUnknownAfterG28_ = false;  // G28 with G43 active and g28LengthOffset unset
+  bool lengthUnknownAfterG53_ = false;  // G53 Z with G43 active (g53IgnoresLengthOffset)
   bool returnToInitial_ = true;
   std::string wcs_ = "G54";
   Vec3 g52_{}, g92_{};
