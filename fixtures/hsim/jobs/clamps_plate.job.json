@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/1",
+  "schema": "hsim.job/2",
   "units": "mm",
   "description": "100 x 60 x 20 plate clamped straight to the table with two strap clamps over its left and right ends. Converted from tests/hsim/setups/clamps_plate.json (V9); all G-code and numbers are test data, not measurements of the shop's machine.",
   "machine_id": "test-vmc-synthetic",
@@ -32,5 +32,8 @@
     {"name": "right clamp stud", "kind": "clamp", "do_not_cut": true, "shape": "box", "min": [124.0, 27.0, -20.0], "max": [130.0, 33.0, 20.0]},
     {"name": "table", "kind": "table", "do_not_cut": true, "shape": "box", "min": [-300.0, -150.0, -60.0], "max": [400.0, 210.0, -20.0]}
   ],
-  "subprograms": []
+  "subprograms": [],
+  "tool_length_reference": {"kind": "tool_length"},
+  "length_check_tolerance": 0.05,
+  "placeholders": []
 }

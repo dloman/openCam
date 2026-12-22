@@ -76,7 +76,7 @@ enum class Severity { kError, kCannotVerify };
 enum class IssueKind {
   kMachineInvalid,            // validate() failed, or an STL body has no mesh
   kMachineMismatch,           // job.machineId != machine.id
-  kPlaceholderData,           // the machine file has values that are not measured
+  kPlaceholderData,           // the machine or job file has values that are not measured
   kUnsupportedProfile,        // a controller profile value the interpreter cannot honour
   kUnknownTool,               // T called by the program, not in the job
   kToolNumberOutOfRange,      // job tool number above the machine's tool capacity
@@ -86,8 +86,10 @@ enum class IssueKind {
   kMissingDiameterOffset,     // D used, register not set or zero
   kLengthOffsetNotTool,       // shop rule: H must equal the tool in the spindle
   kDiameterOffsetNotTool,     // shop rule: D must equal the tool in the spindle
+  kToolLengthMismatch,        // H - S disagrees with the tool's gauge length (wrong H or S)
   kMissingWorkOffset,         // work offset used by the program, not in the job
-  kWorkOffsetOutsideTravel,   // work offset X/Y, or Z0 with an H, outside machine travel
+  kWorkOffsetOutsideTravel,   // work offset X/Y, or Z0 with an H, outside machine travel; carries
+                              // the line where the program first selects that work offset
   kProgramScan,               // the program scan could not read a line
 };
 

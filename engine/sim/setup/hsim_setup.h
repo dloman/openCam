@@ -4,10 +4,11 @@
 // Package V7: shop setup for hsim (decision 0009). Two versioned JSON files, specified in
 // docs/formats/hsim-setup.md:
 //
-//   machine file "hsim.machine/1"  the machine (MachineDefinition, RFC 0007), its controller
+//   machine file "hsim.machine/2"  the machine (MachineDefinition, RFC 0007), its controller
 //                                  profile, shop rules, and placeholder markers
-//   job file     "hsim.job/1"      work offsets, H and D tables, tools (cam.tools/1 entries),
-//                                  stock, and do-not-cut fixtures for one job
+//   job file     "hsim.job/2"      work offsets, H and D tables, how H was measured (tool
+//                                  length reference), tools (cam.tools/1 entries), stock,
+//                                  do-not-cut fixtures, and placeholder markers for one job
 //
 // Contract
 //   - Readers are strict (fail closed): unknown keys, missing required fields, duplicate keys,
@@ -19,8 +20,10 @@
 //   - Writers are deterministic. parse(write(x)) gives x back exactly, except angles written in
 //     degrees (rotary joint limits and rates, max arc sweep, tool tip angles), which come back
 //     within 1e-12 relative.
-//   - Units: mm, mm/min everywhere in the files and in memory; angles are degrees in the files
-//     ("_deg" keys) and radians in memory.
+//   - Units: mm, mm/min in memory; angles are degrees in the files ("_deg" keys) and radians in
+//     memory. Machine files are mm. Job files may say "units": "inch" so values can be copied
+//     straight off an inch control's screens: the reader multiplies every length by 25.4 once,
+//     at load. Writers always write mm.
 #pragma once
 
 #include <map>
@@ -40,8 +43,10 @@
 
 namespace cam::sim::setup {
 
-inline constexpr const char* kMachineSchema = "hsim.machine/1";
-inline constexpr const char* kJobSchema = "hsim.job/1";
+inline constexpr const char* kMachineSchema = "hsim.machine/2";
+inline constexpr const char* kJobSchema = "hsim.job/2";
+// mm per inch: inch job files are converted with exactly this factor.
+inline constexpr double kMmPerInch = 25.4;
 
 // Highest H / D register number accepted (classic Haas control: 200 tool offsets).
 inline constexpr int kMaxOffsetRegister = 200;
@@ -83,6 +88,11 @@ enum class CompStyle { kUnset, kFanuc, kYasnac };
 // How the control reads a dwell P without a decimal point (G04 P, G82 P).
 enum class DwellPWithoutDecimal { kUnset, kMilliseconds, kSeconds };
 
+// Haas Setting 49 (SKIP SAME TOOL CHANGE). kOn: an M06 that asks for the tool already in the
+// spindle does nothing. kOff: it runs a full tool change. kUnset (the in-memory default): the
+// machine model cannot know whether Z moved, so it treats Z as unknown afterwards (fail closed).
+enum class OnOffSetting { kUnset, kOff, kOn };
+
 // Controller settings the program text does not show (Haas settings pages). Every field is
 // required in the file; "unset" values make the interpreter refuse the code that needs them.
 struct ControllerProfile {
@@ -99,6 +109,7 @@ struct ControllerProfile {
   int maxSubprogramNesting = 0;              // 1..20
   int compMaxNonPlaneBlocks = 0;             // 0..10
   DwellPWithoutDecimal dwellPWithoutDecimal = DwellPWithoutDecimal::kUnset;
+  OnOffSetting skipSameToolChange = OnOffSetting::kUnset;  // Setting 49
 };
 
 // Shop rules checked before a run.
@@ -107,8 +118,8 @@ struct ShopRules {
   bool dMustMatchT = false;                  // G41/G42 D must equal the tool in the spindle
 };
 
-// A value in the file that is not a measurement yet. Any placeholder makes a run "cannot
-// verify" (see prerunCheck).
+// A value in the file that is not a measurement yet. Any placeholder (machine or job file)
+// makes a run "cannot verify" (see prerunCheck).
 struct Placeholder {
   std::string field;                         // path in the file, e.g. "links[1].joint.min"
   std::string note;
@@ -163,6 +174,21 @@ struct FixtureSpec {
   Shape shape;
 };
 
+// How the shop measured the H values (decides where part zero is; see machine_sim.h).
+//   kToolLength   H is the tool's gauge-line-to-tip length (S = 0).
+//   kTableSetter  H is the machine Z reading with the tool tip on a tool setter mounted on the
+//                 table: H = S + L, where S = setterTopZ is the machine Z (spindle gauge-point
+//                 frame) of the setter top, and L the tool's real gauge length. G54 Z is then
+//                 measured from the setter top, so part zero sits at machine Z = G54.z + S.
+enum class ToolLengthReferenceKind { kToolLength, kTableSetter };
+
+struct ToolLengthReference {
+  ToolLengthReferenceKind kind = ToolLengthReferenceKind::kToolLength;
+  double setterTopZ = 0.0;                   // mm, S; 0 for kToolLength
+  // S: the amount every H exceeds the real gauge length.
+  double offset() const { return kind == ToolLengthReferenceKind::kTableSetter ? setterTopZ : 0.0; }
+};
+
 struct SubprogramRef {
   int number = 0;                            // O number called by M98 P
   std::string path;                          // file the caller loads, relative to the job file
@@ -179,6 +205,11 @@ struct JobFile {
   Box3 stock;                                // in setupWcs coordinates
   std::vector<FixtureSpec> fixtures;
   std::vector<SubprogramRef> subprograms;    // sorted by number
+  ToolLengthReference toolLengthReference;
+  // mm. For each H used with tool T, H.total() - S must equal T's gauge length within this.
+  // 0 in memory (setups built in code) means exact agreement; the file requires > 0.
+  double lengthCheckTolerance = 0.0;
+  std::vector<Placeholder> placeholders;     // paths into the job file
 };
 
 Result<JobFile> parseJobFile(std::string_view json);

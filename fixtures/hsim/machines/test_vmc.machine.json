@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.machine/1",
+  "schema": "hsim.machine/2",
   "units": "mm",
   "id": "test-vmc-synthetic",
   "name": "Synthetic 3-axis test VMC (NOT a real machine)",
@@ -40,7 +40,8 @@
     "block_delete": true,
     "max_subprogram_nesting": 4,
     "comp_max_non_plane_blocks": 1,
-    "dwell_p_without_decimal": "milliseconds"
+    "dwell_p_without_decimal": "milliseconds",
+    "skip_same_tool_change": "off"
   },
   "shop_rules": {"h_must_match_t": true, "d_must_match_t": true},
   "placeholders": []

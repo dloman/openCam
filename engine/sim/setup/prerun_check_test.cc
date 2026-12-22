@@ -172,7 +172,17 @@ CAM_TEST(PrerunCheck, HMustMatchTWhenTheShopSaysSo) {
   Setup s = viseBasicSetup();
   EXPECT_ISSUE(check(s, p), IssueKind::kLengthOffsetNotTool, Severity::kError, 14);
   s.machine.shopRules.hMustMatchT = false;
-  EXPECT_NO_ISSUES(check(s, p));
+  // Without the shop rule the length check still catches it: H1 is 95, T2 is 90 long.
+  const auto noRule = check(s, p);
+  EXPECT_ISSUE(noRule, IssueKind::kToolLengthMismatch, Severity::kError, 14);
+  CAM_EXPECT(noRule.size() == 1);
+  // A tool whose length matches another H is not a length problem, only a rule problem.
+  s.job.lengthOffsets[1] = {90.0, 0.0};
+  s.job.tools[0].assembly.gaugeLength = 90.0;
+  std::string q = kClean;
+  q.replace(q.find("G43 H2"), 6, "G43 H1");
+  q.replace(q.find("G43 H01"), 7, "G43 H02");  // T1 with H2 (90) and T2 with H1 (90): lengths agree
+  EXPECT_NO_ISSUES(check(s, q));
   // Spindle tool unknown (H before any M6): cannot verify the rule.
   Setup r = viseBasicSetup();
   EXPECT_ISSUE(check(r, "G43 H1 Z10.\n"), IssueKind::kLengthOffsetNotTool, Severity::kCannotVerify, 1);
@@ -193,23 +203,108 @@ CAM_TEST(PrerunCheck, WorkOffsets) {
   std::string p = kClean;
   p.replace(p.find("G54"), 3, "G55");
   EXPECT_ISSUE(check(viseBasicSetup(), p), IssueKind::kMissingWorkOffset, Severity::kError, 6);
-  // X outside travel (tests/hsim F08 style: wrong G54).
+  // X outside travel (tests/hsim F08 style: wrong G54), reported on the line that first selects
+  // G54 (line 6).
   Setup x = viseBasicSetup();
   x.job.workOffsets[0].value.x = 35.0;
-  EXPECT_ISSUE(check(x, kClean), IssueKind::kWorkOffsetOutsideTravel, Severity::kError, 0);
+  EXPECT_ISSUE(check(x, kClean), IssueKind::kWorkOffsetOutsideTravel, Severity::kError, 6);
   Setup y = viseBasicSetup();
   y.job.workOffsets[0].value.y = -500.0;
-  EXPECT_ISSUE(check(y, kClean), IssueKind::kWorkOffsetOutsideTravel, Severity::kError, 0);
+  EXPECT_ISSUE(check(y, kClean), IssueKind::kWorkOffsetOutsideTravel, Severity::kError, 6);
+  // A program that never names a work offset runs in G54 (power-up): no line to point at.
+  EXPECT_ISSUE(check(x, "T1 M06\nG43 H1 Z25.\n"), IssueKind::kWorkOffsetOutsideTravel, Severity::kError, 0);
+  // A work offset the program does not use is still checked, as a setup issue.
+  Setup unusedWo = viseBasicSetup();
+  unusedWo.job.workOffsets.push_back({"G55", {35.0, -200.0, -400.0}});
+  EXPECT_ISSUE(check(unusedWo, kClean), IssueKind::kWorkOffsetOutsideTravel, Severity::kError, 0);
   // Z0 with an H the program uses puts the gauge line outside Z travel (tests/hsim F07: H1 950).
   Setup z = viseBasicSetup();
   z.job.lengthOffsets[1] = {950.0, 0.0};
   const auto zi = check(z, kClean);
-  EXPECT_ISSUE(zi, IssueKind::kWorkOffsetOutsideTravel, Severity::kError, 0);
+  // Reported where G54 and H1 are first both in effect: the G43 H01 line (7), after G54 (6).
+  EXPECT_ISSUE(zi, IssueKind::kWorkOffsetOutsideTravel, Severity::kError, 7);
   CAM_EXPECT(zi[0].message.find("H1") != std::string::npos);
+  EXPECT_ISSUE(zi, IssueKind::kToolLengthMismatch, Severity::kError, 7);  // and why: H1 is not T1's length
   // An H the program does not use is not checked against travel.
   Setup unused = viseBasicSetup();
   unused.job.lengthOffsets[11] = {950.0, 0.0};
   EXPECT_NO_ISSUES(check(unused, kClean));
+}
+
+// Fault injection for the tool length check: the shop's table setter setup (H = S + L, G54 Z
+// from the setter top), correct H values pass, a wrong H on one tool is caught on its G43 line.
+CAM_TEST(PrerunCheck, ToolLengthCheckWithTableSetter) {
+  const double S = -305.0;
+  Setup s = viseBasicSetup();
+  s.job.toolLengthReference = {ToolLengthReferenceKind::kTableSetter, S};
+  s.job.workOffsets[0].value.z = -400.0 - S;  // same part zero as the tool_length job
+  for (auto& [n, r] : s.job.lengthOffsets) r.geometry += S;  // H = S + L, as TOOL OFFSET MESUR stores it
+  EXPECT_NO_ISSUES(check(s, kClean));
+
+  // Wear within the tolerance (0.05 mm) passes; beyond it fails.
+  Setup worn = s;
+  worn.job.lengthOffsets[2].wear = -0.04;
+  EXPECT_NO_ISSUES(check(worn, kClean));
+  worn.job.lengthOffsets[2].wear = -0.06;
+  EXPECT_ISSUE(check(worn, kClean), IssueKind::kToolLengthMismatch, Severity::kError, 14);
+
+  // T2 touched off wrong by 2 mm (or the wrong tool put in pocket 2).
+  Setup bad = s;
+  bad.job.lengthOffsets[2].geometry -= 2.0;
+  const auto issues = check(bad, kClean);
+  EXPECT_ISSUE(issues, IssueKind::kToolLengthMismatch, Severity::kError, 14);
+  CAM_EXPECT(issues.size() == 1);  // T1 / H1 on line 7 still passes
+  const std::string& msg = issues[0].message;
+  CAM_EXPECT(msg.find("H2 -217") != std::string::npos);           // the H value
+  CAM_EXPECT(msg.find("setter top Z -305") != std::string::npos);  // S
+  CAM_EXPECT(msg.find("tool length 88 mm") != std::string::npos);  // H - S
+  CAM_EXPECT(msg.find("gauge length 90 mm") != std::string::npos); // the real tool
+  CAM_EXPECT(msg.find("2 mm below") != std::string::npos);         // the crash direction
+
+  // The same H values read as plain tool lengths (S forgotten) are all wrong.
+  Setup forgot = s;
+  forgot.job.toolLengthReference = {};
+  int mismatches = 0;
+  for (const Issue& i : check(forgot, kClean)) mismatches += i.kind == IssueKind::kToolLengthMismatch;
+  CAM_EXPECT(mismatches == 2);
+
+  // A wrong setter top Z shows up on every tool.
+  Setup wrongS = s;
+  wrongS.job.toolLengthReference.setterTopZ = S + 1.0;
+  mismatches = 0;
+  for (const Issue& i : check(wrongS, kClean)) mismatches += i.kind == IssueKind::kToolLengthMismatch;
+  CAM_EXPECT(mismatches == 2);
+
+  // Spindle tool unknown: the length cannot be checked (cannot verify, not a silent pass).
+  s.machine.shopRules.hMustMatchT = false;
+  EXPECT_ISSUE(check(s, "G43 H1 Z10.\n"), IssueKind::kToolLengthMismatch, Severity::kCannotVerify, 1);
+}
+
+CAM_TEST(PrerunCheck, JobPlaceholdersCannotVerify) {
+  Setup s = viseBasicSetup();
+  s.job.placeholders = {{"work_offsets.G54", "not read off the control yet"}};
+  const auto issues = check(s, kClean);
+  EXPECT_ISSUE(issues, IssueKind::kPlaceholderData, Severity::kCannotVerify, 0);
+  CAM_EXPECT(issues[0].message.find("job value work_offsets.G54 is a PLACEHOLDER") != std::string::npos);
+}
+
+CAM_TEST(PrerunCheck, ShopTemplateIsCannotVerifyOnly) {
+  auto machine = parseMachineFile(testdata::shopMachineText());
+  auto job = parseJobFile(testdata::jobText("shop_template"));
+  CAM_ASSERT(machine.ok() && job.ok());
+  Setup s{machine.value(), job.value()};
+  const char* program =
+      "%\nO1000\nG20 G90 G17 G40 G49 G80\nT1 M06\nG00 G54 X0. Y0. S5000 M03\nG43 H01 Z1.\nG01 Z-0.1 F10.\n"
+      "G41 D01 X1. F20.\nG40 X0.\nG00 Z1.\nT2 M06\nG43 H02 Z1.\nG81 Z-0.5 R0.1 F5.\nG80\nM30\n%\n";
+  const auto issues = check(s, program);
+  std::size_t jobPlaceholders = 0;
+  for (const Issue& i : issues) {
+    if (i.severity != Severity::kCannotVerify)
+      testing::reportFailure(__FILE__, __LINE__, "template reports more than cannot verify:" + describe(issues));
+    if (i.kind == IssueKind::kPlaceholderData && i.message.rfind("job value", 0) == 0) ++jobPlaceholders;
+  }
+  CAM_EXPECT(jobPlaceholders == s.job.placeholders.size());
+  CAM_EXPECT(jobPlaceholders >= 10);
 }
 
 CAM_TEST(PrerunCheck, ToolGeometry) {

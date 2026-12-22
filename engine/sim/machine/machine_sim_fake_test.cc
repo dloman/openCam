@@ -231,3 +231,92 @@ CAM_TEST(MachineSimFake, DeterministicAcrossRuns) {
   }
   CAM_EXPECT(a.assumptions == b.assumptions);
 }
+
+// Table tool setter (H = S + L, G54 Z from the setter top): the same physical setup as viseSetup
+// must give the same results, and part zero sits at machine Z = G54.z + S.
+namespace {
+setup::Setup tableSetterSetup(double s) {
+  auto v = viseSetup();
+  v.job.toolLengthReference = {setup::ToolLengthReferenceKind::kTableSetter, s};
+  v.job.workOffsets[0].value.z = -400.0 - s;
+  for (auto& [n, r] : v.job.lengthOffsets) r.geometry += s;
+  v.job.lengthCheckTolerance = 0.01;
+  return v;
+}
+}  // namespace
+
+CAM_TEST(MachineSimFake, TableSetterPlacesPartZeroLikeToolLength) {
+  const std::vector<std::string> peck = {"T3 M06", "G00 G90 G54 X120. Y30. S2000 M03", "G43 H03 Z25. M08",
+                                         "G83 Z-45. R2. Q5. F150.", "G80", "G00 Z25.", "M30"};
+  const auto base = run(peck);
+  const auto setter = run(peck, {}, tableSetterSetup(-305.0));
+  const Issue* a = findIssue(base, IssueKind::kFixtureContact, 7);
+  const Issue* b = findIssue(setter, IssueKind::kFixtureContact, 7);
+  CAM_ASSERT(a != nullptr && b != nullptr);
+  CAM_EXPECT(a->bodies == b->bodies);
+  // Machine Z at the contact: G54.z + H + Z = (-400 + 305) + (-305 + 115) + (-30), as before.
+  CAM_EXPECT_NEAR(b->axes[2].value, a->axes[2].value, 1e-9);
+  CAM_EXPECT(findIssue(setter, IssueKind::kToolLengthMismatch, 6) == nullptr);
+  // An air program verifies with the setter setup too.
+  const auto air = run({"T1 M06", "G00 G90 G54 X50. Y30. S8000 M03", "G43 H01 Z25. M08", "Z50.", "X60.",
+                        "G91 G28 Z0.", "G90", "M30"},
+                       {}, tableSetterSetup(-305.0));
+  if (air.status != RunStatus::kVerified) std::printf("%s", describe(air).c_str());
+  CAM_EXPECT(air.status == RunStatus::kVerified);
+}
+
+CAM_TEST(MachineSimFake, WrongHIsAToolLengthMismatchOnTheG43Line) {
+  auto s = tableSetterSetup(-305.0);
+  s.job.lengthOffsets[1].geometry -= 3.0;  // H1 touched off 3 mm short: the real tip goes 3 mm low
+  const auto r = run({"T1 M06", "G00 G90 G54 X50. Y30. S8000 M03", "G43 H01 Z25. M08", "Z50.", "M30"}, {}, s);
+  const Issue* is = findIssue(r, IssueKind::kToolLengthMismatch, 6);
+  CAM_ASSERT(is != nullptr);
+  CAM_EXPECT(is->severity == Severity::kError);
+  CAM_EXPECT_NEAR(is->value, 92.0, 1e-9);   // H - S
+  CAM_EXPECT_NEAR(is->limit, 95.0, 1e-9);   // gauge length
+  CAM_EXPECT(r.status == RunStatus::kIssuesFound);
+  // A wrong setter top Z is caught the same way.
+  auto t = tableSetterSetup(-305.0);
+  t.job.toolLengthReference.setterTopZ = -300.0;
+  const auto w = run({"T1 M06", "G00 G90 G54 X50. Y30. S8000 M03", "G43 H01 Z25. M08", "M30"}, {}, t);
+  CAM_EXPECT(findIssue(w, IssueKind::kToolLengthMismatch, 6) != nullptr);
+  CAM_EXPECT(w.status != RunStatus::kVerified);
+}
+
+CAM_TEST(MachineSimFake, JobPlaceholderCannotVerify) {
+  auto s = viseSetup();
+  s.job.placeholders.push_back({"work_offsets.G54", "not read off the control"});
+  const auto r = run({"T1 M06", "G00 G90 G54 X50. Y30.", "M30"}, {}, s);
+  CAM_EXPECT(r.status == RunStatus::kCannotVerify);
+}
+
+// Setting 49 (skip same tool change): an M06 for the tool already in the spindle.
+CAM_TEST(MachineSimFake, SkipSameToolChangeSetting49) {
+  const std::vector<std::string> body = {"T1 M06", "G00 G90 G54 X50. Y30. S8000 M03", "G43 H01 Z25. M08", "T1 M06",
+                                         "G00 X60.", "M30"};
+  SimOptions stay;
+  stay.toolChangeXY = ToolChangeXY::kStay;
+  // ON: nothing moves; the X move continues from the known position at Z25.
+  auto on = viseSetup();
+  on.machine.profile.skipSameToolChange = setup::OnOffSetting::kOn;
+  const auto a = run(body, stay, on);
+  if (a.status != RunStatus::kVerified) std::printf("%s", describe(a).c_str());
+  CAM_EXPECT(a.status == RunStatus::kVerified);
+  CAM_EXPECT(a.toolChangeMoves == 0);
+  // OFF: the full tool-change retract is simulated.
+  auto off = viseSetup();
+  off.machine.profile.skipSameToolChange = setup::OnOffSetting::kOff;
+  const auto b = run(body, stay, off);
+  CAM_EXPECT(b.toolChangeMoves == 1);
+  CAM_EXPECT(b.status == RunStatus::kVerified);
+  // Unset: the retract is swept in case it happens, then Z is unknown: the next move cannot be
+  // cleared (fail closed).
+  const auto c = run(body, stay, viseSetup());
+  CAM_EXPECT(c.toolChangeMoves == 1);
+  CAM_EXPECT(c.status == RunStatus::kCannotVerify);
+  if (!findIssue(c, IssueKind::kCannotVerify, 8)) std::printf("%s", describe(c).c_str());
+  CAM_EXPECT(findIssue(c, IssueKind::kCannotVerify, 8) != nullptr);  // the X move after M06
+  // A different tool is always a real tool change, whatever Setting 49 says.
+  const auto d = run({"T1 M06", "G00 G90 G54 X50. Y30. S8000 M03", "G43 H01 Z25. M08", "T5 M06", "M30"}, stay, on);
+  CAM_EXPECT(d.toolChangeMoves == 1);
+}

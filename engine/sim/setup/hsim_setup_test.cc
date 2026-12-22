@@ -35,7 +35,7 @@ void expectError(const Result<T>& r, ErrorCode code, const std::string& part, in
 
 // A machine using every shape and a trunnion: rotary joints, continuous C, an STL body.
 const char* kTrunnionMachine = R"({
-  "schema": "hsim.machine/1", "units": "mm", "id": "trunnion", "name": "test trunnion",
+  "schema": "hsim.machine/2", "units": "mm", "id": "trunnion", "name": "test trunnion",
   "controller": "haas", "max_spindle_rpm": 12000, "tool_capacity": 30,
   "capabilities": {"cycles": ["G81"], "cutter_compensation": true, "arcs_ijk_incremental": true,
                    "max_arc_sweep_deg": 180, "tilted_plane": true, "tool_center_point": true,
@@ -69,7 +69,7 @@ const char* kTrunnionMachine = R"({
     "comp_startup": "type_b", "comp_style": "fanuc", "g73_retract": 0.25, "g83_clearance": 0.75,
     "g83_retract_above_r": 0.1, "arc_radius_tolerance": 0.01,
     "block_delete": false, "max_subprogram_nesting": 3, "comp_max_non_plane_blocks": 2,
-    "dwell_p_without_decimal": "seconds"},
+    "dwell_p_without_decimal": "seconds", "skip_same_tool_change": "unset"},
   "shop_rules": {"h_must_match_t": false, "d_must_match_t": true},
   "placeholders": [{"field": "links[3].joint.origin", "note": "pivot not measured"}]
 })";
@@ -122,7 +122,7 @@ void expectSameMachine(const MachineFile& a, const MachineFile& b) {
              p.g83Clearance == q.g83Clearance && p.g83RetractAboveR == q.g83RetractAboveR &&
              p.arcRadiusTolerance == q.arcRadiusTolerance && p.blockDelete == q.blockDelete &&
              p.maxSubprogramNesting == q.maxSubprogramNesting && p.compMaxNonPlaneBlocks == q.compMaxNonPlaneBlocks &&
-             p.dwellPWithoutDecimal == q.dwellPWithoutDecimal);
+             p.dwellPWithoutDecimal == q.dwellPWithoutDecimal && p.skipSameToolChange == q.skipSameToolChange);
   CAM_EXPECT(a.shopRules.hMustMatchT == b.shopRules.hMustMatchT && a.shopRules.dMustMatchT == b.shopRules.dMustMatchT);
   CAM_ASSERT(a.placeholders.size() == b.placeholders.size());
   for (std::size_t i = 0; i < a.placeholders.size(); ++i)
@@ -320,7 +320,13 @@ CAM_TEST(HsimSetupErrors, MachineFile) {
   const std::string m = testMachineText();
   EXPECT_MACHINE_ERROR("[1, 2]", ErrorCode::kParse, "machine: expected a JSON object");
   EXPECT_MACHINE_ERROR("{", ErrorCode::kParse, "machine:");
-  EXPECT_MACHINE_ERROR(REPLACE(m, "hsim.machine/1", "hsim.machine/2"), ErrorCode::kUnsupported, "machine: schema");
+  EXPECT_MACHINE_ERROR(REPLACE(m, "hsim.machine/2", "hsim.machine/3"), ErrorCode::kUnsupported, "machine: schema");
+  // Version 1 (no Setting 49 key) is refused, not read "mostly".
+  EXPECT_MACHINE_ERROR(REPLACE(m, "hsim.machine/2", "hsim.machine/1"), ErrorCode::kUnsupported, "machine: schema");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"(,
+    "skip_same_tool_change": "off")", ""), ErrorCode::kParse, "controller_profile.skip_same_tool_change: missing");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("skip_same_tool_change": "off")", R"("skip_same_tool_change": true)"),
+                       ErrorCode::kParse, "skip_same_tool_change: expected a string");
   EXPECT_MACHINE_ERROR(REPLACE(m, R"("units": "mm")", R"("units": "inch")"), ErrorCode::kUnsupported, "machine: units");
   // Unknown keys, at the root and deep inside.
   EXPECT_MACHINE_ERROR(REPLACE(m, R"("tool_capacity": 20,)", R"("tool_capacity": 20, "tool_capacty": 20,)"),
@@ -403,7 +409,37 @@ CAM_TEST(HsimSetupErrors, MachineFile) {
 
 CAM_TEST(HsimSetupErrors, JobFile) {
   const std::string j = jobText("vise_basic");
-  EXPECT_JOB_ERROR(REPLACE(j, "hsim.job/1", "hsim.setup/0-provisional"), ErrorCode::kUnsupported, "job: schema");
+  EXPECT_JOB_ERROR(REPLACE(j, "hsim.job/2", "hsim.setup/0-provisional"), ErrorCode::kUnsupported, "job: schema");
+  // Version 1 assumed H = gauge length without saying so: refused.
+  EXPECT_JOB_ERROR(REPLACE(j, "hsim.job/2", "hsim.job/1"), ErrorCode::kUnsupported, "job: schema");
+  EXPECT_JOB_ERROR(REPLACE(j, R"("units": "mm",
+  "description")", R"("units": "cm",
+  "description")"), ErrorCode::kUnsupported, "job: units: must be \"mm\" or \"inch\"");
+  // Tool length reference: required, closed set of kinds, setter_top_z only with table_setter.
+  const std::string ref = R"("tool_length_reference": {"kind": "tool_length"},)";
+  EXPECT_JOB_ERROR(REPLACE(j, ref, ""), ErrorCode::kParse, "job: tool_length_reference: missing (required)");
+  EXPECT_JOB_ERROR(REPLACE(j, ref, R"("tool_length_reference": {"kind": "presetter"},)"), ErrorCode::kInvalidArgument,
+                   "tool_length_reference.kind: unknown value \"presetter\"");
+  EXPECT_JOB_ERROR(REPLACE(j, ref, R"("tool_length_reference": {"kind": "table_setter"},)"), ErrorCode::kParse,
+                   "tool_length_reference.setter_top_z: missing");
+  EXPECT_JOB_ERROR(REPLACE(j, ref, R"("tool_length_reference": {"kind": "tool_length", "setter_top_z": -300},)"),
+                   ErrorCode::kParse, "tool_length_reference.setter_top_z: unknown field");
+  EXPECT_JOB_ERROR(REPLACE(j, R"("length_check_tolerance": 0.05,)", R"("length_check_tolerance": 0,)"),
+                   ErrorCode::kInvalidArgument, "length_check_tolerance: must be > 0");
+  EXPECT_JOB_ERROR(REPLACE(j, R"("length_check_tolerance": 0.05,)", ""), ErrorCode::kParse,
+                   "length_check_tolerance: missing");
+  // Job placeholders follow the machine file's rules.
+  EXPECT_JOB_ERROR(REPLACE(j, R"("placeholders": [])", R"("placeholders": [{"field": "work_offsets.G55", "note": ""}])"),
+                   ErrorCode::kInvalidArgument, "job: placeholders[0].field: \"work_offsets.G55\" is not a field");
+  EXPECT_JOB_ERROR(REPLACE(j, R"("placeholders": [])",
+                           R"("placeholders": [{"field": "stock", "note": ""}, {"field": "stock", "note": ""}])"),
+                   ErrorCode::kInvalidArgument, "duplicate placeholder");
+  EXPECT_JOB_ERROR(REPLACE(j, R"("placeholders": [])", R"("placeholders": [{"field": "placeholders", "note": ""}])"),
+                   ErrorCode::kInvalidArgument, "is not a field");
+  // The tool library's units must be the job's.
+  EXPECT_JOB_ERROR(REPLACE(j, R"("units": "mm",
+    "tools")", R"("units": "inch",
+    "tools")"), ErrorCode::kInvalidArgument, "tool_library.units: must be \"mm\" like the job's units");
   EXPECT_JOB_ERROR(REPLACE(j, R"("setup_wcs": "G54",)", R"("setup_wcs": "G54", "setupWcs": "G54",)"), ErrorCode::kParse,
                    "job: setupWcs: unknown field");
   EXPECT_JOB_ERROR(REPLACE(j, R"("machine_id": "test-vmc-synthetic",)", ""), ErrorCode::kParse,
@@ -538,4 +574,232 @@ CAM_TEST(HsimSetup, StlBodiesAreLoadedByTheCaller) {
   CAM_EXPECT(attachBodyMesh(f, "platter", tessellate(cube).value()).error().code == ErrorCode::kNotFound);
   CAM_EXPECT(attachBodyMesh(f, "nothing", tessellate(cube).value()).error().code == ErrorCode::kNotFound);
   CAM_EXPECT(attachBodyMesh(f, "cradle", Mesh{}).error().code == ErrorCode::kInvalidArgument);
+}
+
+// --- tool length reference, inch job files, job placeholders ----------------------------------------
+
+namespace {
+
+// The same job typed twice: in inch, as read off the control's screens, and in mm (every length
+// x 25.4). Bull nose, tip angle, wear, two work offsets, a cylinder fixture, a table setter.
+const char* kInchJob = R"({
+  "schema": "hsim.job/2", "units": "inch", "machine_id": "shop-haas-vmc",
+  "work_offsets": {"G55": [-10.5, -6.25, 2.5], "G54": [-15.0, -8.0, 3.0]},
+  "length_offsets": {"1": {"geometry": -17.0, "wear": -0.001}, "2": {"geometry": -16.5, "wear": 0.0}},
+  "diameter_offsets": {"1": {"geometry": 0.5, "wear": 0.0}, "2": {"geometry": 0.375, "wear": -0.001}},
+  "tool_library": {"schema": "cam.tools/1", "units": "inch", "tools": [
+    {"id": "t1", "number": 1, "description": "1/2 bull",
+     "cutter": {"shape": "bull", "diameter": 0.5, "corner_radius": 0.03, "flute_length": 1.25,
+                "shoulder_length": 1.4, "shank_diameter": 0.5, "overall_length": 3.0, "flutes": 3},
+     "holder": {"name": "ER32", "profile": [[0.875, 0.0], [1.25, 0.6], [1.25, 1.4], [0.8, 2.5]]},
+     "stick_out": 1.5, "gauge_length": 4.0},
+    {"id": "t2", "number": 2, "description": "3/8 drill",
+     "cutter": {"shape": "drill", "diameter": 0.375, "tip_angle_deg": 118.0, "flute_length": 2.0,
+                "shank_diameter": 0.375, "overall_length": 4.0},
+     "holder": {"name": "ER32", "profile": [[0.875, 0.0], [1.25, 0.6], [1.25, 1.4], [0.8, 2.5]]},
+     "stick_out": 2.0, "gauge_length": 4.5}]},
+  "setup_wcs": "G54",
+  "stock": {"min": [0.0, 0.0, -1.0], "max": [4.0, 2.0, 0.0]},
+  "fixtures": [
+    {"name": "jaw", "kind": "vise_jaw", "do_not_cut": true, "shape": "box", "min": [-1.0, -0.75, -3.0], "max": [5.0, 0.0, -0.2]},
+    {"name": "pin", "kind": "plate", "do_not_cut": true, "shape": "cylinder", "base_center": [-0.5, 1.0, -1.0],
+     "axis": [0, 0, 1], "radius": 0.125, "length": 0.75}],
+  "subprograms": [],
+  "tool_length_reference": {"kind": "table_setter", "setter_top_z": -21.0},
+  "length_check_tolerance": 0.002,
+  "placeholders": [{"field": "tool_length_reference.setter_top_z", "note": "not measured"}]
+})";
+
+const char* kMmTwinJob = R"({
+  "schema": "hsim.job/2", "units": "mm", "machine_id": "shop-haas-vmc",
+  "work_offsets": {"G55": [-266.7, -158.75, 63.5], "G54": [-381.0, -203.2, 76.2]},
+  "length_offsets": {"1": {"geometry": -431.8, "wear": -0.0254}, "2": {"geometry": -419.1, "wear": 0.0}},
+  "diameter_offsets": {"1": {"geometry": 12.7, "wear": 0.0}, "2": {"geometry": 9.525, "wear": -0.0254}},
+  "tool_library": {"schema": "cam.tools/1", "units": "mm", "tools": [
+    {"id": "t1", "number": 1, "description": "1/2 bull",
+     "cutter": {"shape": "bull", "diameter": 12.7, "corner_radius": 0.762, "flute_length": 31.75,
+                "shoulder_length": 35.56, "shank_diameter": 12.7, "overall_length": 76.2, "flutes": 3},
+     "holder": {"name": "ER32", "profile": [[22.225, 0.0], [31.75, 15.24], [31.75, 35.56], [20.32, 63.5]]},
+     "stick_out": 38.1, "gauge_length": 101.6},
+    {"id": "t2", "number": 2, "description": "3/8 drill",
+     "cutter": {"shape": "drill", "diameter": 9.525, "tip_angle_deg": 118.0, "flute_length": 50.8,
+                "shank_diameter": 9.525, "overall_length": 101.6},
+     "holder": {"name": "ER32", "profile": [[22.225, 0.0], [31.75, 15.24], [31.75, 35.56], [20.32, 63.5]]},
+     "stick_out": 50.8, "gauge_length": 114.3}]},
+  "setup_wcs": "G54",
+  "stock": {"min": [0.0, 0.0, -25.4], "max": [101.6, 50.8, 0.0]},
+  "fixtures": [
+    {"name": "jaw", "kind": "vise_jaw", "do_not_cut": true, "shape": "box", "min": [-25.4, -19.05, -76.2], "max": [127.0, 0.0, -5.08]},
+    {"name": "pin", "kind": "plate", "do_not_cut": true, "shape": "cylinder", "base_center": [-12.7, 25.4, -25.4],
+     "axis": [0, 0, 1], "radius": 3.175, "length": 19.05}],
+  "subprograms": [],
+  "tool_length_reference": {"kind": "table_setter", "setter_top_z": -533.4},
+  "length_check_tolerance": 0.0508,
+  "placeholders": [{"field": "tool_length_reference.setter_top_z", "note": "not measured"}]
+})";
+
+bool near9(double a, double b) { return std::abs(a - b) <= 1e-9; }
+bool near9(const Vec3& a, const Vec3& b) { return near9(a.x, b.x) && near9(a.y, b.y) && near9(a.z, b.z); }
+
+// Every field of two jobs, lengths within 1e-9 mm.
+void expectJobsNear(const JobFile& a, const JobFile& b, int line) {
+  auto check = [line](bool ok, const char* what) {
+    if (!ok) testing::reportFailure(__FILE__, line, std::string("jobs differ: ") + what);
+  };
+  check(a.description == b.description && a.machineId == b.machineId && a.setupWcs == b.setupWcs, "header");
+  check(a.workOffsets.size() == b.workOffsets.size(), "work offset count");
+  for (std::size_t i = 0; i < std::min(a.workOffsets.size(), b.workOffsets.size()); ++i)
+    check(a.workOffsets[i].code == b.workOffsets[i].code && near9(a.workOffsets[i].value, b.workOffsets[i].value),
+          "work offset");
+  auto regs = [&](const std::map<int, OffsetRegister>& x, const std::map<int, OffsetRegister>& y, const char* what) {
+    check(x.size() == y.size(), what);
+    for (const auto& [n, r] : x) {
+      auto it = y.find(n);
+      check(it != y.end() && near9(r.geometry, it->second.geometry) && near9(r.wear, it->second.wear), what);
+    }
+  };
+  regs(a.lengthOffsets, b.lengthOffsets, "length offsets");
+  regs(a.diameterOffsets, b.diameterOffsets, "diameter offsets");
+  check(a.tools.size() == b.tools.size(), "tool count");
+  for (std::size_t i = 0; i < std::min(a.tools.size(), b.tools.size()); ++i) {
+    const Tool &s = a.tools[i], &t = b.tools[i];
+    const Cutter &c = s.assembly.cutter, &d = t.assembly.cutter;
+    check(s.id == t.id && s.number == t.number && s.description == t.description &&
+              s.lengthOffset == t.lengthOffset && s.diameterOffset == t.diameterOffset,
+          "tool identity");
+    check(c.shape == d.shape && c.flutes == d.flutes && near9(c.diameter, d.diameter) &&
+              near9(c.cornerRadius, d.cornerRadius) && near9(c.tipDiameter, d.tipDiameter) &&
+              near9(c.tipAngle, d.tipAngle) && near9(c.fluteLength, d.fluteLength) &&
+              near9(c.shoulderLength, d.shoulderLength) && near9(c.shankDiameter, d.shankDiameter) &&
+              near9(c.overallLength, d.overallLength) && near9(c.threadPitch, d.threadPitch),
+          "cutter");
+    check(near9(s.assembly.stickOut, t.assembly.stickOut) && near9(s.assembly.gaugeLength, t.assembly.gaugeLength),
+          "stick-out / gauge length");
+    check(s.assembly.holder.name == t.assembly.holder.name &&
+              s.assembly.holder.profile.size() == t.assembly.holder.profile.size(),
+          "holder");
+    for (std::size_t k = 0; k < std::min(s.assembly.holder.profile.size(), t.assembly.holder.profile.size()); ++k)
+      check(near9(s.assembly.holder.profile[k].x, t.assembly.holder.profile[k].x) &&
+                near9(s.assembly.holder.profile[k].y, t.assembly.holder.profile[k].y),
+            "holder profile");
+    check(s.cuttingData.size() == t.cuttingData.size(), "cutting data");
+  }
+  check(near9(a.stock.min, b.stock.min) && near9(a.stock.max, b.stock.max), "stock");
+  check(a.fixtures.size() == b.fixtures.size(), "fixture count");
+  for (std::size_t i = 0; i < std::min(a.fixtures.size(), b.fixtures.size()); ++i) {
+    const Shape &s = a.fixtures[i].shape, &t = b.fixtures[i].shape;
+    check(a.fixtures[i].name == b.fixtures[i].name && a.fixtures[i].kind == b.fixtures[i].kind && s.kind == t.kind,
+          "fixture");
+    if (s.kind == ShapeKind::kBox && t.kind == ShapeKind::kBox)
+      check(near9(s.box.min, t.box.min) && near9(s.box.max, t.box.max), "fixture box");
+    if (s.kind == ShapeKind::kCylinder && t.kind == ShapeKind::kCylinder)
+      check(near9(s.baseCenter, t.baseCenter) && near9(s.axis, t.axis) && near9(s.radius, t.radius) &&
+                near9(s.length, t.length),
+            "fixture cylinder");
+  }
+  check(a.subprograms.size() == b.subprograms.size(), "subprograms");
+  check(a.toolLengthReference.kind == b.toolLengthReference.kind &&
+            near9(a.toolLengthReference.setterTopZ, b.toolLengthReference.setterTopZ),
+        "tool length reference");
+  check(near9(a.lengthCheckTolerance, b.lengthCheckTolerance), "length check tolerance");
+  check(a.placeholders.size() == b.placeholders.size(), "placeholder count");
+  for (std::size_t i = 0; i < std::min(a.placeholders.size(), b.placeholders.size()); ++i)
+    check(a.placeholders[i].field == b.placeholders[i].field && a.placeholders[i].note == b.placeholders[i].note,
+          "placeholder");
+}
+
+}  // namespace
+
+CAM_TEST(HsimSetup, ToolLengthReferenceLoads) {
+  auto basic = parseJobFile(jobText("vise_basic"));
+  CAM_ASSERT(basic.ok());
+  CAM_EXPECT(basic.value().toolLengthReference.kind == ToolLengthReferenceKind::kToolLength);
+  CAM_EXPECT(basic.value().toolLengthReference.offset() == 0.0);
+  CAM_EXPECT(basic.value().lengthCheckTolerance == 0.05);
+  CAM_EXPECT(basic.value().placeholders.empty());
+  auto setter = parseJobFile(REPLACE(jobText("vise_basic"), R"("tool_length_reference": {"kind": "tool_length"})",
+                                     R"("tool_length_reference": {"kind": "table_setter", "setter_top_z": -305.5})"));
+  if (!setter.ok()) testing::reportFailure(__FILE__, __LINE__, setter.error().message);
+  CAM_ASSERT(setter.ok());
+  CAM_EXPECT(setter.value().toolLengthReference.kind == ToolLengthReferenceKind::kTableSetter);
+  CAM_EXPECT(setter.value().toolLengthReference.offset() == -305.5);
+  jobRoundTrip(REPLACE(jobText("vise_basic"), R"("tool_length_reference": {"kind": "tool_length"})",
+                       R"("tool_length_reference": {"kind": "table_setter", "setter_top_z": -305.5})"));
+}
+
+CAM_TEST(HsimSetup, InchJobLoadsToItsMmTwin) {
+  auto inch = parseJobFile(kInchJob);
+  if (!inch.ok()) testing::reportFailure(__FILE__, __LINE__, inch.error().message);
+  auto mm = parseJobFile(kMmTwinJob);
+  if (!mm.ok()) testing::reportFailure(__FILE__, __LINE__, mm.error().message);
+  CAM_ASSERT(inch.ok() && mm.ok());
+  expectJobsNear(inch.value(), mm.value(), __LINE__);
+  // Spot values: converted once, angles and unit vectors untouched.
+  CAM_EXPECT_NEAR(inch.value().workOffsets[0].value.x, -381.0, 1e-9);
+  CAM_EXPECT_NEAR(inch.value().tools[1].assembly.cutter.tipAngle, degToRad(118.0), 1e-12);
+  CAM_EXPECT(inch.value().fixtures[1].shape.axis == (Vec3{0, 0, 1}));
+  CAM_EXPECT_NEAR(inch.value().toolLengthReference.setterTopZ, -533.4, 1e-9);
+  CAM_EXPECT_NEAR(inch.value().lengthCheckTolerance, 0.0508, 1e-12);
+  // The writer writes mm; reading that back gives the same job.
+  const std::string written = writeJobFile(inch.value());
+  CAM_EXPECT(written.find("\"units\": \"inch\"") == std::string::npos);
+  auto again = parseJobFile(written);
+  if (!again.ok()) testing::reportFailure(__FILE__, __LINE__, again.error().message + "\n" + written);
+  CAM_ASSERT(again.ok());
+  expectJobsNear(inch.value(), again.value(), __LINE__);
+}
+
+CAM_TEST(HsimSetupErrors, InchJobFile) {
+  const std::string j = kInchJob;
+  // Bounds apply after conversion: 4000 in = 101 600 mm is beyond the 100 000 mm bound.
+  EXPECT_JOB_ERROR(REPLACE(j, R"("G55": [-10.5,)", R"("G55": [-4000,)"), ErrorCode::kInvalidArgument,
+                   "work_offsets.G55[0]: out of range: -101600 not in [-1e+05, 1e+05] (mm, after converting from inch)");
+  // An mm tool library inside an inch job is refused, never mixed.
+  EXPECT_JOB_ERROR(REPLACE(j, R"("schema": "cam.tools/1", "units": "inch")", R"("schema": "cam.tools/1", "units": "mm")"),
+                   ErrorCode::kInvalidArgument, "tool_library.units: must be \"inch\" like the job's units");
+  // Cutting data has no defined inch meaning: refused.
+  EXPECT_JOB_ERROR(REPLACE(j, R"("stick_out": 2.0, "gauge_length": 4.5})",
+                           R"("stick_out": 2.0, "gauge_length": 4.5, "cutting": [{"material": "steel", "vc": 100, "fz": 0.002}]})"),
+                   ErrorCode::kUnsupported, "\"cutting\" data is not accepted in an inch job file");
+}
+
+CAM_TEST(HsimSetup, ShopTemplateLoads) {
+  auto r = parseJobFile(jobText("shop_template"));
+  if (!r.ok()) testing::reportFailure(__FILE__, __LINE__, r.error().message);
+  CAM_ASSERT(r.ok());
+  const JobFile& j = r.value();
+  CAM_EXPECT(j.machineId == "shop-haas-vmc");
+  CAM_EXPECT(j.toolLengthReference.kind == ToolLengthReferenceKind::kTableSetter);
+  CAM_EXPECT_NEAR(j.toolLengthReference.setterTopZ, -21.0 * 25.4, 1e-9);
+  CAM_EXPECT_NEAR(j.workOffsets[0].value.z, 3.0 * 25.4, 1e-9);
+  CAM_EXPECT_NEAR(j.lengthOffsets.at(1).total(), -17.0 * 25.4, 1e-9);
+  CAM_EXPECT_NEAR(j.tools[0].assembly.gaugeLength, 4.0 * 25.4, 1e-9);
+  // Every value to be copied off the control is marked.
+  for (const char* field : {"tool_length_reference.setter_top_z", "work_offsets.G54", "length_offsets.1",
+                            "length_offsets.2", "diameter_offsets.1", "diameter_offsets.2", "tool_library.tools[0]",
+                            "tool_library.tools[1]", "stock", "fixtures"}) {
+    bool found = false;
+    for (const Placeholder& p : j.placeholders) found = found || p.field == field;
+    if (!found) testing::reportFailure(__FILE__, __LINE__, std::string("template value not marked PLACEHOLDER: ") + field);
+  }
+  for (const Tool& t : j.tools) CAM_EXPECT(t.description.find("PLACEHOLDER") != std::string::npos);
+  // Written in mm, it reads back the same.
+  auto again = parseJobFile(writeJobFile(j));
+  CAM_ASSERT(again.ok());
+  expectJobsNear(j, again.value(), __LINE__);
+}
+
+CAM_TEST(HsimSetup, SkipSameToolChangeSetting) {
+  auto shop = parseMachineFile(shopMachineText());
+  CAM_ASSERT(shop.ok());
+  CAM_EXPECT(shop.value().profile.skipSameToolChange == OnOffSetting::kOn);  // Setting 49: ON
+  auto test = parseMachineFile(testMachineText());
+  CAM_ASSERT(test.ok());
+  CAM_EXPECT(test.value().profile.skipSameToolChange == OnOffSetting::kOff);
+  auto unset = parseMachineFile(REPLACE(testMachineText(), R"("skip_same_tool_change": "off")",
+                                        R"("skip_same_tool_change": "unset")"));
+  CAM_ASSERT(unset.ok());
+  CAM_EXPECT(unset.value().profile.skipSameToolChange == OnOffSetting::kUnset);
+  CAM_EXPECT(ControllerProfile{}.skipSameToolChange == OnOffSetting::kUnset);  // fail-closed default
+  machineRoundTrip(REPLACE(testMachineText(), R"("skip_same_tool_change": "off")", R"("skip_same_tool_change": "on")"));
 }

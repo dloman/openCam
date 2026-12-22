@@ -1,6 +1,9 @@
-# hsim setup files: `hsim.machine/1` and `hsim.job/1`
+# hsim setup files: `hsim.machine/2` and `hsim.job/2`
 
-Status: version 1, written for task V7 (decisions 0007 and 0009). Reader and writer:
+Status: version 2, written for task V7 (decisions 0007 and 0009). Version 2 (2026-12-21) added
+the job's `tool_length_reference`, `length_check_tolerance`, `placeholders`, and inch job files,
+and the machine profile's `skip_same_tool_change` (Setting 49). Version 1 files are refused:
+add those keys and change the schema. Reader and writer:
 `engine/sim/setup/hsim_setup.h`; pre-run checks and simulation inputs:
 `engine/sim/setup/prerun_check.h`. Examples: `fixtures/hsim/`.
 
@@ -8,8 +11,8 @@ hsim needs everything the control knows that the program does not say. It comes 
 
 | File | One per | Holds |
 | --- | --- | --- |
-| machine file, `hsim.machine/1` | machine | kinematics and travel (RFC 0007 `MachineDefinition`), machine bodies, controller profile, shop rules, placeholder markers |
-| job file, `hsim.job/1` | job | work offsets, H and D tables, the tools in the machine, stock, workholding, subprogram files |
+| machine file, `hsim.machine/2` | machine | kinematics and travel (RFC 0007 `MachineDefinition`), machine bodies, controller profile, shop rules, placeholder markers |
+| job file, `hsim.job/2` | job | work offsets, H and D tables, how H was measured, the tools in the machine, stock, workholding, subprogram files, placeholder markers |
 
 ## Common rules
 
@@ -19,8 +22,9 @@ hsim needs everything the control knows that the program does not say. It comes 
   missing (required: non-flute contact depends on it)`). There are no silent defaults for
   anything that decides where the tool or the machine goes. This is decision 0009 rule 1 (fail
   closed) applied to input.
-- `"units"` must be `"mm"`. Lengths are mm, feeds mm/min. Angles are degrees, only in keys that
-  end in `_deg` (or `_deg_per_min` for rates); the reader converts them to radians.
+- `"units"` must be `"mm"` in a machine file. A job file may also say `"inch"` (see "Inch job
+  files" below). Lengths are mm, feeds mm/min. Angles are degrees, only in keys that end in
+  `_deg` (or `_deg_per_min` for rates); the reader converts them to radians.
 - Every coordinate and length is bounded by 100 000 mm in magnitude; other bounds are given
   below.
 - The readers do no file I/O. Files the setup refers to (STL meshes, subprograms) are read by the
@@ -32,7 +36,7 @@ hsim needs everything the control knows that the program does not say. It comes 
 
 ### Version rules
 
-- `schema` names the format and its version: `hsim.machine/1`, `hsim.job/1`.
+- `schema` names the format and its version: `hsim.machine/2`, `hsim.job/2`.
 - Readers accept only the versions they know and refuse every other one (`kUnsupported`). A file
   is never read "mostly".
 - Because readers reject unknown keys, **any** change to a format (new key, new allowed value,
@@ -40,11 +44,11 @@ hsim needs everything the control knows that the program does not say. It comes 
   writer writes the newest.
 - Changing the meaning of a key without a new version is never allowed.
 
-## Machine file (`hsim.machine/1`)
+## Machine file (`hsim.machine/2`)
 
 ```json
 {
-  "schema": "hsim.machine/1",
+  "schema": "hsim.machine/2",
   "units": "mm",
   "id": "shop-haas-vmc",
   "name": "Shop Haas VMC",
@@ -88,7 +92,8 @@ hsim needs everything the control knows that the program does not say. It comes 
     "block_delete": true,
     "max_subprogram_nesting": 4,
     "comp_max_non_plane_blocks": 1,
-    "dwell_p_without_decimal": "milliseconds"
+    "dwell_p_without_decimal": "milliseconds",
+    "skip_same_tool_change": "on"
   },
   "shop_rules": {"h_must_match_t": true, "d_must_match_t": true},
   "placeholders": [{"field": "links[1].joint.min", "note": "Y travel not measured yet"}]
@@ -156,6 +161,7 @@ allows it; the interpreter then refuses the codes that depend on them ("cannot v
 | `max_subprogram_nesting` | integer 1..20 | M97/M98 nesting limit; `maxSubprogramNesting` |
 | `comp_max_non_plane_blocks` | integer 0..10 | blocks without XY motion allowed in comp; `compMaxNonPlaneBlocks` |
 | `dwell_p_without_decimal` | `unset`, `milliseconds`, `seconds` | how G04/G82 P without a decimal point is read (for cycle time, V8; not used by the interpreter today) |
+| `skip_same_tool_change` | `unset`, `off`, `on` | Setting 49. For an M06 that asks for the tool already in the spindle (spindle tool known), the machine model (V4) moves nothing when `on`, runs the full tool-change move when `off`, and when `unset` sweeps the move in case it happens and then treats Z as unknown (fail closed: the next motions cannot be verified until Z is known again) |
 
 The setting numbers are the founder's to confirm against the shop's control generation.
 
@@ -168,11 +174,11 @@ the run, and one used where the spindle tool is not known is "cannot verify".
 key that exists, and each field is listed once. Any placeholder makes every run "cannot verify":
 a machine file is only for real use when its list is empty and the founder has reviewed it.
 
-## Job file (`hsim.job/1`)
+## Job file (`hsim.job/2`)
 
 ```json
 {
-  "schema": "hsim.job/1",
+  "schema": "hsim.job/2",
   "units": "mm",
   "description": "100 x 60 x 20 part in a 6 inch vise (optional)",
   "machine_id": "shop-haas-vmc",
@@ -199,7 +205,10 @@ a machine file is only for real use when its list is empty and the founder has r
     {"name": "stop pin", "kind": "plate", "do_not_cut": true,
      "shape": "cylinder", "base_center": [-10, 30, -20], "axis": [0, 0, 1], "radius": 4, "length": 15}
   ],
-  "subprograms": [{"number": 1000, "path": "O1000.nc"}]
+  "subprograms": [{"number": 1000, "path": "O1000.nc"}],
+  "tool_length_reference": {"kind": "table_setter", "setter_top_z": -305.0},
+  "length_check_tolerance": 0.05,
+  "placeholders": [{"field": "tool_length_reference.setter_top_z", "note": "not measured yet"}]
 }
 ```
 
@@ -217,6 +226,32 @@ sense (`subprograms: []`), but the key must be there.
 | `stock` | box `min` < `max` in `setup_wcs` coordinates |
 | `fixtures` | workholding, see below |
 | `subprograms` | `{"number", "path"}`: O numbers the program calls with M98 (1..99999, unique) and the file the caller loads for each |
+| `tool_length_reference` | how the H values were measured, see below. Required: hsim never assumes it |
+| `length_check_tolerance` | > 0, <= 10 mm: how far H minus S may differ from a tool's `gauge_length` (pre-run check `tool_length_mismatch`) |
+| `placeholders` | values that were not read off the control yet; may be empty. Same rules as the machine file's (`field` is a path into this file, listed once). Each is a `placeholder_data` "cannot verify" before the run. Paths into `tool_library.tools[i]` use the file's order; the writer writes tools sorted by `id`, so keep ids in T order when using indexed placeholders |
+
+**Tool length reference.** H = S + L for every tool, where L is the tool's real gauge length
+(gauge line to tip, `gauge_length`) and S depends on how the shop measures:
+
+| `kind` | keys | S | Use when |
+| --- | --- | --- | --- |
+| `tool_length` | none | 0 | H is the gauge-line-to-tip length (a presetter, or lengths typed in). Work offset Z is the machine Z of part zero in gauge-point terms |
+| `table_setter` | `setter_top_z` (mm, -100 000..100 000) | `setter_top_z` | Tool lengths are set by jogging each tool down to a tool setter mounted on the table and pressing TOOL OFFSET MESUR, so each H is a machine Z reading S + L; work offset Z is measured from the setter top (a Haimer 3D taster on the stock, then the difference to the setter). `setter_top_z` is the machine Z of the setter top in the spindle gauge-point frame: the machine Z a tool of zero length would read on it |
+
+`setter_top_z` is forbidden with `tool_length` (unknown key). How Haas Setting 64 (T OFS MEAS
+USES WORK, ON on the shop's control) changes what TOOL OFFSET MESUR stores is still open
+(docs/hsim/shop-haas-settings.md); if it folds G54 Z into H, the tool length check below will
+report every tool.
+
+**Inch job files.** `"units": "inch"` lets every value be copied straight off an inch control's
+screens. The reader multiplies every length in the file by exactly 25.4 once, at load: work
+offsets, H and D registers, `setter_top_z`, `length_check_tolerance`, stock, fixture shapes,
+and every tool length (diameter, corner radius, tip diameter, flute, shoulder, shank, overall
+length, pitch, holder profile, stick-out, gauge length). Angles (`_deg` keys) and unit vectors
+(`axis`) are unchanged. Bounds (100 000 mm, 2000 mm for registers) apply after conversion. The
+embedded `tool_library` must say `"units": "inch"` too (mixed units are refused), and may not
+carry `cutting` data (its inch meaning is not defined). In memory everything is mm; the writer
+always writes mm.
 
 **Tools.** On top of the `cam.tools/1` rules, every tool must give, explicitly:
 `number` (the T number, 1..999, unique in the job), `cutter.flute_length` (> 0; non-flute contact
@@ -235,11 +270,13 @@ contact. (Cuttable fixtures such as soft jaws are not modelled; `false` is refus
 
 ## Coordinates (Haas convention, to be confirmed on the shop's control)
 
-Work offset values are machine coordinates. With G43 H active the gauge line sits at
-`machine Z = work.z + H + Z` and the tool tip at program `Z`; `machine X = work.x + X`,
-`machine Y = work.y + Y`. The formula holds whether the shop measures H as a positive gauge
-length (with a negative work Z) or as the negative machine Z of the tool tip at a reference
-surface (with a small work Z).
+Work offset values are machine coordinates. With G43 H active the control puts the gauge line at
+`machine Z = work.z + H + Z`; `machine X = work.x + X`, `machine Y = work.y + Y`. The real tool
+hangs its real gauge length L below the gauge line. With H = S + L (see "Tool length
+reference"), the real tip is at `work.z + S + Z` in gauge-point terms, so **part zero is at
+machine (work.x, work.y, work.z + S)** for every work offset, and stock and fixtures are placed
+there. For `tool_length` (S = 0) this is the familiar "tip at program Z". A wrong H moves the
+real tip by H - S - L, which the tool length check reports and the machine model sweeps.
 
 ## Pre-run checks (`prerunCheck`)
 
@@ -251,12 +288,13 @@ may be called verified only when there are none.
 | --- | --- | --- |
 | `machine_invalid` | error | `validate()` fails, no kinematics, or a body has no mesh (STL not loaded) |
 | `machine_mismatch` | error | `machine_id` is not the machine file's `id` |
-| `placeholder_data` | cannot verify | one per placeholder in the machine file |
+| `placeholder_data` | cannot verify | one per placeholder in the machine file and in the job file |
 | `unsupported_profile` | cannot verify | reserved: no profile value is refused before the run today (an inch control is modelled; a comp style the interpreter does not model is refused at the G41/G42 line) |
 | `tool_number_out_of_range` | error | a job tool number above the machine's `tool_capacity` |
 | `flute_length_missing` | error | a tool with no flute length (setups built in code) |
 | `tool_geometry_missing` | error | a tool without shank, overall length, stick-out, gauge length, or holder profile |
-| `work_offset_outside_travel` | error | a work offset's X or Y outside travel; or, for every work offset the program uses (G54 if it names none) and every H it uses, the gauge line at program Z0 outside Z travel |
+| `work_offset_outside_travel` | error | a work offset's X or Y outside travel; or, for every work offset the program uses (G54 if it names none) and every H it uses, the gauge line at program Z0 outside Z travel. Reported on the line where the program first selects that work offset (X/Y), or where the offset and the H are first both in effect (Z: the later of the two lines in one program, else the H line); line 0 when the program never names the offset |
+| `tool_length_mismatch` | error / cannot verify | for each H used with spindle tool T (once per pair, on its first line): H geometry + wear - S differs from T's `gauge_length` by more than `length_check_tolerance`; the message gives both numbers and which way the tip is off / the spindle tool is not known at that line |
 | `unknown_tool` | error | a T word with no tool in the job |
 | `missing_length_offset` | error | an H word whose register is not set or is zero (geometry + wear) |
 | `missing_diameter_offset` | error | a D word whose register is not set or is zero |
@@ -274,3 +312,9 @@ Builds `InterpOptions` from the controller profile (peck clearance, chip-break r
 tolerance, block delete, nesting limit, D measure, comp start-up, non-plane block limit), the D
 table (geometry + wear per register), and the subprogram texts the caller loaded (exactly those
 listed in the job), plus the tool assembly for every T number. On an inch control it sets `controlInInch`; values stay in mm.
+
+## Template for the shop
+
+`fixtures/hsim/jobs/shop_template.job.json` is an inch job for `shop-haas-vmc` with a table
+setter, a vise, and two tools, every value marked in `placeholders`. Copy it per job, replace
+each value with what the control shows, and delete its placeholder entry.

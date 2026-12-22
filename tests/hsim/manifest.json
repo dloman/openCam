@@ -47,8 +47,8 @@
       "overrides": {"lengthOffsets": {"1": 950.0}},
       "expect": {"kind": "axis_overtravel", "line": 12, "lineText": "G43 H01 Z25.", "axis": "Z"},
       "detectedBy": "V4", "needs": ["V4", "V7"],
-      "today": {"kind": "work_offset_outside_travel", "line": 0, "messageContains": "outside Z travel"},
-      "notes": "V7's pre-run check already refuses the setup (G54 Z + H01 puts program Z0 outside Z travel), but as a setup issue without a line; the case wants the over-travel on the G43 block, which needs V4."
+      "today": {"kind": "work_offset_outside_travel", "line": 12, "lineText": "G43 H01 Z25.", "messageContains": "outside Z travel"},
+      "notes": "V7's pre-run check already refuses the setup (G54 Z + H01 puts program Z0 outside Z travel). Since the V7 table-setter change it reports this on the line where G54 and H01 are first both in effect (the G43 block, line 12; was line 0), and adds tool_length_mismatch on the same line (H01 950 is not T1's 95 mm gauge length). The case wants axis_overtravel on the G43 block, which needs V4."
     },
     {
       "id": "F08", "fault": "x_overtravel_wrong_g54", "title": "X over-travel from a wrong G54",
@@ -56,8 +56,8 @@
       "overrides": {"workOffsets": {"G54": [-850.0, -200.0, -400.0]}},
       "expect": {"kind": "axis_overtravel", "line": 11, "lineText": "G00 G90 G54 X50.", "axis": "X"},
       "detectedBy": "V4", "needs": ["V4", "V7"],
-      "today": {"kind": "work_offset_outside_travel", "line": 0, "messageContains": "outside X travel"},
-      "notes": "V7's pre-run check already refuses the setup (G54 X outside X travel), but as a setup issue without a line; the case wants the over-travel on the first G54 move, which needs V4."
+      "today": {"kind": "work_offset_outside_travel", "line": 11, "lineText": "G00 G90 G54 X50.", "messageContains": "outside X travel"},
+      "notes": "V7's pre-run check already refuses the setup (G54 X outside X travel). Since the V7 table-setter change it reports this on the line that first selects G54 (line 11; was line 0). The case wants axis_overtravel on the first G54 move, which needs V4."
     },
     {
       "id": "F09", "fault": "g43_without_h", "title": "G43 without H",

@@ -96,6 +96,25 @@ const char* dwellName(DwellPWithoutDecimal d) {
   return "?";
 }
 
+const char* onOffName(OnOffSetting v) {
+  switch (v) {
+    case OnOffSetting::kUnset: return "unset";
+    case OnOffSetting::kOff: return "off";
+    case OnOffSetting::kOn: return "on";
+  }
+  return "?";
+}
+
+std::string placeholdersText(const std::vector<Placeholder>& placeholders) {
+  std::string o = "  \"placeholders\": [";
+  for (std::size_t i = 0; i < placeholders.size(); ++i) {
+    o += i ? ",\n" : "\n";
+    o += "    {\"field\": " + quoted(placeholders[i].field) + ", \"note\": " + quoted(placeholders[i].note) + "}";
+  }
+  o += placeholders.empty() ? "]\n" : "\n  ]\n";
+  return o;
+}
+
 std::string registersText(const std::map<int, OffsetRegister>& regs) {
   if (regs.empty()) return "{}";
   std::string o = "{";
@@ -174,16 +193,12 @@ std::string writeMachineFile(const MachineFile& f) {
   o += "    \"block_delete\": " + boolean(p.blockDelete) + ",\n";
   o += "    \"max_subprogram_nesting\": " + std::to_string(p.maxSubprogramNesting) + ",\n";
   o += "    \"comp_max_non_plane_blocks\": " + std::to_string(p.compMaxNonPlaneBlocks) + ",\n";
-  o += "    \"dwell_p_without_decimal\": " + quoted(dwellName(p.dwellPWithoutDecimal)) + "\n";
+  o += "    \"dwell_p_without_decimal\": " + quoted(dwellName(p.dwellPWithoutDecimal)) + ",\n";
+  o += "    \"skip_same_tool_change\": " + quoted(onOffName(p.skipSameToolChange)) + "\n";
   o += "  },\n";
   o += "  \"shop_rules\": {\"h_must_match_t\": " + boolean(f.shopRules.hMustMatchT) +
        ", \"d_must_match_t\": " + boolean(f.shopRules.dMustMatchT) + "},\n";
-  o += "  \"placeholders\": [";
-  for (std::size_t i = 0; i < f.placeholders.size(); ++i) {
-    o += i ? ",\n" : "\n";
-    o += "    {\"field\": " + quoted(f.placeholders[i].field) + ", \"note\": " + quoted(f.placeholders[i].note) + "}";
-  }
-  o += f.placeholders.empty() ? "]\n" : "\n  ]\n";
+  o += placeholdersText(f.placeholders);
   return o + "}\n";
 }
 
@@ -217,7 +232,14 @@ std::string writeJobFile(const JobFile& j) {
     o += i ? ",\n" : "\n";
     o += "    {\"number\": " + std::to_string(j.subprograms[i].number) + ", \"path\": " + quoted(j.subprograms[i].path) + "}";
   }
-  o += j.subprograms.empty() ? "]\n" : "\n  ]\n";
+  o += j.subprograms.empty() ? "],\n" : "\n  ],\n";
+  const ToolLengthReference& t = j.toolLengthReference;
+  o += "  \"tool_length_reference\": ";
+  o += t.kind == ToolLengthReferenceKind::kTableSetter
+           ? "{\"kind\": \"table_setter\", \"setter_top_z\": " + number(t.setterTopZ) + "},\n"
+           : std::string("{\"kind\": \"tool_length\"},\n");
+  o += "  \"length_check_tolerance\": " + number(j.lengthCheckTolerance) + ",\n";
+  o += placeholdersText(j.placeholders);
   return o + "}\n";
 }
 

@@ -312,6 +312,7 @@ class Simulator {
       const BlockWords& b = trace.value().block(e);
       ++seq_;
       if (b.get('T')) selectedTool_ = static_cast<int>(std::lround(*b.get('T')));
+      nextMotion_ = static_cast<long long>(mi);
       modal(b, e.program);
       std::size_t consumed = 0;
       while (mi < motions.size() && motions[mi].program == e.program && motions[mi].line == b.line) {
@@ -364,6 +365,9 @@ class Simulator {
       setupIssue("the machine file has " + std::to_string(setup_.machine.placeholders.size()) +
                  " placeholder value(s) that are not measurements (first: " + setup_.machine.placeholders.front().field +
                  ")");
+    if (!job_.placeholders.empty())
+      setupIssue("the job file has " + std::to_string(job_.placeholders.size()) +
+                 " placeholder value(s) not read off the control (first: " + job_.placeholders.front().field + ")");
     if (job_.machineId != setup_.machine.id) setupIssue("the job is for machine '" + job_.machineId + "', not '" + setup_.machine.id + "'");
     if (!hasKinematics(machine_)) {
       auto st = validate(machine_);
@@ -444,6 +448,12 @@ class Simulator {
            "block's Z word (a G43/G49 block without Z makes Z unknown)");
     assume("the physical tool hangs from the gauge line by the tool's gauge length from the job; H is used only for "
            "the control's arithmetic");
+    if (job_.toolLengthReference.kind == setup::ToolLengthReferenceKind::kTableSetter)
+      assume("H values are tool setter readings (H = setter top Z + gauge length, setter top Z " +
+             fmt(job_.toolLengthReference.setterTopZ) + " mm) and work offset Z is measured from the setter top: "
+             "part zero is at machine Z = work offset Z + setter top Z");
+    else
+      assume("H values are gauge-line-to-tip lengths: part zero is at machine Z = work offset Z");
     assume("stock contacts are decided to the height-map resolution (" + fmt(opt_.stockResolution) +
            " mm): tool bodies are shrunk by " + fmt(erosion_) + " mm against the stock; V2's checks run as well");
     assume("arcs are split into chords within " + fmt(opt_.maxChordDeviation) + " mm, added to every clearance");
@@ -468,8 +478,16 @@ class Simulator {
     return inverse(p[static_cast<std::size_t>(wp_)]).toParent(g);
   }
   // Part zero of a work offset in workpiece-link home coordinates: where the gauge point is
-  // (no tool length) when the axes stand at the offset's values.
-  Vec3 partZero(Vec3 offset) const { return gaugeInWorkpiece({offset.x, offset.y, offset.z}); }
+  // (no tool length) when the axes stand at the offset's X/Y and at Z = offset.z + S.
+  // Why + S: the control puts the gauge line at Zprog + offset.z + H. The shop's H is
+  // S + L (S = 0 for "tool_length", the setter top Z for "table_setter"), and the real tip
+  // hangs L below the gauge line, so the real tip is at Zprog + offset.z + S in gauge-point
+  // terms: program Z0 is where the gauge point stands at Z = offset.z + S. A wrong H then shows
+  // up as a real tip off by (H - S - L), which the tool length check reports and the sweeps
+  // see. The same formula holds for every work offset; only the setup WCS places bodies.
+  Vec3 partZero(Vec3 offset) const {
+    return gaugeInWorkpiece({offset.x, offset.y, offset.z + job_.toolLengthReference.offset()});
+  }
 
   Frame toolLocal(double gaugeLength) const {
     const Vec3 dir = normalized(machine_.spindle.toolDirection);
@@ -683,6 +701,9 @@ class Simulator {
       hKnown_ = true;
       hRegister_ = reg;
       hValue_ = value;
+      // In an M06 block the tool changes after this (see run()); V7's pre-run scan checks that
+      // pair with the new tool, so V4 does not compare H with the old one here.
+      if (!b.hasM(6)) checkToolLength(program, b.line);
       if (!hasZ && !b.hasG(28)) zMayHaveMoved(program, b.line, "G43 without a Z word");
       return;
     }
@@ -696,6 +717,36 @@ class Simulator {
       return;
     }
     if (b.get('H') && lengthComp_) lengthUnknown(program, b.line, "H word without G43 while G43 is active");
+  }
+
+  // H - S must equal the real gauge length of the tool in the spindle (the same rule as V7's
+  // tool_length_mismatch, checked here too so a direct simulateOnMachine() caller can never get
+  // "verified" with a wrong H). With no known tool the motions are refused anyway.
+  void checkToolLength(const std::string& program, int line) {
+    if (tool_ == 0 || hRegister_ <= 0) return;
+    auto it = in_.assemblies->find(tool_);
+    if (it == in_.assemblies->end()) return;  // reported by setTool
+    const double s0 = job_.toolLengthReference.offset();
+    const double implied = hValue_ - s0;
+    const double real = it->second.gaugeLength;
+    if (std::fabs(implied - real) <= job_.lengthCheckTolerance) return;
+    Issue is;
+    is.kind = IssueKind::kToolLengthMismatch;
+    is.severity = Severity::kError;
+    is.program = program;
+    is.line = line;
+    is.motionIndex = nextMotion_;
+    is.axes = axes(q_);
+    fillContext(is, nullptr);
+    is.workOffset = lastWcs_;
+    if (const setup::WorkOffset* w = setup::findWorkOffset(job_, lastWcs_)) is.workOffsetValue = w->value;
+    is.value = implied;
+    is.limit = real;
+    is.message = where(program, line) + ": H" + std::to_string(hRegister_) + " " + fmt(hValue_) +
+                 (s0 != 0.0 ? " minus setter top Z " + fmt(s0) : std::string()) + " gives tool length " + fmt(implied) +
+                 " mm, but T" + std::to_string(tool_) + " has gauge length " + fmt(real) + " mm (tolerance " +
+                 fmt(job_.lengthCheckTolerance) + " mm)";
+    addIssue(std::move(is));
   }
 
   void lengthUnknown(const std::string& program, int line, const std::string& why) {
@@ -715,6 +766,16 @@ class Simulator {
 
   void toolChange(const BlockWords& b, const std::string& program, long long nextMotion) {
     const int newTool = selectedTool_;
+    using setup::OnOffSetting;
+    const OnOffSetting skipSame = setup_.machine.profile.skipSameToolChange;
+    const bool sameTool = tool_ != 0 && tool_ == newTool;  // only when the spindle tool is known
+    if (sameTool && skipSame == OnOffSetting::kOn) {
+      // Haas Setting 49 ON: the control ignores an M06 for the tool already in the spindle.
+      // Nothing moves and the tool stays; state carries on unchanged.
+      assume("Setting 49 (skip same tool change) is ON: M06 of the tool already in the spindle does not move (" +
+             where(program, b.line) + ")");
+      return;
+    }
     if (!machine_.toolChangePosition) {
       cannot(program, b.line, nextMotion, "M06 but the machine file has no tool-change position");
       q_ = {kNaN, kNaN, kNaN};
@@ -743,15 +804,23 @@ class Simulator {
              ") starts from an unknown position and is not checked");
       q_[2] = tc.z;
     }
-    if (tool_ != 0 && tool_ == newTool)
-      assume("M06 of the tool already in the spindle is assumed to move Z to the tool-change position (" +
-             where(program, b.line) + ")");
+    if (sameTool && skipSame == OnOffSetting::kOff)
+      assume("Setting 49 (skip same tool change) is OFF: M06 of the tool already in the spindle moves Z to the "
+             "tool-change position (" + where(program, b.line) + ")");
     q_[2] = tc.z;
+    // Setting 49 not known: the move above was swept in case it happens, but Z may as well have
+    // stayed where it was, so it is unknown from here (fail closed).
+    if (sameTool && skipSame == OnOffSetting::kUnset)
+      zMayHaveMoved(program, b.line, "M06 of the tool already in the spindle with Setting 49 (skip same tool change) "
+                                     "not set in the machine file");
     switch (opt_.toolChangeXY) {
       case ToolChangeXY::kUnknown: q_[0] = q_[1] = kNaN; break;
       case ToolChangeXY::kStay: break;
       case ToolChangeXY::kMoveToToolChangePosition: q_[0] = tc.x; q_[1] = tc.y; break;
     }
+    // Same reason for X/Y: they may have gone to the tool-change position or stayed.
+    if (sameTool && skipSame == OnOffSetting::kUnset && opt_.toolChangeXY == ToolChangeXY::kMoveToToolChangePosition)
+      q_[0] = q_[1] = kNaN;
     // Stock: cut what the old tool did, refresh the mesh.
     commitStock();
     refreshStockIfChanged("tool change", nextMotion - 1);
@@ -1612,6 +1681,7 @@ class Simulator {
   std::string toolWhy_;
   ToolAssembly assembly_;
   std::string lastWcs_ = "G54";
+  long long nextMotion_ = -1;         // index of the next interpreted motion (for block issues)
   bool g28ViaDone_ = false;
 
   // Stock.
@@ -1723,6 +1793,7 @@ const char* issueKindName(IssueKind kind) {
     case IssueKind::kHeightMapRapidIntoStock: return "heightmap_rapid_into_stock";
     case IssueKind::kHeightMapHolderContact: return "heightmap_holder_contact";
     case IssueKind::kHeightMapShankContact: return "heightmap_shank_contact";
+    case IssueKind::kToolLengthMismatch: return "tool_length_mismatch";
   }
   return "?";
 }
