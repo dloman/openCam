@@ -71,7 +71,7 @@ CYCLE_TIME=(engine/sim/cycle_time/calibration.cc engine/sim/cycle_time/cycle_tim
 build cycle_time_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" "${SETUP[@]}" "${CYCLE_TIME[@]}" \
   engine/sim/cycle_time/cycle_time_test.cc
 # Machine simulation (V4): fake CollisionWorld tests only (the FCL tests need Bazel).
-MACHINE=(engine/sim/machine/block_trace.cc engine/sim/machine/line_words.cc engine/sim/machine/heightmap_mesh.cc
+MACHINE=(engine/sim/machine/line_words.cc engine/sim/machine/heightmap_mesh.cc
          engine/sim/machine/height_bound.cc engine/sim/machine/kinematics.cc
          engine/sim/machine/machine_sim.cc engine/sim/machine/result_dump.cc engine/sim/machine/tool_bodies.cc)
 build machine_fake_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" \
