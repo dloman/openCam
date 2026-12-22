@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/2",
+  "schema": "hsim.job/3",
   "units": "inch",
   "description": "4 x 2.5 x 0.75 in part in a vise, every value entered in inch as read off an inch control (the reader converts x 25.4). For the inch-control variant tests/hsim/machines/test_vmc_inch.machine.json. Test data for tests/hsim, not measurements of the shop's machine.",
   "machine_id": "test-vmc-synthetic",
@@ -26,5 +26,6 @@
   "subprograms": [],
   "tool_length_reference": {"kind": "tool_length"},
   "length_check_tolerance": 0.002,
+  "g52_at_start": [0, 0, 0],
   "placeholders": []
 }

@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/2",
+  "schema": "hsim.job/3",
   "units": "mm",
   "description": "vise_basic (fixtures/hsim/jobs) measured the shop's way: tool lengths on a tool setter on the table whose top is at machine Z -300 (gauge-point frame), G54 Z found with a Haimer and referred to the setter top. H1 = -300 + 95, H2 = -300 + 90; part zero at machine Z -100 + -300 = -400 as in vise_basic. Test data for tests/hsim, not measurements of the shop's machine.",
   "machine_id": "test-vmc-synthetic",
@@ -27,5 +27,6 @@
   "subprograms": [],
   "tool_length_reference": {"kind": "table_setter", "setter_top_z": -300.0},
   "length_check_tolerance": 0.05,
+  "g52_at_start": [0, 0, 0],
   "placeholders": []
 }

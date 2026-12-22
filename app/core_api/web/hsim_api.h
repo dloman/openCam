@@ -9,7 +9,7 @@
  * this setup" call that has no project, so it gets its own small, versioned header.
  *
  * Version 3 (this header). Inputs: the V7 files of docs/formats/hsim-setup.md (machine file
- * "hsim.machine/2", job file "hsim.job/2"), the main program, and the subprogram files the job
+ * "hsim.machine/3", job file "hsim.job/3"), the main program, and the subprogram files the job
  * lists. What changed from version 2:
  *   - the check is the V4 machine simulation (engine/sim/machine/machine_sim.h); version 2's V3
  *     stock-box check and its lexical tool-length scan are retired;

@@ -504,7 +504,8 @@ CAM_TEST(HsimApi, SetupPanelDataForTheShopInchTemplate) {
   // setter_top_z -21 in = -533.4 mm; tolerance 0.002 in = 0.0508 mm (converted at load).
   CAM_EXPECT(has(out, "\"lengthReference\":{\"kind\":\"table_setter\",\"setterTopZ\":-533.4,\"offset\":-533.4}"));
   CAM_EXPECT_NEAR(numberAfter(out, "\"lengthCheckTolerance\":"), 0.0508, 1e-12);
-  CAM_EXPECT(has(out, "\"jobPlaceholders\":[{\"field\":\"tool_length_reference.setter_top_z\",\"note\":\"machine Z of the tool setter top"));
+  CAM_EXPECT(has(out, "\"jobPlaceholders\":[{\"field\":\"g52_at_start\",\"note\":"));
+  CAM_EXPECT(has(out, "{\"field\":\"tool_length_reference.setter_top_z\",\"note\":\"machine Z of the tool setter top"));
   CAM_EXPECT(has(out, "{\"field\":\"length_check_tolerance\",\"note\":"));
   CAM_EXPECT(has(out, "\"machinePlaceholders\":[{\"field\":"));
   // T1: H1 = -17 in = -431.8 mm; implied H - S = 101.6 mm = 4.0 in = the gauge length.
