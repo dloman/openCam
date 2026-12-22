@@ -10,9 +10,11 @@
 // overlapping arrays, wrong size) throws; the caller shows the run as "cannot verify".
 
 export const kApiVersion = 3;
-// Revision 1 added cycleTime, hsim_retime, severity "info" and the setup-panel data. Older engines
-// (revision 0, no "apiRevision") still decode; the UI then hides what they do not provide.
-export const kApiRevision = 1;
+// Revision 1 added cycleTime, hsim_retime, severity "info" and the setup-panel data. Revision 2:
+// the machine timeline is V4's swept paths, ghost paths (machinePath/*), issue contact points,
+// offset changes, G53 / G43 / local shift per motion. Older engines still decode; the UI then hides
+// what they do not provide.
+export const kApiRevision = 2;
 
 // Issue severities the UI knows. "info" (interpreter notes) never affects the status; any other
 // unknown severity is shown as "cannot verify" (fail closed).
@@ -163,7 +165,7 @@ export function applyRetime(result, retime) {
   const arrays = new Map(result.arrays);
   arrays.set("motion/t0", Float64Array.from(newT0));
   arrays.set("motion/t1", Float64Array.from(newT1));
-  for (const name of ["timeline/t0", "timeline/t1"]) {
+  for (const name of ["timeline/t0", "timeline/t1", "machinePath/t0"]) {
     const a = result.arrays.get(name);
     if (a) arrays.set(name, a.map(map));
   }

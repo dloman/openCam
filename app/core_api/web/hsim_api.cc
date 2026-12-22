@@ -172,6 +172,21 @@ void writeIssue(std::string& o, const Issue& i) {
     num(o, s->lengthOffsetValue);
     o += ",\"stockSnapshot\":";
     str(o, s->stockSnapshot);
+    // Revision 2: V4's contact point (closest point on the body hit, and on the moving body).
+    o += ",\"contact\":";
+    if (s->hasContactPoint) {
+      o += "{\"machine\":";
+      vec(o, s->contactMachine);
+      o += ",\"work\":";
+      vec(o, s->contactWork);
+      o += ",\"movingMachine\":";
+      vec(o, s->movingPointMachine);
+      o += ",\"movingWork\":";
+      vec(o, s->movingPointWork);
+      o += '}';
+    } else {
+      o += "null";
+    }
   }
   o += ",\"time\":";
   if (i.place.time) num(o, *i.place.time); else o += "null";
@@ -179,6 +194,14 @@ void writeIssue(std::string& o, const Issue& i) {
   if (i.place.point) vec(o, *i.place.point); else o += "null";
   o += ",\"positionWcs\":";
   if (i.place.pointWcs) vec(o, *i.place.pointWcs); else o += "null";
+  if (i.place.point) {
+    o += ",\"positionKind\":";
+    str(o, i.place.atContact ? "contact" : "tool_tip");
+  }
+  if (i.place.movingPoint) {
+    o += ",\"movingPosition\":";
+    vec(o, *i.place.movingPoint);
+  }
   o += '}';
 }
 
@@ -642,6 +665,7 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
   // 7. Display data, then the issues placed in it.
   progress(5, 0.0);
   sceneIn.progress = &stockProgress;
+  sceneIn.sim = ctx.sim;   // the machine timeline is V4's swept paths
   sceneIn.setup = &setup;
   sceneIn.programs = ctx.programs;
   scene.emplace(Scene::build(sceneIn));

@@ -21,6 +21,7 @@ const kColors = {
   shank: 0xc8c8c8,
   holder: 0x6c7a89,
   highlight: 0xff2020,
+  ghost: 0xaab4c0,
   marker: { error: 0xff3b3b, warning: 0xffb224, cannot_verify: 0xc39bff },
 };
 
@@ -56,6 +57,7 @@ export function createRenderer(container, segmentColors) {
   let stockMeshes = [];
   let stockBox = null;
   let pathLines = null;
+  let ghostLines = null; // V4's other swept paths and G28/G53/M06 moves (faint)
   let partialLine = null;
   let plainTool = null;
   let plainToolDiameter = 0;
@@ -107,6 +109,7 @@ export function createRenderer(container, segmentColors) {
     stockMeshes.forEach((m, i) => (m.visible = visible.stock && i === currentStock));
     if (stockBox) stockBox.visible = visible.stock && stockMeshes.length === 0;
     if (pathLines) pathLines.visible = visible.path;
+    if (ghostLines) ghostLines.visible = visible.path;
     if (partialLine) partialLine.visible = visible.path && partialLine.userData.active;
     for (const [n, g] of toolGroups) g.visible = visible.tool && n === currentTool;
     if (plainTool) plainTool.visible = visible.tool && plainTool.userData.active;
@@ -131,14 +134,14 @@ export function createRenderer(container, segmentColors) {
     bodies = [];
     toolGroups = new Map();
     stockMeshes = [];
-    stockBox = pathLines = partialLine = plainTool = markers = null;
+    stockBox = pathLines = ghostLines = partialLine = plainTool = markers = null;
     plainToolDiameter = 0;
     currentTool = 0;
     currentStock = -1;
     workBounds = new THREE.Box3();
   }
 
-  function setScene({ stock, path, machine }) {
+  function setScene({ stock, path, machine, machinePaths }) {
     clear();
     if (machine) {
       for (const l of machine.links || []) {
@@ -223,6 +226,31 @@ export function createRenderer(container, segmentColors) {
         workBounds.expandByPoint(new THREE.Vector3(...path.bounds.min)).expandByPoint(new THREE.Vector3(...path.bounds.max));
       }
     }
+    if (machinePaths && machinePaths.count > 0) {
+      // Faint: G28 / G53 / M06 moves in the rapid colour, alternate swept paths (dog-leg, Z first)
+      // in grey. Drawn up to the playback time (setProgress machinePathCount).
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.BufferAttribute(machinePaths.positions, 3));
+      const colors = new Float32Array(machinePaths.count * 6);
+      const rapid = palette[0] || new THREE.Color(0xe5484d);
+      const alt = new THREE.Color(kColors.ghost);
+      for (let s = 0; s < machinePaths.count; ++s) {
+        const c = machinePaths.kind[s] === 3 ? alt : rapid;
+        for (let v = 0; v < 2; ++v) {
+          colors[s * 6 + v * 3] = c.r;
+          colors[s * 6 + v * 3 + 1] = c.g;
+          colors[s * 6 + v * 3 + 2] = c.b;
+        }
+      }
+      geom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      geom.setDrawRange(0, 0);
+      ghostLines = new THREE.LineSegments(
+        geom,
+        new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false }),
+      );
+      ghostLines.frustumCulled = false;
+      pathParent.add(ghostLines);
+    }
     const pg = new THREE.BufferGeometry();
     pg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
     partialLine = new THREE.Line(pg, new THREE.LineBasicMaterial({ color: 0xffffff }));
@@ -242,8 +270,9 @@ export function createRenderer(container, segmentColors) {
     applyVisibility();
   }
 
-  function setProgress({ segments, partial, tool: tip, toolDiameter }) {
+  function setProgress({ segments, partial, tool: tip, toolDiameter, machinePathCount = 0 }) {
     if (pathLines) pathLines.geometry.setDrawRange(0, segments * 2);
+    if (ghostLines) ghostLines.geometry.setDrawRange(0, machinePathCount * 2);
     if (partialLine) {
       partialLine.userData.active = !!partial;
       if (partial) {

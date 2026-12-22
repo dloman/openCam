@@ -70,6 +70,8 @@ const char* refusalKindName(RefusalKind kind) {
     case RefusalKind::kSubprogramNotFound: return "subprogram_not_found";
     case RefusalKind::kSubprogramFlow: return "subprogram_flow";
     case RefusalKind::kRunawayProgram: return "runaway_program";
+    case RefusalKind::kToolLengthNoH: return "tool_length_no_h";
+    case RefusalKind::kCutterCompInterference: return "cutter_comp_interference";
   }
   return "unknown";
 }
@@ -207,7 +209,7 @@ class Machine {
     return detail::locatedError(program_, line_, msg);
   }
   Status compStatus(Status st) const {
-    if (!st.ok()) failKind_ = K::kCutterComp;
+    if (!st.ok()) failKind_ = comp_.lastErrorWasInterference() ? K::kCutterCompInterference : K::kCutterComp;
     return st;
   }
   // Reads a word and marks it used (see the unused-word check in execute()).
@@ -227,7 +229,10 @@ class Machine {
     program_ = program;
     out_ = &out;
     flow = Flow{};
-    blockToolChange_ = blockG28_ = blockG53_ = false;
+    blockToolChange_ = blockG28_ = blockG53_ = blockMoved_ = false;
+    blockX_ = b.get('X').has_value();
+    blockY_ = b.get('Y').has_value();
+    blockZ_ = b.get('Z').has_value();
     if (auto o = b.get('O')) out.programNumber = std::to_string(static_cast<long long>(*o));
     const Plane planeBefore = plane_;
     const double scaleBefore = scale_;
@@ -355,7 +360,7 @@ class Machine {
       if (!isInteger(*h) || *h < 0) return err(K::kControlAlarm, "H must be a non-negative integer");
       hRegister_ = static_cast<int>(std::lround(*h));
     } else if (g43) {
-      return err(K::kCannotVerify, "G43 without an H word (cannot verify)");
+      return err(K::kToolLengthNoH, "G43 without an H word (cannot verify)");
     }
     if (g43) {
       if (hChanged_.count(hRegister_))
@@ -450,6 +455,15 @@ class Machine {
     // 5. Motion and the group-00 codes.
     if (auto st = motionPart(b, motionG, home, dwell, g40, g53, g10, g52, g92, pocket, pattern, compRequest); !st.ok())
       return st;
+    // A G43/G49 block that moved nothing: its tool length state is reported as an event (a block
+    // with motion carries it on its motions).
+    if ((g43 || g49) && !blockMoved_) {
+      InterpEvent e;
+      e.kind = EventKind::kToolLengthOffset;
+      e.lengthComp = lengthComp_;
+      e.hRegister = lengthComp_ ? hRegister_ : -1;
+      addEvent(std::move(e));
+    }
 
     // 6. The M code's effect, after the motion.
     applyM(b, mcode, out);
@@ -571,8 +585,13 @@ class Machine {
         addEvent(e);
         break;
       case 2: case 30: out.reachedEnd = true; break;
-      case 3: spindleOn_ = true; spindleDir_ = 1; break;
-      case 4: spindleOn_ = true; spindleDir_ = -1; break;
+      case 3: case 4: {
+        const int dir = mcode == 3 ? 1 : -1;
+        if (spindleOn_ && spindleDir_ == -dir) spindleReversed(dir, 0);  // M03 <-> M04 while running
+        spindleOn_ = true;
+        spindleDir_ = dir;
+        break;
+      }
       case 5: spindleOn_ = false; spindleDir_ = 0; break;
       case 6:
         tool_ = selectedTool_;
@@ -598,6 +617,14 @@ class Machine {
         break;
       default: break;  // M97/M98/M99: program flow, handled by the caller
     }
+  }
+
+  void spindleReversed(int newDirection, int cycleCode) {
+    InterpEvent e;
+    e.kind = EventKind::kSpindleReverse;
+    e.spindleDirection = newDirection;
+    e.cycleCode = cycleCode;
+    addEvent(std::move(e));
   }
 
   // ------------------------------------------------------------------ cutter comp
@@ -663,11 +690,15 @@ class Machine {
     m.patternCode = cycle ? patternCode_ : 0;
     m.localShift = g52_ + g92_;
     m.offsetChanges = out_ ? out_->offsetChanges.size() : 0;
+    m.xWord = blockX_;
+    m.yWord = blockY_;
+    m.zWord = blockZ_;
     return m;
   }
 
   // Programmed G0/G1/G2/G3 motion: through cutter compensation when it is active.
   Status emitMove(MotionKind k, Vec3 from, Vec3 to, double feed = 0.0, Vec3 center = {}, bool ccw = false) {
+    blockMoved_ = true;  // even when cutter compensation holds it back for look-ahead
     Motion m = makeMotion(k, from, to, feed, false);
     if (k == MotionKind::kArc) {
       m.center = center;
@@ -700,9 +731,11 @@ class Machine {
 
   // Cycle, pocket and return motions (never compensated: comp is rejected around them).
   void emit(MotionKind k, Vec3 from, Vec3 to, double feed = 0.0, bool cycle = false) {
+    blockMoved_ = true;
     out_->motions.push_back(makeMotion(k, from, to, feed, cycle));
   }
   void emitArc(Vec3 from, Vec3 to, Vec3 center, bool ccw, double feed, bool cycle) {
+    blockMoved_ = true;
     Motion m = makeMotion(MotionKind::kArc, from, to, feed, cycle);
     m.center = center;
     m.plane = Plane::kXY;
@@ -711,9 +744,10 @@ class Machine {
   }
 
   // ------------------------------------------------------------------ G04
-  void recordDwell(double p, bool decimal) {
+  void recordDwell(double p, bool decimal, int cycleCode = 0) {
     InterpEvent e;
     e.kind = EventKind::kDwell;
+    e.cycleCode = cycleCode;
     e.dwellP = p;
     e.dwellPHasDecimal = decimal;
     switch (opt_.dwellPUnits) {
@@ -763,6 +797,12 @@ class Machine {
       return err(K::kNotEnabled, "G53 machine-coordinate move: the machine simulator does not place machine-coordinate "
                                  "moves yet (cannot verify)");
     if (isCycle(motion_)) return err(K::kCannotVerify, "G53 while a canned cycle is active (cannot verify)");
+    // Reviewed 2026-12-21 against the workbook: it calls G53 "Machine Coordinate Positioning,
+    // Non-Modal" (G-code table) and says it "temporarily ignores work offsets, and positions the
+    // machine axes from machine home" [WB p.44, p.48], but it never says that G53 moves at rapid
+    // whatever the active motion code is (unlike G28, listed as "Rapid traverse"), and every G53
+    // example has G00 active. So G53 under G01/G02/G03 stays refused until the operator's manual
+    // or the control confirms how it moves.
     if (motion_ != 0) return err(K::kCannotVerify, "G53 is modelled only as a rapid (G00) move (cannot verify)");
     if (incremental_) return err(K::kCannotVerify, "G53 in G91 (cannot verify)");
     // The workbook says to cancel the tool length offset with G49 in the G53 block [WB p.48]; with
@@ -779,6 +819,7 @@ class Machine {
     Motion m = makeMotion(MotionKind::kRapid, pos_, to, 0.0, false);
     m.machineCoords = true;
     m.machineTo = machine;
+    blockMoved_ = true;
     out_->motions.push_back(m);
     pos_ = to;
     return Status::Ok();
@@ -1110,7 +1151,7 @@ class Machine {
     Vec3 p = pos_;
     auto rapid = [&](Vec3 to) { if (!(to == p)) emit(MotionKind::kRapid, p, to, 0.0, true); p = to; };
     auto feed = [&](Vec3 to) { emit(MotionKind::kLinear, p, to, feed_, true); p = to; };
-    auto dwellAtBottom = [&]() { if (known(cycleP_)) recordDwell(cycleP_, cyclePDecimal_); };
+    auto dwellAtBottom = [&]() { if (known(cycleP_)) recordDwell(cycleP_, cyclePDecimal_, g); };
     const bool spindleWas = spindleOn_;
     const int dirWas = spindleDir_;
     auto spindleStop = [&]() { spindleOn_ = false; spindleDir_ = 0; };
@@ -1145,13 +1186,17 @@ class Machine {
       case 84: case 74: {
         // The tapping cycle starts the spindle itself [WB p.92]: forward in (M03 for G84, M04 for
         // G74), reversed out. ASSUMPTION: the spindle runs forward again after the cycle.
+        // Each reversal while the spindle runs is reported as an event (cycle time, V8).
         const int fwd = g == 84 ? 1 : -1;
+        if (spindleOn_ && spindleDir_ == -fwd) spindleReversed(fwd, g);
         spindleOn_ = true;
         spindleDir_ = fwd;
         rapid(at(cycleR_));
         feed(at(cycleZ_));
+        spindleReversed(-fwd, g);  // at the hole bottom
         spindleDir_ = -fwd;
         feed(at(cycleR_));
+        spindleReversed(fwd, g);   // back at R
         spindleDir_ = fwd;
         rapid(at(retractZ));
         break;
@@ -1363,6 +1408,8 @@ class Machine {
   bool warnedIntegerF_ = false;
   // Per-block flags copied onto the block's motions.
   bool blockToolChange_ = false, blockG28_ = false, blockG53_ = false;
+  bool blockMoved_ = false;                      // the block generated a motion (or handed one to comp)
+  bool blockX_ = false, blockY_ = false, blockZ_ = false;  // axis words of the block
   int cycleCode_ = 0, patternCode_ = 0;
   // Canned cycle state.
   bool cycleActive_ = false;

@@ -704,7 +704,8 @@ CAM_TEST(HaasMisc, UnusedWordsAreRefused) {
   expectRefused("G0 X0 Y0 Z10\nG81 X1 Y1 Z-1 R1 Q1 F100\n", {}, RefusalKind::kUnusedWord, "word 'Q'", 2);
   expectRefused("G0 X0 Y0 Z10\nG81 X1 Y1 Z-1 R1 P1. F100\n", {}, RefusalKind::kUnusedWord, "word 'P'", 2);
   expectRefused("G0 X1 H1\n", {}, RefusalKind::kCannotVerify, "H word without G43", 1);
-  expectRefused("G0 X0 Y0 Z1\nG43 Z1\n", {}, RefusalKind::kCannotVerify, "G43 without an H word", 2);
+  expectRefused("G0 X0 Y0 Z1\nG43 Z1\n", {}, RefusalKind::kToolLengthNoH, "G43 without an H word", 2);
+  expectRefused("G0 X0 Y0 Z1\nG43\n", {}, RefusalKind::kToolLengthNoH, "G43 without an H word (cannot verify)", 2);
 }
 
 // ---------------------------------------------------------------- per-motion state
@@ -1303,4 +1304,109 @@ CAM_TEST(HaasCorpus, PeckIJKAndDwells) {
   int pecks = 0;
   for (const auto& m : r.value().motions) pecks += m.cycleCode == 83 && m.kind == MotionKind::kLinear;
   CAM_EXPECT(pecks == 10);
+}
+
+// ---------------------------------------------------------------- state for V4 / V8 consumers
+
+// Every motion carries the X/Y/Z words of its own block (V4 no longer needs to read the line).
+CAM_TEST(HaasState, AxisWordFlags) {
+  InterpOptions opt;
+  opt.allowMachineCoordinateMoves = true;
+  auto r = interpret("G90 G0 X1 Y2 Z30\nY5\nG98 G81 X4 Z-1 R1 F100\nX6\nG80 G0\nG53 G49 Z0.\nG28 G91 Y0\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  auto flags = [](const Motion& x) { return (x.xWord ? 1 : 0) | (x.yWord ? 2 : 0) | (x.zWord ? 4 : 0); };
+  CAM_ASSERT(m.size() == 13);
+  CAM_EXPECT(flags(m[0]) == 7);
+  CAM_EXPECT(flags(m[1]) == 2);
+  for (int i = 2; i <= 5; ++i) CAM_EXPECT(flags(m[i]) == 5 && m[i].line == 3);  // G81 X4 Z-1: every cycle move
+  for (int i = 6; i <= 9; ++i) CAM_EXPECT(flags(m[i]) == 1 && m[i].line == 4);  // X6: next hole
+  CAM_EXPECT(m[10].machineCoords && flags(m[10]) == 4);
+  CAM_EXPECT(m[11].line == 7 && flags(m[11]) == 2 && flags(m[12]) == 2);  // G28: via point and home
+}
+
+// Compensated motions keep the flags of the block that programmed them (look-ahead delays them).
+CAM_TEST(HaasState, AxisWordFlagsThroughCutterComp) {
+  auto r = interpret("G90 G17 G0 X-10 Y-10 Z-1\nG41 D1 G1 X0 Y0 F100\nY10\nX10\nG40 X20 Y20\nM30\n",
+                     compOptions(CompStartup::kTypeA));
+  CAM_ASSERT(r.ok());
+  for (const auto& m : r.value().motions) {
+    if (m.line == 3) CAM_EXPECT(!m.xWord && m.yWord && !m.zWord);
+    if (m.line == 4) CAM_EXPECT(m.xWord && !m.yWord && !m.zWord);
+  }
+}
+
+// G43/G49 in a block without motion: an event with the state after it.
+CAM_TEST(HaasState, ToolLengthEventWithoutMotion) {
+  auto r = interpret("G90 G0 X0 Y0 Z50\nG43 H3\nG0 Z5\nG49\nG43 H4 Z20\nG49 X1\nM30\n");
+  CAM_ASSERT(r.ok());
+  std::vector<InterpEvent> tl;
+  for (const auto& e : r.value().events)
+    if (e.kind == EventKind::kToolLengthOffset) tl.push_back(e);
+  CAM_ASSERT(tl.size() == 2);  // lines 5 and 6 move: their state is on their motions
+  CAM_EXPECT(tl[0].line == 2 && tl[0].motionIndex == 1 && tl[0].lengthComp && tl[0].hRegister == 3);
+  CAM_EXPECT(tl[1].line == 4 && tl[1].motionIndex == 2 && !tl[1].lengthComp && tl[1].hRegister == -1);
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 4);
+  CAM_EXPECT(m[1].lengthComp && m[1].hRegister == 3);
+  CAM_EXPECT(m[2].lengthComp && m[2].hRegister == 4 && m[2].zWord);
+  CAM_EXPECT(!m[3].lengthComp && m[3].hRegister == -1 && !m[3].zWord);
+}
+
+// Spindle reversals while running: M03 <-> M04 and the tapping cycle (bottom and back at R).
+CAM_TEST(HaasState, SpindleReverseEvents) {
+  auto r = interpret("G90 G0 X0 Y0 Z10 S500 M03\nM04\nM03\nM05\nM04\nG0 Z11\nM30\n");
+  CAM_ASSERT(r.ok());
+  std::vector<InterpEvent> rev;
+  for (const auto& e : r.value().events)
+    if (e.kind == EventKind::kSpindleReverse) rev.push_back(e);
+  CAM_ASSERT(rev.size() == 2);  // M04 after M05 starts the spindle, it does not reverse it
+  CAM_EXPECT(rev[0].line == 2 && rev[0].spindleDirection == -1 && rev[0].cycleCode == 0 && rev[0].motionIndex == 1);
+  CAM_EXPECT(rev[1].line == 3 && rev[1].spindleDirection == 1);
+
+  // G84 with the spindle running forward: reverse at the bottom, forward again at R. Motions:
+  // 0 setup, 1 over the hole, 2 to R, 3 feed in, 4 feed out (reversed), 5 retract (G98).
+  auto tap = interpret("G90 G0 X0 Y0 Z10 S500 M03\nG98 G84 X5 Y5 Z-6 R2 F625\nG80\nM30\n");
+  CAM_ASSERT(tap.ok());
+  rev.clear();
+  for (const auto& e : tap.value().events)
+    if (e.kind == EventKind::kSpindleReverse) rev.push_back(e);
+  CAM_ASSERT(rev.size() == 2);
+  CAM_EXPECT(rev[0].cycleCode == 84 && rev[0].spindleDirection == -1 && rev[0].motionIndex == 4 && rev[0].line == 2);
+  CAM_EXPECT(rev[1].cycleCode == 84 && rev[1].spindleDirection == 1 && rev[1].motionIndex == 5);
+  CAM_EXPECT(tap.value().motions[4].spindleDirection == -1 && tap.value().motions[5].spindleDirection == 1);
+
+  // G74 while the spindle runs M03: the cycle reverses it to M04 first.
+  auto left = interpret("G90 G0 X0 Y0 Z10 S300 M03\nG99 G74 X5 Y5 Z-6 R2 F300\nG80\nM30\n");
+  CAM_ASSERT(left.ok());
+  rev.clear();
+  for (const auto& e : left.value().events)
+    if (e.kind == EventKind::kSpindleReverse) rev.push_back(e);
+  CAM_ASSERT(rev.size() == 3);
+  CAM_EXPECT(rev[0].spindleDirection == -1 && rev[0].motionIndex == 2 && rev[0].cycleCode == 74);
+  CAM_EXPECT(rev[1].spindleDirection == 1 && rev[2].spindleDirection == -1);
+}
+
+// Hole-bottom dwells say which cycle they belong to; G04 does not.
+CAM_TEST(HaasState, HoleBottomDwellCarriesCycle) {
+  auto r = interpret("G90 G0 X0 Y0 Z10\nG98 G82 X5 Y5 Z-4 R2 P0.3 F100\nG80\nG04 P1.\nM30\n");
+  CAM_ASSERT(r.ok());
+  const auto& ev = r.value().events;
+  CAM_ASSERT(ev.size() == 2);
+  CAM_EXPECT(ev[0].kind == EventKind::kDwell && ev[0].cycleCode == 82 && ev[0].dwellP == 0.3 && ev[0].motionIndex == 4);
+  CAM_EXPECT(ev[1].kind == EventKind::kDwell && ev[1].cycleCode == 0 && ev[1].dwellP == 1.0);
+}
+
+// The interference alarm has its own refusal kind; other comp refusals keep kCutterComp.
+CAM_TEST(HaasState, CutterCompInterferenceKind) {
+  const char* square =
+      "G90 G17 G21 G0 X5 Y5 Z-1\nG42 D1 G1 X0 Y0 F100\nY10\nX10\nY0\nX0\nG40 X5 Y5\nM30\n";
+  expectRefused(square, compOptions(CompStartup::kTypeA, 12.0), RefusalKind::kCutterCompInterference,
+                "cutter compensation interference", 4);
+  expectRefused("G90 G17 G0 X0 Y0 Z1\nG41 D1 G2 X5 Y5 R5 F100\n", compOptions(CompStartup::kTypeA),
+                RefusalKind::kCutterComp, "G41/G42 must be on a G0/G1 block", 2);
+  expectRefused("G90 G17 G0 X-10 Y0 Z-1\nG41 D1 G1 X0 Y0 F100\nG3 X0 Y4 R2\nG40 G1 X-10 Y4\nM30\n",
+                compOptions(CompStartup::kTypeA, 10.0), RefusalKind::kCutterComp, "not larger than the cutter compensation radius", 3);
+  CAM_EXPECT(std::string(refusalKindName(RefusalKind::kCutterCompInterference)) == "cutter_comp_interference");
+  CAM_EXPECT(std::string(refusalKindName(RefusalKind::kToolLengthNoH)) == "tool_length_no_h");
 }

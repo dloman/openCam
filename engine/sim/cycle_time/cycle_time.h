@@ -98,16 +98,26 @@ struct CycleTimeModel {
   bool setting57ExactStopCannedXY = false;  // Setting 57: no effect here (rapids end at rest)
   double setting85MaxCornerRounding = 0.254;  // mm, Setting 85: junction deviation, >= 0
   double setting44MinFeedRadiusComp = 0.5;    // Setting 44: (0, 1], inside-arc feed floor in comp
+  // True when the four settings above were not read off the shop's control for this machine
+  // (modelFromMachine: the machine file has no keys for them). Their values are still used, and
+  // each one the estimate consults is listed in stubsUsed ("setting_10_limit_rapid_50",
+  // "setting_44_min_feed_radius_comp", "setting_85_max_corner_rounding"; Setting 57 changes
+  // nothing here and is never listed).
+  bool settingsAreStubs = false;
 };
 
 // Checks ranges (rates > 0, accelerations > 0 or +inf, times >= 0, override ranges above).
 Status validate(const CycleTimeModel& model);
 
 // Model from the machine file: rapid rate and max feed of the joints addressed X, Y, Z, half of
-// each axis travel as the unknown-move distance, and the dwell P reading from the controller
-// profile. A value that is 0 ("not checked") or listed in the file's placeholders stays unset (a
-// stub). Accelerations and all control timing stay unset: the machine file has no field for them
-// yet. kInvalidArgument if X, Y or Z is missing or not linear.
+// each axis travel as the unknown-move distance, the dwell P reading from the controller
+// profile, and the file's "timing": axis_acceleration (per axis X, Y, Z), tool_change_seconds,
+// spindle_start_seconds, spindle_stop_seconds. A value that is 0 ("not given") or listed in the
+// file's placeholders ("timing.tool_change_seconds", "timing.axis_acceleration" for all three
+// axes or "timing.axis_acceleration[i]" for one) stays unset (a stub). Spindle speed change and
+// reverse, coolant and stop times have no key and stay stubs. Settings 10, 44, 57 and 85 have no
+// key either: they keep the shop defaults and settingsAreStubs is set. kInvalidArgument if X, Y
+// or Z is missing or not linear.
 Result<CycleTimeModel> modelFromMachine(const setup::MachineFile& machine);
 
 // --- Program events ----------------------------------------------------------------------------

@@ -17,7 +17,6 @@
 
 #include "app/core_api/web/json_write.h"
 #include "engine/adapters/fcl/fcl_collision_world.h"
-#include "engine/sim/machine/block_trace.h"
 #include "engine/sim/machine/heightmap_mesh.h"
 #include "engine/sim/machine/tool_bodies.h"
 #include "engine/stock/heightmap/heightmap_stock.h"
@@ -109,6 +108,19 @@ std::vector<Vec3> arcPoints(const sim::Motion& m) {
 }
 
 bool knownAll(Vec3 v) { return known(v.x) && known(v.y) && known(v.z); }
+
+const char* offsetChangeKindName(sim::OffsetChangeKind k) {
+  switch (k) {
+    case sim::OffsetChangeKind::kWorkOffset: return "work_offset";
+    case sim::OffsetChangeKind::kToolLength: return "tool_length";
+    case sim::OffsetChangeKind::kToolLengthWear: return "tool_length_wear";
+    case sim::OffsetChangeKind::kDiameter: return "diameter";
+    case sim::OffsetChangeKind::kDiameterWear: return "diameter_wear";
+    case sim::OffsetChangeKind::kLocalShift: return "local_shift";
+    case sim::OffsetChangeKind::kG92Shift: return "g92_shift";
+  }
+  return "work_offset";
+}
 
 Mesh transformed(const Mesh& m, const Frame& f) {
   Mesh out;
@@ -227,7 +239,12 @@ Scene Scene::build(const SceneInput& in) {
     for (std::size_t i = 0; i < s.kin_->linkCount(); ++i) s.links_.push_back(s.kin_->link(i));
   }
   if (s.kinematic_) {
-    for (const su::WorkOffset& w : job.workOffsets) s.partZero_[w.code] = s.gaugeInWorkpiece({w.value.x, w.value.y, w.value.z});
+    // Part zero as V4 places it (machine_sim.h, "Part zero"): the gauge point at machine
+    // (offset.x, offset.y, offset.z + S), S = the setter top Z when tool lengths were touched off
+    // on a table setter, else 0.
+    const double setter = job.toolLengthReference.offset();
+    for (const su::WorkOffset& w : job.workOffsets)
+      s.partZero_[w.code] = s.gaugeInWorkpiece({w.value.x, w.value.y, w.value.z + setter});
     auto it = s.partZero_.find(job.setupWcs);
     if (it != s.partZero_.end()) {
       s.setupOrigin_ = it->second;
@@ -266,7 +283,8 @@ void Scene::buildTimeline() {
   // Paced duration of one display segment (see hsim_scene.h, "Timing"); mapped onto the V8
   // estimate afterwards by applyEstimate().
   auto segmentSeconds = [&](const Q& from, const Q& to, SegmentKind k, double feed) {
-    if (k == SegmentKind::kRapid || k == SegmentKind::kHome || k == SegmentKind::kToolChangeMove) {
+    if (k == SegmentKind::kRapid || k == SegmentKind::kHome || k == SegmentKind::kToolChangeMove ||
+        k == SegmentKind::kMachineCoordinates) {
       double s = 0.0;
       for (int a = 0; a < 3; ++a) s = std::max(s, std::fabs(to[a] - from[a]) / rate(a) * 60.0);
       return s;
@@ -275,8 +293,12 @@ void Scene::buildTimeline() {
     return len / (feed > 0 ? feed : tm.fallbackFeed) * 60.0;
   };
 
-  if (!kinematic_) {
-    // No machine model: pace the backplot along the work-coordinate path.
+  const sm::MachineSimResult* sim = in_->sim;
+  if (!kinematic_ || !sim) {
+    // No machine model, or no V4 result to draw it from: pace the backplot along the
+    // work-coordinate path; the machine stays where it is drawn.
+    if (kinematic_)
+      notes_.push_back("the machine simulation (V4) did not run: the machine is not moved in the viewer");
     for (std::size_t i = 0; i < n; ++i) {
       const sim::Motion& m = motions[i];
       t0_[i] = t;
@@ -295,18 +317,22 @@ void Scene::buildTimeline() {
     return;
   }
 
-  const su::JobFile& job = in_->setup->job;
-  const MachineDefinition& md = in_->setup->machine.machine;
-  const sim::InterpOptions& io = *in_->interpOptions;
-  Q q{0, 0, 0};   // display start: machine home
-  bool lengthComp = false;
-  double h = 0.0;
-  int selected = 0, tool = 0;
-  std::size_t mi = 0;
+  // The machine timeline is V4's own swept paths (MachineSimResult::sweptPaths), in execution
+  // order; nothing here re-derives machine positions. Where V4 reports an axis as unknown (NaN),
+  // the display holds the value it last showed (program start: machine home, all joints 0).
+  Q q{0, 0, 0};
+  int tool = 0;
   std::vector<std::int32_t> segEnd(n, 0);
-  std::string offsetNote, hNote;
+  std::size_t notSimulated = 0, fromUnknown = 0;
+  bool outOfOrder = false;
 
-  auto push = [&](const Q& to, SegmentKind k, std::int32_t motion, double feed) {
+  auto shown = [&](const Vec3& v) {
+    Q r = q;
+    for (int a = 0; a < 3; ++a)
+      if (known(comp(v, a))) r[a] = comp(v, a);
+    return r;
+  };
+  auto push = [&](const Q& to, SegmentKind k, std::int32_t motion, double feed, std::int32_t change) {
     if (to == q) return;
     Segment g;
     g.t0 = t;
@@ -315,130 +341,113 @@ void Scene::buildTimeline() {
     g.motion = motion;
     g.kind = k;
     g.tool = tool;
+    g.change = change;
     t += segmentSeconds(q, to, k, feed);
     g.t1 = t;
     segments_.push_back(g);
     q = to;
   };
-
-  auto step = [&](const sim::Motion& m, const sm::BlockWords* b, std::size_t index) {
-    const auto mIndex = static_cast<std::int32_t>(index);
-    t0_[index] = t;
-    motionSegStart_[index] = static_cast<std::int32_t>(segments_.size());
-    const su::WorkOffset* w = su::findWorkOffset(job, m.wcs);
-    if (w) {
-      const Vec3 off = w->value;
-      const double dz = lengthComp ? h : 0.0;
-      auto mach = [&](int a, double prog) { return prog + comp(off, a) + (a == 2 ? dz : 0.0); };
-      bool cmd[3] = {true, true, true};
-      if (b) for (int a = 0; a < 3; ++a) cmd[a] = b->get(kAxis[a][0]).has_value();
-      if (m.kind == sim::MotionKind::kHome) {
-        Q via = q;
-        for (int a = 0; a < 3; ++a)
-          if (cmd[a] && known(comp(m.from, a))) via[a] = mach(a, comp(m.from, a));
-        push(via, SegmentKind::kHome, mIndex, 0.0);
-        const bool any = cmd[0] || cmd[1] || cmd[2];
-        Q home = q;
-        for (int a = 0; a < 3; ++a)
-          if (cmd[a] || !any) home[a] = 0.0;
-        push(home, SegmentKind::kHome, mIndex, 0.0);
-      } else if (m.kind == sim::MotionKind::kArc) {
-        for (const Vec3& p : arcPoints(m)) {
-          Q to = q;
-          for (int a = 0; a < 3; ++a)
-            if (known(comp(p, a))) to[a] = mach(a, comp(p, a));
-          push(to, SegmentKind::kArc, mIndex, m.feed);
-        }
-      } else {
-        const bool all = m.fromCycle || m.cutterComp || (b && b->hasG(28));
-        Q to = q;
-        for (int a = 0; a < 3; ++a)
-          if ((cmd[a] || all) && known(comp(m.to, a))) to[a] = mach(a, comp(m.to, a));
-        push(to, m.kind == sim::MotionKind::kRapid ? SegmentKind::kRapid : SegmentKind::kFeed, mIndex, m.feed);
-      }
-    } else if (offsetNote.empty()) {
-      offsetNote = m.wcs + " is not set in the job: motions in it are not drawn on the machine";
-      notes_.push_back(offsetNote);
+  auto segmentKind = [](sm::PathKind k) {
+    switch (k) {
+      case sm::PathKind::kFeed: return SegmentKind::kFeed;
+      case sm::PathKind::kArc: return SegmentKind::kArc;
+      case sm::PathKind::kRapid: return SegmentKind::kRapid;
+      case sm::PathKind::kHome: return SegmentKind::kHome;
+      case sm::PathKind::kMachineCoordinates: return SegmentKind::kMachineCoordinates;
+      case sm::PathKind::kToolChangeMove: return SegmentKind::kToolChangeMove;
     }
-    t1_[index] = t;
-    segEnd[index] = static_cast<std::int32_t>(segments_.size());
+    return SegmentKind::kRapid;
+  };
+  // One swept path: the display jumps to its start (V4 knows where the move begins; the display
+  // may have held an unknown axis), then follows its joints.
+  auto follow = [&](const sm::SweptPath& p, std::int32_t motion, double feed, std::int32_t change) {
+    if (p.joints.empty()) return;
+    q = shown(p.joints.front());
+    const SegmentKind k = segmentKind(p.kind);
+    for (std::size_t j = 1; j < p.joints.size(); ++j) push(shown(p.joints[j]), k, motion, feed, change);
+    if (p.fromUnknown) ++fromUnknown;
+    // Faint ghosts: every other path V4 swept for the same move (dog-leg, Z-first), and the main
+    // path of moves the program backplot cannot show (G28, G53, M06 moves).
+    const bool hidden = p.kind == sm::PathKind::kHome || p.kind == sm::PathKind::kMachineCoordinates ||
+                        p.kind == sm::PathKind::kToolChangeMove;
+    if (hidden) ghosts_.push_back({motion, change, p.kind, false, p.tool, p.joints});
+    for (const auto& alt : p.alternates) ghosts_.push_back({motion, change, p.kind, true, p.tool, alt});
   };
 
-  auto toolChange = [&](const std::string& program, int line, std::size_t nextMotion) {
-    ToolChange c;
-    c.time = t;
-    c.nextMotion = static_cast<std::int32_t>(nextMotion);
-    c.tool = selected;
-    c.previousTool = tool;
-    c.program = program;
-    c.line = line;
-    toolChanges_.push_back(c);
-    const auto change = static_cast<std::int32_t>(toolChanges_.size() - 1);
-    if (md.toolChangePosition) {
-      Q to = q;
-      to[2] = md.toolChangePosition->z;   // X/Y: machine_sim treats them as unknown; shown in place
-      const std::size_t before = segments_.size();
-      push(to, SegmentKind::kToolChangeMove, -1, 0.0);
-      if (segments_.size() > before) segments_.back().change = change;
+  const auto& paths = sim->sweptPaths;
+  std::size_t pi = 0;
+  std::vector<const sim::InterpEvent*> changes;
+  for (const sim::InterpEvent& e : sim->events)
+    if (e.kind == sim::EventKind::kToolChange) changes.push_back(&e);
+  std::size_t ci = 0;
+
+  // M06 events before motion `next`: the move V4 swept with the old tool (if any), then the swap.
+  auto toolChangesBefore = [&](std::size_t next) {
+    for (; ci < changes.size() && changes[ci]->motionIndex <= next; ++ci) {
+      const sim::InterpEvent& e = *changes[ci];
+      ToolChange c;
+      c.nextMotion = static_cast<std::int32_t>(next);
+      c.tool = e.tool;
+      c.previousTool = tool;
+      c.program = e.program;
+      c.line = e.line;
+      c.time = t;
+      toolChanges_.push_back(c);
+      const auto change = static_cast<std::int32_t>(toolChanges_.size() - 1);
+      if (pi < paths.size() && paths[pi].kind == sm::PathKind::kToolChangeMove &&
+          paths[pi].motionIndex == static_cast<long long>(next)) {
+        follow(paths[pi], -1, 0.0, change);
+        ++pi;
+      }
+      tool = e.tool;
+      Segment g;
+      g.t0 = t;
+      g.from = g.to = q;
+      g.kind = SegmentKind::kToolSwap;
+      g.tool = tool;
+      g.change = change;
+      t += tm.toolChangeSeconds;
+      g.t1 = t;
+      segments_.push_back(g);
     }
-    tool = selected;
-    Segment g;
-    g.t0 = t;
-    g.from = g.to = q;
-    g.kind = SegmentKind::kToolSwap;
-    g.tool = tool;
-    g.change = change;
-    t += in_->timing.toolChangeSeconds;
-    g.t1 = t;
-    segments_.push_back(g);
   };
 
-  auto trace = sm::traceExecution(in_->mainText, io.mainProgramName, io.subprograms, io.blockDelete,
-                                  io.maxSubprogramNesting, io.maxBlocks);
-  if (!trace.ok()) {
-    notes_.push_back("the machine timeline could not follow the program flow (" + trace.error().message +
-                     "); motions are drawn with every axis commanded");
-  } else {
-    for (const sm::ExecutedBlock& e : trace.value().executed) {
-      const sm::BlockWords& b = trace.value().block(e);
-      if (b.get('T')) selected = static_cast<int>(std::lround(*b.get('T')));
-      if (b.hasG(43) && !b.hasG(49)) {
-        lengthComp = true;
-        h = 0.0;
-        if (auto reg = b.get('H'); reg && std::lround(*reg) != 0) {
-          auto it = job.lengthOffsets.find(static_cast<int>(std::lround(*reg)));
-          if (it != job.lengthOffsets.end()) h = it->second.total();
-          else if (hNote.empty()) notes_.push_back(hNote = "H" + std::to_string(std::lround(*reg)) +
-                                                          " is not set in the job: drawn with H = 0");
-        }
-      } else if (b.hasG(49)) {
-        lengthComp = false;
-        h = 0.0;
-      }
-      std::size_t consumed = 0;
-      while (mi < n && motions[mi].program == e.program && motions[mi].line == b.line) {
-        const sim::Motion& m = motions[mi];
-        if (consumed > 0) {
-          const sim::Motion& prev = motions[mi - 1];
-          if (!(b.hasG(28) || m.fromCycle || m.cutterComp || prev.cutterComp)) break;
-        }
-        step(m, &b, mi);
-        ++mi;
-        ++consumed;
-      }
-      if (b.hasM(6)) toolChange(e.program, b.line, mi);
+  for (std::size_t i = 0; i < n; ++i) {
+    toolChangesBefore(i);
+    const auto mIndex = static_cast<std::int32_t>(i);
+    t0_[i] = t;
+    motionSegStart_[i] = static_cast<std::int32_t>(segments_.size());
+    // Paths of earlier motions left over (should not happen: V4 records in execution order).
+    while (pi < paths.size() && paths[pi].motionIndex < static_cast<long long>(i)) {
+      outOfOrder = true;
+      ++pi;
     }
+    bool drawn = false;
+    while (pi < paths.size() && paths[pi].motionIndex == static_cast<long long>(i) &&
+           paths[pi].kind != sm::PathKind::kToolChangeMove) {
+      if (paths[pi].tool != tool) tool = paths[pi].tool;
+      follow(paths[pi], mIndex, motions[i].feed, -1);
+      drawn = true;
+      ++pi;
+    }
+    if (!drawn) ++notSimulated;
+    t1_[i] = t;
+    segEnd[i] = static_cast<std::int32_t>(segments_.size());
   }
-  if (mi < n && trace.ok())
-    notes_.push_back("the machine timeline could not match every motion to its block; the rest is drawn with "
-                     "every axis commanded");
-  for (; mi < n; ++mi) {
-    if (motions[mi].tool != tool) tool = motions[mi].tool;
-    step(motions[mi], nullptr, mi);
-  }
+  toolChangesBefore(n);
+  if (pi < paths.size()) outOfOrder = true;
   motionSegStart_[n] = static_cast<std::int32_t>(segments_.size());
   motionSegEnd_ = std::move(segEnd);
   total_ = t;
+
+  if (notSimulated)
+    notes_.push_back(std::to_string(notSimulated) + " motion(s) were not simulated by V4 (see the issues): the machine "
+                     "holds its position there in the viewer");
+  if (fromUnknown)
+    notes_.push_back(std::to_string(fromUnknown) + " motion(s) start from a position V4 does not know (accepted by "
+                     "vertical separation): unknown axes are drawn where the viewer last showed them");
+  if (outOfOrder)
+    notes_.push_back("some machine paths of V4 could not be matched to their motions and are not drawn");
 }
 
 // Maps the paced timeline onto the V8 estimate (hsim_scene.h, "Timing"). Display only.
@@ -656,7 +665,16 @@ IssuePlace Scene::place(const sm::Issue& issue) const {
       shown = {0, 0, 0};
     }
   }
-  p.point = tipInWorkpiece(shown, gaugeOf(tool));
+  // V4's contact point (closest point on the body that was hit), moved from the machine frame
+  // at the contact pose into the workpiece link's home frame. Otherwise the tool tip.
+  if (issue.hasContactPoint && known(q[0]) && known(q[1]) && known(q[2]) && knownAll(issue.contactMachine)) {
+    const Frame wpInv = sm::inverse(poses(q)[static_cast<std::size_t>(wp_)]);
+    p.point = wpInv.toParent(issue.contactMachine);
+    if (knownAll(issue.movingPointMachine)) p.movingPoint = wpInv.toParent(issue.movingPointMachine);
+    p.atContact = true;
+  } else {
+    p.point = tipInWorkpiece(shown, gaugeOf(tool));
+  }
   p.pointWcs = *p.point - setupOrigin_;
   return p;
 }
@@ -676,8 +694,8 @@ std::string Scene::write(BlobWriter& blob) const {
     const auto& motions = in_->interp->motions;
     const std::size_t n = motions.size();
     std::vector<std::uint8_t> kind(n), flags(n), plane(n);
-    std::vector<std::int32_t> line(n), program(n), tool(n), wcs(n);
-    std::vector<float> feed(n), rpm(n), from(3 * n), to(3 * n), center(3 * n);
+    std::vector<std::int32_t> line(n), program(n), tool(n), wcs(n), hRegister(n);
+    std::vector<float> feed(n), rpm(n), from(3 * n), to(3 * n), center(3 * n), machineTo(3 * n), localShift(3 * n);
     for (std::size_t i = 0; i < n; ++i) {
       const sim::Motion& m = motions[i];
       kind[i] = static_cast<std::uint8_t>(m.kind == sim::MotionKind::kRapid    ? 0
@@ -685,7 +703,9 @@ std::string Scene::write(BlobWriter& blob) const {
                                           : m.kind == sim::MotionKind::kArc    ? 2
                                                                                : 3);
       flags[i] = static_cast<std::uint8_t>((m.ccw ? 1 : 0) | (m.fromCycle ? 2 : 0) | (m.cutterComp ? 4 : 0) |
-                                           (m.spindleOn ? 8 : 0));
+                                           (m.spindleOn ? 8 : 0) | (m.machineCoords ? 16 : 0) |
+                                           (m.lengthComp ? 32 : 0));
+      hRegister[i] = m.lengthComp ? m.hRegister : -1;
       plane[i] = static_cast<std::uint8_t>(m.plane == Plane::kXY ? 0 : m.plane == Plane::kXZ ? 1 : 2);
       line[i] = m.line;
       auto pi = std::find(in_->programs.begin(), in_->programs.end(),
@@ -705,6 +725,9 @@ std::string Scene::write(BlobWriter& blob) const {
         from[3 * i + a] = static_cast<float>(comp(m.from, a));
         to[3 * i + a] = static_cast<float>(comp(m.to, a));
         center[3 * i + a] = arc ? static_cast<float>(comp(m.center, a)) : std::numeric_limits<float>::quiet_NaN();
+        machineTo[3 * i + a] = m.machineCoords ? static_cast<float>(comp(m.machineTo, a))
+                                               : std::numeric_limits<float>::quiet_NaN();
+        localShift[3 * i + a] = static_cast<float>(comp(m.localShift, a));
       }
     }
     blob.addU8("motion/kind", kind);
@@ -721,6 +744,60 @@ std::string Scene::write(BlobWriter& blob) const {
     blob.addF32("motion/center", center);
     blob.addF64("motion/t0", t0_);
     blob.addF64("motion/t1", t1_);
+    blob.addF32("motion/machineTo", machineTo);
+    blob.addF32("motion/localShift", localShift);
+    blob.addI32("motion/hRegister", hRegister);
+  }
+
+  // Machine paths V4 swept that the program backplot cannot show (G28, G53, M06 moves) and the
+  // alternates (dog-leg rapids, G28 Z-first): tool tip of the tool in the spindle, workpiece-link
+  // home frame, sorted by the time they become relevant (playback draws a prefix).
+  {
+    struct GhostSeg {
+      double t0;
+      std::size_t order;
+      Vec3 a, b;
+      std::int32_t motion;
+      std::uint8_t kind;
+    };
+    std::vector<GhostSeg> segs;
+    for (const Ghost& gh : ghosts_) {
+      double when = 0.0;
+      if (gh.motion >= 0 && static_cast<std::size_t>(gh.motion) < t0_.size()) when = t0_[static_cast<std::size_t>(gh.motion)];
+      else if (gh.change >= 0 && static_cast<std::size_t>(gh.change) < toolChanges_.size())
+        when = toolChanges_[static_cast<std::size_t>(gh.change)].time;
+      const std::uint8_t kind = gh.alternate ? 3
+                                : gh.kind == sm::PathKind::kHome ? 0
+                                : gh.kind == sm::PathKind::kMachineCoordinates ? 1
+                                                                                 : 2;
+      const double gauge = gaugeOf(gh.tool);
+      for (std::size_t j = 1; j < gh.joints.size(); ++j) {
+        const Vec3 qa = gh.joints[j - 1], qb = gh.joints[j];
+        if (!knownAll(qa) || !knownAll(qb) || qa == qb) continue;
+        segs.push_back({when, segs.size(), tipInWorkpiece({qa.x, qa.y, qa.z}, gauge),
+                        tipInWorkpiece({qb.x, qb.y, qb.z}, gauge), gh.motion, kind});
+      }
+    }
+    std::stable_sort(segs.begin(), segs.end(), [](const GhostSeg& x, const GhostSeg& y) { return x.t0 < y.t0; });
+    std::vector<float> pos;
+    std::vector<double> gt0;
+    std::vector<std::int32_t> gm;
+    std::vector<std::uint8_t> gk;
+    pos.reserve(segs.size() * 6);
+    for (const GhostSeg& g : segs) {
+      for (const Vec3& v : {g.a, g.b}) {
+        pos.push_back(static_cast<float>(v.x));
+        pos.push_back(static_cast<float>(v.y));
+        pos.push_back(static_cast<float>(v.z));
+      }
+      gt0.push_back(g.t0);
+      gm.push_back(g.motion);
+      gk.push_back(g.kind);
+    }
+    blob.addF32("machinePath/positions", pos);
+    blob.addF64("machinePath/t0", gt0);
+    blob.addI32("machinePath/motion", gm);
+    blob.addU8("machinePath/kind", gk);
   }
 
   // Machine timeline.
@@ -946,6 +1023,30 @@ std::string Scene::write(BlobWriter& blob) const {
     o += ",\"mesh\":";
     str(o, prefix);
     o += '}';
+  }
+  o += ']';
+
+  // Offset changes made by the program (G10, G52, G92), for the program view and the readout.
+  o += ",\"offsetChanges\":[";
+  if (in_->interp) {
+    const auto& changes = in_->interp->offsetChanges;
+    for (std::size_t k = 0; k < changes.size(); ++k) {
+      const sim::OffsetChange& c = changes[k];
+      if (k) o += ',';
+      o += "{\"kind\":";
+      str(o, offsetChangeKindName(c.kind));
+      o += ",\"program\":";
+      str(o, c.program == in_->interpOptions->mainProgramName ? std::string() : c.program);
+      o += ",\"line\":" + std::to_string(c.line) + ",\"target\":";
+      str(o, c.target);
+      o += ",\"incremental\":";
+      o += c.incremental ? "true" : "false";
+      o += ",\"xyz\":";
+      vec(o, c.xyz);
+      o += ",\"value\":";
+      num(o, c.value);
+      o += ",\"motionIndex\":" + std::to_string(c.motionIndex) + '}';
+    }
   }
   o += ']';
 

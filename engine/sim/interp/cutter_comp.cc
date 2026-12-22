@@ -128,7 +128,7 @@ enum class CornerMode { kSteady, kStartupB, kCancelB };
 // Corner points between e1 and e2 (meeting at e1.b): e1's tool path ends at front(), e2's
 // starts at back(); consecutive points are joined by straight connecting moves.
 Result<std::vector<Vec2>> corner(const Ent& e1, const Ent& e2, double sr, CornerMode mode,
-                                 const Motion& m1, const Motion& m2) {
+                                 const Motion& m1, const Motion& m2, bool& interference) {
   const Vec2 e = e1.b;
   const double r = std::fabs(sr);
   const Vec2 t1 = tangentAt(e1, e), t2 = tangentAt(e2, e);
@@ -149,7 +149,10 @@ Result<std::vector<Vec2>> corner(const Ent& e1, const Ent& e2, double sr, Corner
   const bool inside = sr * theta > 0;
   if (inside) {
     auto x = nearest(intersect(o1, o2), mid);
-    if (!x) return fail("cutter compensation interference: offset elements do not meet at an inside corner");
+    if (!x) {
+      interference = true;
+      return fail("cutter compensation interference: offset elements do not meet at an inside corner");
+    }
     return std::vector<Vec2>{*x};
   }
   if (mode != CornerMode::kSteady && std::fabs(theta) <= kPi / 2) return std::vector<Vec2>{p1, p2};
@@ -173,6 +176,7 @@ Error locatedError(const std::string& program, int line, const std::string& msg)
 }
 
 Status CutterComp::start(const CompSettings& settings, const Motion& startup) {
+  interference_ = false;
   if (active_) return locatedError(startup.program, startup.line, "cutter compensation is already active");
   if (startup.kind == MotionKind::kArc)
     return locatedError(startup.program, startup.line, "cutter compensation cannot start on an arc");
@@ -191,6 +195,7 @@ Status CutterComp::start(const CompSettings& settings, const Motion& startup) {
 }
 
 Status CutterComp::add(const Motion& m, std::vector<Motion>& out) {
+  interference_ = false;
   if (!active_) return locatedError(m.program, m.line, "internal: cutter compensation not active");
   if (!knownPoint(m.from) || !knownPoint(m.to))
     return locatedError(m.program, m.line, "move from or to an unknown position in cutter compensation");
@@ -221,6 +226,7 @@ Status CutterComp::add(const Motion& m, std::vector<Motion>& out) {
 }
 
 Status CutterComp::cancel(const Motion& m, std::vector<Motion>& out) {
+  interference_ = false;
   if (!active_) return locatedError(m.program, m.line, "internal: cutter compensation not active");
   if (m.kind == MotionKind::kArc)
     return locatedError(m.program, m.line, "cutter compensation cannot be cancelled on an arc");
@@ -255,7 +261,7 @@ Status CutterComp::resolve(const Element& next, bool cancelling, std::vector<Mot
     const CornerMode mode = prev.startup ? CornerMode::kStartupB
                             : cancelling ? CornerMode::kCancelB
                                          : CornerMode::kSteady;
-    auto c = corner(e1, e2, sr, mode, prev.m, next.m);
+    auto c = corner(e1, e2, sr, mode, prev.m, next.m, interference_);
     if (!c.ok()) return c.error();
     pts = c.value();
   }
@@ -272,6 +278,7 @@ Status CutterComp::emitElement(const Element& el, Vec2 endXY, std::vector<Motion
   const Vec3 from = tool_;
   const Vec3 to{endXY.x, endXY.y, p.to.z};
   auto interference = [&]() {
+    interference_ = true;
     return locatedError(p.program, p.line,
                         "cutter compensation interference: the offset path runs backwards on this block "
                         "(gouge; tool too large for the feature)");

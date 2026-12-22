@@ -224,8 +224,24 @@ Result<CycleTimeModel> modelFromMachine(const setup::MachineFile& file) {
     if (j.maxFeed > 0 && !isPlaceholder(base + "max_feed")) m.axes[a].maxFeed = j.maxFeed;
     if (j.max > j.min && !isPlaceholder(base + "min") && !isPlaceholder(base + "max"))
       m.axes[a].unknownDistance = (j.max - j.min) / 2.0;
+    // Machine file "timing" (format 3): 0 = not given.
+    const double accel = a == 0 ? file.timing.axisAcceleration.x
+                         : a == 1 ? file.timing.axisAcceleration.y
+                                  : file.timing.axisAcceleration.z;
+    if (finite(accel) && accel > 0 && !isPlaceholder("timing.axis_acceleration") &&
+        !isPlaceholder("timing.axis_acceleration[" + std::to_string(a) + "]"))
+      m.axes[a].accel = accel;
   }
+  auto timing = [&](double v, const char* key) -> std::optional<double> {
+    if (!(finite(v) && v > 0) || isPlaceholder(std::string("timing.") + key)) return std::nullopt;
+    return v;
+  };
+  m.toolChangeSeconds = timing(file.timing.toolChangeSeconds, "tool_change_seconds");
+  m.spindleStartSeconds = timing(file.timing.spindleStartSeconds, "spindle_start_seconds");
+  m.spindleStopSeconds = timing(file.timing.spindleStopSeconds, "spindle_stop_seconds");
   m.dwellPWithoutDecimal = file.profile.dwellPWithoutDecimal;
+  // Settings 10, 44, 57, 85: no keys in the machine file (format 3); shop defaults, as stubs.
+  m.settingsAreStubs = true;
   return m;
 }
 
@@ -307,6 +323,9 @@ Result<CycleTimeEstimate> estimateCycleTime(const std::vector<Motion>& motions,
         if (da <= kLengthEps) continue;
         t = std::max(t, restToRest(da, p.rapid(a) * rapidScale / 60.0, p.accel(a)));
       }
+      if (t > 0 && model.settingsAreStubs)
+        p.record("setting_10_limit_rapid_50", model.setting10LimitRapid50 ? 1.0 : 0.0, "on/off",
+                 "Setting 10 (limit rapid to 50 %) is not in the machine file: the shop value is assumed");
       duration[i] = t;
       continue;
     }
@@ -350,8 +369,12 @@ Result<CycleTimeEstimate> estimateCycleTime(const std::vector<Motion>& motions,
       // tool centre on an inside arc slows by r_centre / r_programmed, but not below the floor.
       if (m.cutterComp) {
         const double rp = std::hypot(comp(m.programmedTo, ax[0]) - cu, comp(m.programmedTo, ax[1]) - cv);
-        if (finite(rp) && rp > kLengthEps && r < rp)
+        if (finite(rp) && rp > kLengthEps && r < rp) {
           feed *= std::max(r / rp, model.setting44MinFeedRadiusComp);
+          if (model.settingsAreStubs)
+            p.record("setting_44_min_feed_radius_comp", model.setting44MinFeedRadiusComp, "fraction",
+                     "Setting 44 (min feed in radius comp) is not in the machine file: the shop value is assumed");
+        }
       }
       const double aLat = std::min(p.accel(ax[0]), p.accel(ax[1]));
       seg.vmax = std::min({feed, p.maxFeed(ax[0]) / 60.0, p.maxFeed(ax[1]) / 60.0, std::sqrt(aLat * r)});
@@ -400,6 +423,9 @@ Result<CycleTimeEstimate> estimateCycleTime(const std::vector<Motion>& motions,
       const double s = std::sqrt(0.5 * (1.0 + c));  // sin of half the interior angle
       const double aj = std::min(a.accel, b.accel);
       const double delta = model.setting85MaxCornerRounding;
+      if (model.settingsAreStubs)
+        p.record("setting_85_max_corner_rounding", delta, "mm",
+                 "Setting 85 (max corner rounding) is not in the machine file: the shop value is assumed");
       if (s <= 0.0 || delta <= 0.0) vj = 0.0;
       else if (std::isinf(aj)) vj = kInf;
       else vj = std::sqrt(aj * delta * s / (1.0 - s));

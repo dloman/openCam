@@ -18,15 +18,20 @@
 //   //     bodies: [{name, kind: "machine"|"spindle"|"fixture", subKind, link, positions, indices}],
 //   //     tools: Map<number, [{part: "flutes"|"shank"|"holder", positions, indices}]>,
 //   //     stocks: [{positions, indices}]}   (stock snapshots, workpiece link)
-//   setScene({ stock, path, machine }): void;
+//   //   machinePaths: null, or machine_model.createMachinePaths() output: V4's swept paths the
+//   //     backplot does not show (G28, G53, M06 moves) and the alternates (dog-leg, Z first),
+//   //     tool-tip segments in the path frame, drawn faintly.
+//   setScene({ stock, path, machine, machinePaths }): void;
 //   // Machine pose: link translations (Map name -> [x, y, z]), tool number in the spindle
 //   // (0: none), index into machine.stocks to show.
 //   setPose({ linkOffsets, tool, stockIndex }): void;
 //   // Toolpath progress: the first `segments` path segments, an optional partial segment
-//   // {from, to}, and (no machine) the tool tip `tool` with `toolDiameter`.
-//   setProgress({ segments, partial, tool, toolDiameter }): void;
+//   // {from, to}, (no machine) the tool tip `tool` with `toolDiameter`, and the first
+//   // `machinePathCount` machine-path segments.
+//   setProgress({ segments, partial, tool, toolDiameter, machinePathCount }): void;
 //   // Issue markers in the path frame: [{ position: [x,y,z], severity: "error"|"cannot_verify"|
-//   // "warning", nearMiss: bool, selected: bool }]. Red contacts, amber near misses.
+//   // "warning", nearMiss: bool, selected: bool }]. Red contacts, amber near misses. `position` is
+//   // V4's contact point on the body hit when the engine gives one (positionKind "contact").
 //   setIssueMarkers(markers): void;
 //   // Bodies tinted as involved in the selected issue (names as in the engine: "holder",
 //   // "flutes", "shank", fixture and machine body names, "stock").

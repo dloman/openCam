@@ -103,7 +103,7 @@ CAM_TEST(HsimApi, Version) { CAM_EXPECT(hsim_api_version() == 3); }
 
 CAM_TEST(HsimApi, FixtureContourIsVerified) {
   const std::string out = run(file("fixtures/gcode/haas_simple_contour.nc"));
-  CAM_EXPECT(has(out, "\"apiVersion\":3,\"apiRevision\":1,\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "\"apiVersion\":3,\"apiRevision\":2,\"status\":\"verified\""));
   CAM_EXPECT(has(out, "\"engineStatus\":\"verified\""));
   CAM_EXPECT(has(out, "\"issues\":[]"));
   // 17 motions: XY rapid, G43 Z25, Z5, plunge, 11 contour moves (lead-in line + arc, 4 sides,
@@ -262,11 +262,20 @@ CAM_TEST(HsimApi, FixtureContactIsReportedWithLineBodiesAndPosition) {
   CAM_EXPECT(has(out, "\"motion\":3,\"bodies\":[\"flutes\",\"fixed jaw\"],\"roles\":[\"flutes\",\"fixture\"],\"distance\":"));
   CAM_EXPECT(has(out, "\"tool\":1,\"workOffset\":\"G54\",\"workOffsetValue\":[-350,-200,-400],\"lengthOffset\":1,"
                       "\"lengthOffsetValue\":95,"));
-  // Placed in the viewer: the tool tip at the contact, in setup work coordinates X-35.0099
-  // Y-10 Z-8 (machine Z -313 = -8 - 400 + 95), at a playback time inside motion 3 (line 8).
+  // Placed in the viewer at V4's contact point, at a playback time inside motion 3 (line 8).
   const auto at = out.find("\"kind\":\"fixture_contact\"");
   CAM_ASSERT(at != std::string::npos);
-  CAM_EXPECT(out.find("\"positionWcs\":[-35.009885877370834,-10,-8]", at) != std::string::npos);
+  // The tool (tip at work X-35.0099 Y-10 Z-8; machine Z -313 = -8 - 400 + 95) touches the jaw
+  // face X-30 of the fixed jaw: V4's contact point on the jaw is work (-30, -10, -8), the same
+  // point in the machine frame at the contact pose, and the viewer marker sits there (setup work
+  // coordinates = the motion's, G54), not at the tool tip.
+  CAM_EXPECT(out.find("\"contact\":{\"machine\":[5.009885877370834,0,-408],\"work\":[-30,-10,-8],", at) != std::string::npos);
+  CAM_EXPECT(out.find("\"positionWcs\":[-30,-10,-8],\"positionKind\":\"contact\",\"movingPosition\":[", at) !=
+             std::string::npos);
+  // The marker (workpiece-link home frame) is the contact point moved by part zero, which is
+  // setupOrigin: position - positionWcs = setupOrigin.
+  const double px = numberAfter(out, "\"position\":[", at);
+  CAM_EXPECT_NEAR(px - (-30.0), numberAfter(out, "\"setupOrigin\":["), 1e-9);
   const auto t0 = readArray<double>(out, "motion/t0");
   const auto t1 = readArray<double>(out, "motion/t1");
   CAM_ASSERT(t0.size() == 5);
@@ -413,14 +422,21 @@ CAM_TEST(HsimApi, CycleTimeOfTheContour) {
   CAM_EXPECT_NEAR(change, 4.2, 1e-12);
   CAM_EXPECT(has(out, "\"perTool\":[{\"tool\":1,\"totalSeconds\":"));
   CAM_EXPECT(has(out, "\"toolChanges\":1,\"programStops\":0,\"optionalStops\":0,\"stubsUsed\":["));
-  CAM_EXPECT(has(out, "{\"field\":\"tool_change_seconds\",\"value\":4.2,\"unit\":\"s\""));
-  CAM_EXPECT(has(out, "{\"field\":\"spindle_start_seconds\",\"value\":2,"));
+  // The test machine file gives "timing" (tool change 4.2 s, spindle start 2 s, stop 1.5 s,
+  // acceleration 2500 mm/s^2): those are no longer stubs. Spindle reversal and coolant have no key;
+  // the settings are not in the file and are listed when used.
+  CAM_EXPECT(!has(out, "{\"field\":\"tool_change_seconds\""));
+  CAM_EXPECT(!has(out, "{\"field\":\"spindle_start_seconds\""));
+  CAM_EXPECT(!has(out, "{\"field\":\"axes.x.accel\""));
+  CAM_EXPECT(has(out, "{\"field\":\"setting_85_max_corner_rounding\",\"value\":0.254,\"unit\":\"mm\""));
+  CAM_EXPECT(has(out, "{\"field\":\"setting_10_limit_rapid_50\",\"value\":0,"));
+  CAM_EXPECT(has(out, "Settings 10, 44, 57 and 85 are not in the machine file"));
   // Playback times are V8's: the display total is the estimate, motions in order, the timeline
   // covers the same span, and the tool change sits in V8's tool-change interval [0, 4.2].
   CAM_EXPECT(has(out, "\"timing\":{\"model\":\"V8 cycle-time estimate"));
   CAM_EXPECT(has(out, "\"v8\":true"));
   CAM_EXPECT_NEAR(numberAfter(out, "\"totalSeconds\":", out.find("\"timing\":")), total, 1e-9);
-  CAM_EXPECT(has(out, "\"toolChangeSeconds\":4.2,\"toolChangeSecondsIsPlaceholder\":true"));
+  CAM_EXPECT(has(out, "\"toolChangeSeconds\":4.2,\"toolChangeSecondsIsPlaceholder\":false"));
   const auto t0 = readArray<double>(out, "motion/t0");
   const auto t1 = readArray<double>(out, "motion/t1");
   CAM_ASSERT(t0.size() == 17 && t1.size() == 17);
@@ -446,7 +462,7 @@ CAM_TEST(HsimApi, RetimeWithOverridesDoesNotSimulateAgain) {
   hsim_release();   // the app releases after copying the result; retime still works
   // 100 % gives the run's numbers exactly (same inputs, deterministic).
   const std::string same = hsim_retime(100, 100);
-  CAM_EXPECT(has(same, "{\"apiVersion\":3,\"apiRevision\":1,\"ok\":true,\"motionCount\":17,\"cycleTime\":{\"available\":true"));
+  CAM_EXPECT(has(same, "{\"apiVersion\":3,\"apiRevision\":2,\"ok\":true,\"motionCount\":17,\"cycleTime\":{\"available\":true"));
   CAM_EXPECT(numberAfter(same, "\"totalSeconds\":") == total);
   CAM_EXPECT(readArray<double>(same, "motion/t1") == t1);
   CAM_EXPECT(!has(same, "\"status\""));   // an estimate never carries a verdict
@@ -585,4 +601,138 @@ CAM_TEST(HsimApi, ProgressReportsStagesAndChangesNothing) {
   progressLog().clear();
   run(prog);
   CAM_EXPECT(progressLog().empty());
+}
+
+// Revision 2: the machine timeline and the ghost paths are V4's swept paths; offset changes and
+// G53 moves reach the program view / readout data.
+constexpr const char* kMachinePaths =
+    "T1 M06\n"                          // 1
+    "G00 G90 G54 X50. Y30. S5000 M03\n" // 2  motion 0 (from an unknown X/Y)
+    "G43 H01 Z25.\n"                    // 3  motion 1
+    "G00 X60. Y40. Z30.\n"              // 4  motion 2: three axes at different rates -> dog-leg ghost
+    "G52 X10.\n"                        // 5  local shift
+    "G00 X50. Y30.\n"                   // 6  motion 3
+    "G52 X0.\n"                         // 7
+    "G53 G49 Z0.\n"                     // 8  motion 4: G53, machine Z 0
+    "T2 M06\n"                          // 9  tool change at the end: M06 move with T1, then swap
+    "M30\n";
+
+CAM_TEST(HsimApi, MachineTimelineIsV4SweptPaths) {
+  const std::string out = run(kMachinePaths);
+  CAM_EXPECT(has(out, "\"apiRevision\":2"));
+  CAM_EXPECT(has(out, "\"motionCount\":5,\"simulatedMotions\":5"));
+  const auto jfrom = readArray<float>(out, "timeline/from");
+  const auto jto = readArray<float>(out, "timeline/to");
+  const auto jmotion = readArray<std::int32_t>(out, "timeline/motion");
+  const auto jkind = readArray<std::uint8_t>(out, "timeline/kind");
+  const auto jtool = readArray<std::int32_t>(out, "timeline/tool");
+  CAM_ASSERT(!jmotion.empty() && jto.size() == 3 * jmotion.size());
+  // Motion 2 ends at machine X 60 - 350, Y 40 - 200, Z 30 - 400 + 95 (H1).
+  bool m2 = false, g53 = false, tcMove = false, swap2 = false;
+  for (std::size_t k = 0; k < jmotion.size(); ++k) {
+    if (jmotion[k] == 2)
+      m2 = std::fabs(jto[3 * k] + 290.0f) < 1e-3f && std::fabs(jto[3 * k + 1] + 160.0f) < 1e-3f &&
+           std::fabs(jto[3 * k + 2] + 275.0f) < 1e-3f;
+    if (jmotion[k] == 4 && jkind[k] == 6) g53 = std::fabs(jto[3 * k + 2]) < 1e-6f;   // G53 Z0: machine Z 0
+    if (jkind[k] == 4) tcMove = jmotion[k] == -1 && jtool[k] == 1;   // M06 move with the old tool
+    if (jkind[k] == 5 && jtool[k] == 2) swap2 = k + 1 == jmotion.size();
+  }
+  CAM_EXPECT(m2 && g53 && swap2);
+  // T2 M06 from machine Z 0 to the tool-change Z 0: no move to draw, only the swap.
+  CAM_EXPECT(!tcMove);
+  CAM_EXPECT(jfrom.size() == jto.size());
+  CAM_EXPECT(has(out, "\"toolChanges\":[{\"time\":0,\"nextMotion\":0,\"tool\":1,\"previousTool\":0,\"program\":\"\",\"line\":1},"
+                      "{\"time\":"));
+  CAM_EXPECT(has(out, "\"nextMotion\":5,\"tool\":2,\"previousTool\":1,\"program\":\"\",\"line\":9}]"));
+
+  // Ghost paths: the dog-leg of motion 2 (alternate, kind 3) and the G53 move (kind 1).
+  const auto gpos = readArray<float>(out, "machinePath/positions");
+  const auto gt0 = readArray<double>(out, "machinePath/t0");
+  const auto gmotion = readArray<std::int32_t>(out, "machinePath/motion");
+  const auto gkind = readArray<std::uint8_t>(out, "machinePath/kind");
+  CAM_ASSERT(!gkind.empty() && gpos.size() == 6 * gkind.size() && gt0.size() == gkind.size() &&
+             gmotion.size() == gkind.size());
+  int dog = 0, g53Path = 0;
+  for (std::size_t k = 0; k < gkind.size(); ++k) {
+    dog += gkind[k] == 3 && gmotion[k] == 2;
+    g53Path += gkind[k] == 1 && gmotion[k] == 4;
+    if (k) CAM_EXPECT(gt0[k] >= gt0[k - 1]);   // sorted: playback draws a prefix
+  }
+  CAM_EXPECT(dog >= 2 && g53Path == 1);
+  // The motion-2 ghost starts where motion 2 starts: tip at work (50, 30, 25), i.e. the workpiece-
+  // link home frame point setupOrigin + (50, 30, 25).
+  const double ox = numberAfter(out, "\"setupOrigin\":[");
+  for (std::size_t k = 0; k < gkind.size(); ++k)
+    if (gkind[k] == 3 && gmotion[k] == 2) {
+      CAM_EXPECT(std::fabs(gpos[6 * k] - static_cast<float>(ox + 50.0)) < 1e-3f);
+      break;
+    }
+
+  // Per-motion G53 data and the local shift, and the offset changes for the program view.
+  const auto flags = readArray<std::uint8_t>(out, "motion/flags");
+  const auto mto = readArray<float>(out, "motion/machineTo");
+  const auto shift = readArray<float>(out, "motion/localShift");
+  const auto hreg = readArray<std::int32_t>(out, "motion/hRegister");
+  CAM_ASSERT(flags.size() == 5 && mto.size() == 15 && shift.size() == 15 && hreg.size() == 5);
+  CAM_EXPECT((flags[4] & 16) && !(flags[3] & 16) && mto[3 * 4 + 2] == 0.0f && std::isnan(mto[3 * 4]));
+  CAM_EXPECT((flags[1] & 32) && hreg[1] == 1 && !(flags[4] & 32) && hreg[4] == -1);
+  CAM_EXPECT(shift[3 * 3] == 10.0f && shift[3 * 2] == 0.0f && shift[3 * 4] == 0.0f);
+  CAM_EXPECT(has(out, "\"offsetChanges\":[{\"kind\":\"local_shift\",\"program\":\"\",\"line\":5,\"target\":\"G52\","
+                      "\"incremental\":false,\"xyz\":[10,0,0],\"value\":null,\"motionIndex\":3},"
+                      "{\"kind\":\"local_shift\",\"program\":\"\",\"line\":7,"));
+}
+
+// G28 without axis words: V4 sweeps straight, dog-leg and Z first; the viewer gets the home path
+// (kind 0) and its alternates. (G49 Z135. keeps the gauge line at machine Z -265 without H.)
+CAM_TEST(HsimApi, G28GhostPathsAreV4Alternates) {
+  const std::string out = run("T1 M06\nG00 G90 G54 X50. Y30. S5000 M03\nG43 H01 Z25.\nG00 Z40.\nG49 G00 Z135.\nG28\nM30\n");
+  const auto gkind = readArray<std::uint8_t>(out, "machinePath/kind");
+  const auto gmotion = readArray<std::int32_t>(out, "machinePath/motion");
+  int home = 0, alt = 0;
+  for (std::size_t k = 0; k < gkind.size(); ++k) {
+    home += gkind[k] == 0 && gmotion[k] == 4;
+    alt += gkind[k] == 3 && gmotion[k] == 4;
+  }
+  CAM_EXPECT(home >= 1 && alt >= 2);   // dog-leg and Z-first (each at least two legs)
+  const auto jkind = readArray<std::uint8_t>(out, "timeline/kind");
+  const auto jto = readArray<float>(out, "timeline/to");
+  CAM_ASSERT(!jkind.empty());
+  CAM_EXPECT(jkind.back() == 3 && jto[jto.size() - 3] == 0.0f && jto[jto.size() - 2] == 0.0f && jto.back() == 0.0f);
+}
+
+// A motion V4 does not simulate has no machine path: the viewer holds the machine and says why.
+CAM_TEST(HsimApi, UnsimulatedMotionHoldsTheMachine) {
+  const std::string out = run("G00 G90 G54 X50. Y30.\nM30\n");   // no tool known: cannot verify
+  CAM_EXPECT(has(out, "\"status\":\"cannot verify\""));
+  CAM_EXPECT(has(out, "1 motion(s) were not simulated by V4 (see the issues)"));
+  CAM_EXPECT(readArray<std::int32_t>(out, "timeline/motion").empty());
+}
+
+// Table setter (H = S + L): part zero is the gauge point at offset.z + S, as V4 places it.
+CAM_TEST(HsimApi, TableSetterPartZeroIncludesTheSetterTop) {
+  const std::string prog = file("fixtures/gcode/haas_simple_contour.nc");
+  const std::string a = run(prog);
+  const double za = numberAfter(a, "\"setupOrigin\":[", 0);
+  const auto at = a.find("\"setupOrigin\":[");
+  const std::string job = edit(viseJob(), "\"tool_length_reference\": {\"kind\": \"tool_length\"}",
+                               "\"tool_length_reference\": {\"kind\": \"table_setter\", \"setter_top_z\": -300.0}");
+  const std::string b = run(testMachine(), job, prog);
+  const auto bt = b.find("\"setupOrigin\":[");
+  CAM_ASSERT(at != std::string::npos && bt != std::string::npos);
+  // X is unchanged; Z of the setup origin moves by S = -300 (the gauge point stands S lower).
+  CAM_EXPECT_NEAR(numberAfter(b, "\"setupOrigin\":[", 0), za, 1e-9);
+  const auto za3 = a.find(',', a.find(',', at) + 1) + 1;
+  const auto zb3 = b.find(',', b.find(',', bt) + 1) + 1;
+  CAM_EXPECT_NEAR(std::strtod(b.c_str() + zb3, nullptr) - std::strtod(a.c_str() + za3, nullptr), -300.0, 1e-9);
+}
+
+// G84 reversals and a G82 hole-bottom dwell reach the cycle time from the interpreter's events.
+CAM_TEST(HsimApi, TapReversalsAndHoleDwellsCount) {
+  const std::string out =
+      run("T1 M06\nG00 G90 G54 X50. Y30. S500 M03\nG43 H01 Z25.\nG98 G82 X50. Y30. Z-1. R2. P0.75 F100.\n"
+          "G80 G00 Z25.\nG98 G84 X60. Y30. Z-1. R2. F625.\nG80 G00 Z25.\nG28 G91 Z0.\nM30\n");
+  const auto ct = out.find("\"cycleTime\":");
+  CAM_ASSERT(ct != std::string::npos);
+  CAM_EXPECT_NEAR(numberAfter(out, "\"dwell\":", ct), 0.75, 1e-12);
+  CAM_EXPECT(has(out, "{\"field\":\"spindle_reverse_seconds\",\"value\":3,"));   // two reversals use the stub
 }

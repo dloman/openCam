@@ -193,6 +193,12 @@ struct Motion {
   Vec3 localShift;
   // Number of InterpResult::offsetChanges applied before this motion.
   std::size_t offsetChanges = 0;
+  // Axis words written in the source block (X, Y, Z in any role: absolute or G91 value, G53
+  // machine value, G28 intermediate point, canned-cycle hole position or depth). Every motion a
+  // block generates carries the same flags, so consumers need not re-read the line.
+  bool xWord = false;
+  bool yWord = false;
+  bool zWord = false;
 };
 
 // Offset changes made by the program (G10, G52, G92), in order.
@@ -211,7 +217,23 @@ struct OffsetChange {
 };
 
 // Non-motion events, in program order, so consumers need not re-read the program text.
-enum class EventKind { kToolChange, kProgramStop, kOptionalStop, kSpindleOrient, kDwell, kCoolant, kNote };
+//   kToolLengthOffset: a block with G43 or G49 that generated no motion (lengthComp and hRegister
+//     give the state after it). A G43/G49 in a block with motion is seen on that block's motions.
+//   kSpindleReverse: the spindle reverses while running: M03 <-> M04, or inside a tapping cycle
+//     (G84/G74: at the hole bottom, and back at R; also at the cycle start when the spindle ran
+//     the other way). spindleDirection is the new direction, cycleCode 84/74 inside a cycle.
+//   kDwell also covers the hole-bottom dwell of G82/G89 (and G73/G76/G83 with P), with cycleCode.
+enum class EventKind {
+  kToolChange,
+  kProgramStop,
+  kOptionalStop,
+  kSpindleOrient,
+  kDwell,
+  kCoolant,
+  kNote,
+  kToolLengthOffset,
+  kSpindleReverse,
+};
 
 struct InterpEvent {
   EventKind kind = EventKind::kNote;
@@ -225,6 +247,10 @@ struct InterpEvent {
   bool stops = true;                 // kOptionalStop: false when the switch is off; true when on or unknown
   bool switchKnown = true;           // kOptionalStop: false when InterpOptions::optionalStop is unset
   std::string text;                  // kCoolant: "M08", ...; kNote: what was accepted without modelling
+  bool lengthComp = false;           // kToolLengthOffset: G43 active after the block
+  int hRegister = -1;                // kToolLengthOffset: H in use after the block (-1: G49)
+  int spindleDirection = 0;          // kSpindleReverse: +1 M03 direction, -1 M04 direction
+  int cycleCode = 0;                 // kDwell / kSpindleReverse from a canned cycle: its G code; 0 none
 };
 
 struct InterpResult {
@@ -255,6 +281,8 @@ enum class RefusalKind {
   kSubprogramNotFound,   // M98 program not supplied, M97 label missing
   kSubprogramFlow,       // M99 in main, nesting too deep, no M99, header mismatch
   kRunawayProgram,       // executed-block limit
+  kToolLengthNoH,        // G43 without an H word
+  kCutterCompInterference,  // cutter compensation interference alarm (offset path reverses, no inside corner)
 };
 const char* refusalKindName(RefusalKind kind);
 
