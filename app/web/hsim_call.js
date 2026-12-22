@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The cam contributors
 //
 // The one place JavaScript calls the engine's C API (app/core_api/web/hsim_api.h, version 3,
-// revision 1).
+// revisions 1 to 3).
 // Used by worker.js in the browser and by tools/wasm/hsim_wasm_test.js under Node.js, so the test
 // exercises the exact call sequence the app uses. No DOM.
 
@@ -59,5 +59,23 @@ export function callHsimRetime(mod, rapidPercent, feedPercent) {
     return { json, data };
   } finally {
     mod._hsim_release();
+  }
+}
+
+// Calls hsim_validate_setup (revision 3): reads the machine and job files with the engine's
+// readers only (no program, no checks). Returns the parsed JSON {machine: {ok, error}, job: {ok,
+// error}, setup}. Does not disturb the last hsim_run result. Throws if the engine is older than
+// revision 3.
+export function callHsimValidate(mod, machine, job) {
+  if (typeof mod._hsim_validate_setup !== "function") throw new Error("engine has no hsim_validate_setup (API revision < 3)");
+  const owned = [];
+  try {
+    const m = mod.stringToNewUTF8(machine || "");
+    owned.push(m);
+    const j = mod.stringToNewUTF8(job || "");
+    owned.push(j);
+    return JSON.parse(mod.UTF8ToString(mod._hsim_validate_setup(m, j)));
+  } finally {
+    for (const p of owned) mod._free(p);
   }
 }

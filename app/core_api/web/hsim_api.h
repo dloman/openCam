@@ -43,6 +43,11 @@
  *   - part zero includes the table-setter top Z (S) like V4, so stock, fixtures and path sit where
  *     V4 checked them for "table_setter" jobs.
  *
+ * Revision 3 of version 3 (additive):
+ *   - hsim_validate_setup(): reads a machine file and a job file with the engine's strict readers
+ *     only (no program, no checks, no simulation), for the browser's setup editor: the reader's
+ *     error (which names the field path) for each file, and the "setup" object when both read.
+ *
  * Contract
  *   - All strings are UTF-8, NUL-terminated.
  *   - hsim_run() never returns NULL. The returned JSON and the blob are owned by the library and
@@ -184,7 +189,7 @@ extern "C" {
 #endif
 
 #define HSIM_API_VERSION 3
-#define HSIM_API_REVISION 2
+#define HSIM_API_REVISION 3
 
 int32_t hsim_api_version(void);
 int32_t hsim_api_revision(void);
@@ -215,6 +220,19 @@ const char* hsim_retime(double rapid_override_percent, double feed_override_perc
 
 /* Frees the motions kept for hsim_retime. */
 void hsim_forget(void);
+
+/* Revision 3. Reads `machine_json` and `job_json` with the V7 readers (engine/sim/setup) and
+ * nothing more: no pre-run check, no program, no simulation. For the setup editor, so an edited file
+ * can be checked before it is downloaded. NULL counts as an empty (unreadable) file. Returns
+ *   {"apiVersion": 3, "apiRevision": 3,
+ *    "machine": {"ok": bool, "error" (when not ok: the reader's message, e.g.
+ *                "machine: links[1].joint.min: ...")},
+ *    "job": {"ok": bool, "error"},
+ *    "setup": {... as hsim_run's "setup" ...} or null unless both files read}
+ * The string is owned by the library and valid until the next hsim_validate_setup() call; it does
+ * not touch hsim_run's result, blob, or the state kept for hsim_retime. Reading is not a check:
+ * a file that reads may still hold placeholders, and the run reports them. */
+const char* hsim_validate_setup(const char* machine_json, const char* job_json);
 
 /* Revision 1. Progress during hsim_run(), for the UI only (it changes no result). `fn` is called on
  * the caller's thread as the run moves through its stages:

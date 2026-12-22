@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 //
-// Native tests of the hsim C API version 3 revision 1 (the same code the WebAssembly build runs), with the V7
+// Native tests of the hsim C API version 3 revisions 1 to 3 (the same code the WebAssembly build runs), with the V7
 // fixture files (fixtures/hsim). The result JSON is checked by exact substrings (the writer is
 // deterministic); the binary blob through the "binary" array table.
 #include <cmath>
@@ -104,7 +104,7 @@ CAM_TEST(HsimApi, Version) { CAM_EXPECT(hsim_api_version() == 3); }
 
 CAM_TEST(HsimApi, FixtureContourIsVerified) {
   const std::string out = run(file("fixtures/gcode/haas_simple_contour.nc"));
-  CAM_EXPECT(has(out, "\"apiVersion\":3,\"apiRevision\":2,\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "\"apiVersion\":3,\"apiRevision\":3,\"status\":\"verified\""));
   CAM_EXPECT(has(out, "\"engineStatus\":\"verified\""));
   CAM_EXPECT(has(out, "\"issues\":[]"));
   // 17 motions: XY rapid, G43 Z25, Z5, plunge, 11 contour moves (lead-in line + arc, 4 sides,
@@ -463,7 +463,7 @@ CAM_TEST(HsimApi, RetimeWithOverridesDoesNotSimulateAgain) {
   hsim_release();   // the app releases after copying the result; retime still works
   // 100 % gives the run's numbers exactly (same inputs, deterministic).
   const std::string same = hsim_retime(100, 100);
-  CAM_EXPECT(has(same, "{\"apiVersion\":3,\"apiRevision\":2,\"ok\":true,\"motionCount\":17,\"cycleTime\":{\"available\":true"));
+  CAM_EXPECT(has(same, "{\"apiVersion\":3,\"apiRevision\":3,\"ok\":true,\"motionCount\":17,\"cycleTime\":{\"available\":true"));
   CAM_EXPECT(numberAfter(same, "\"totalSeconds\":") == total);
   CAM_EXPECT(readArray<double>(same, "motion/t1") == t1);
   CAM_EXPECT(!has(same, "\"status\""));   // an estimate never carries a verdict
@@ -639,7 +639,7 @@ constexpr const char* kMachinePaths =
 
 CAM_TEST(HsimApi, MachineTimelineIsV4SweptPaths) {
   const std::string out = run(kMachinePaths);
-  CAM_EXPECT(has(out, "\"apiRevision\":2"));
+  CAM_EXPECT(has(out, "\"apiRevision\":3"));
   CAM_EXPECT(has(out, "\"motionCount\":5,\"simulatedMotions\":5"));
   const auto jfrom = readArray<float>(out, "timeline/from");
   const auto jto = readArray<float>(out, "timeline/to");
@@ -791,4 +791,25 @@ CAM_TEST(HsimApi, StreamedSweptPathsGiveIdenticalOutput) {
     // Not trivially equal: the case draws a machine timeline (except the unsimulated one).
     if (c.name != "unsimulated") CAM_EXPECT(!readArray<std::int32_t>(streamed, "timeline/motion").empty());
   }
+}
+
+// Revision 3: hsim_validate_setup reads the files only, reports each reader's error with its field
+// path, and leaves hsim_run's result alone.
+CAM_TEST(HsimApi, ValidateSetupReadsFilesOnly) {
+  const std::string job = file("fixtures/hsim/jobs/shop_template.job.json");
+  run(kRapidIntoStock);   // a run result with a blob, which validation must leave alone
+  const std::size_t blobSize = hsim_result_data_size();
+  std::string out = hsim_validate_setup(shopMachine().c_str(), job.c_str());
+  CAM_EXPECT(has(out, "{\"apiVersion\":3,\"apiRevision\":3,\"machine\":{\"ok\":true},\"job\":{\"ok\":true},\"setup\":{"));
+  CAM_EXPECT(has(out, "\"jobPlaceholders\":[{\"field\":\"g52_at_start\""));
+  // Inch job: G54 X -15 in = -381 mm.
+  CAM_EXPECT(has(out, "\"workOffsets\":[{\"code\":\"G54\",\"value\":[-381,"));
+  CAM_EXPECT(hsim_result_data_size() == blobSize);
+  CAM_EXPECT(blobSize > 0);
+
+  out = hsim_validate_setup(shopMachine().c_str(), edit(job, "\"flute_length\": 1.25", "\"flute_length\": -1").c_str());
+  CAM_EXPECT(has(out, "\"machine\":{\"ok\":true},\"job\":{\"ok\":false,\"error\":\"job: tool_library"));
+  CAM_EXPECT(has(out, "\"setup\":null}"));
+  out = hsim_validate_setup(nullptr, job.c_str());
+  CAM_EXPECT(has(out, "\"machine\":{\"ok\":false,\"error\":\"machine: "));
 }

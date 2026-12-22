@@ -17,6 +17,8 @@ filegroup(
         "program_view.js",
         "renderer.js",
         "result_model.js",
+        "setup_editor.js",
+        "setup_editor_view.js",
         "style.css",
         "units.js",
         "worker.js",
@@ -45,5 +47,6 @@ exports_files([
     "path_model.js",
     "playback.js",
     "result_model.js",
+    "setup_editor.js",
     "units.js",
 ])

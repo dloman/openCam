@@ -24,7 +24,7 @@ cc_binary(
         "-sSTACK_SIZE=1048576",
         "-sFILESYSTEM=0",
         "-sINCOMING_MODULE_JS_API=wasmBinary",
-        "-sEXPORTED_FUNCTIONS=_hsim_run,_hsim_api_version,_hsim_api_revision,_hsim_retime,_hsim_forget,_hsim_set_progress,_hsim_result_data,_hsim_result_data_size,_hsim_release,_malloc,_free",
+        "-sEXPORTED_FUNCTIONS=_hsim_run,_hsim_api_version,_hsim_api_revision,_hsim_retime,_hsim_forget,_hsim_set_progress,_hsim_result_data,_hsim_result_data_size,_hsim_release,_hsim_validate_setup,_malloc,_free",
         "-sEXPORTED_RUNTIME_METHODS=stringToNewUTF8,UTF8ToString,setValue,HEAPU8,addFunction,removeFunction",
         # addFunction (progress callback, hsim_set_progress) needs a growable function table.
         "-sALLOW_TABLE_GROWTH=1",
@@ -73,6 +73,7 @@ node_test(
         "//app/web:path_model.js",
         "//app/web:playback.js",
         "//app/web:result_model.js",
+        "//app/web:setup_editor.js",
         "//app/web:units.js",
         "//fixtures:gcode",
         "//fixtures/hsim:files",
