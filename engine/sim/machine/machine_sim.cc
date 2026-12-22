@@ -13,8 +13,9 @@
 #include <tuple>
 #include <utility>
 
-#include "engine/sim/machine/line_words.h"
+#include "engine/sim/machine/height_bound.h"
 #include "engine/sim/machine/heightmap_mesh.h"
+#include "engine/sim/machine/line_words.h"
 #include "engine/sim/machine/kinematics.h"
 #include "engine/sim/machine/tool_bodies.h"
 #include "engine/stock/heightmap/heightmap_stock.h"
@@ -27,6 +28,11 @@ constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 constexpr double kSyncTol = 1e-6;     // interpreter position vs machine position, mm
 constexpr double kLimitTol = 1e-9;    // axis travel, mm
 constexpr int kToolGroup = 1 << 20;   // CollisionWorld group of the tool assembly
+// Level-1 contact test (provablyFar): margin added to every clearance, covering the collision
+// world's enlargement of revolved solids and rounding; and the longest piece a diagonal move
+// is split into.
+constexpr double kLevel1Margin = 0.1;        // mm
+constexpr double kLevel1PieceLength = 2.0;   // mm
 const char* const kAxisName[3] = {"X", "Y", "Z"};
 
 using Q = std::array<double, 3>;      // machine X, Y, Z (NaN: unknown)
@@ -57,7 +63,7 @@ Mesh boxMesh(Vec3 lo, Vec3 hi) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Stock: V2 height map cut by the simulation, with snapshots compacted by transplanting.
+// Stock: V2 height map cut by the simulation; each snapshot is released once replaced.
 
 struct StockSeg {
   Vec3 a, b;            // tool tip, setup frame
@@ -72,15 +78,13 @@ struct V2Finding {
 
 class StockTracker {
  public:
-  StockTracker(const Box3& box, double resolution, int maxSnapshots)
-      : box_(box), resolution_(resolution), maxSnapshots_(std::max(4, maxSnapshots)) {}
+  StockTracker(const Box3& box, double resolution) : box_(box), resolution_(resolution) {}
 
   Status init() {
     stock_ = std::make_unique<stock::HeightMapStock>(resolution_);
     auto id = stock_->createBox(box_);
     if (!id.ok()) return id.error();
     current_ = id.value();
-    snapshots_ = 1;
     return Status::Ok();
   }
 
@@ -111,10 +115,7 @@ class StockTracker {
       if (!res.ok()) return res.error();
       for (const auto& is : res.value().issues)
         if (is.moveIndex < r.segs.size()) findings.push_back({is.kind, r.segs[is.moveIndex].motion});
-      current_ = res.value().snapshot;
-      ++snapshots_;
-      if (snapshots_ > maxSnapshots_)
-        if (auto st = compact(); !st.ok()) return st;
+      if (auto st = advance(res.value().snapshot); !st.ok()) return st;
     }
     runs_.clear();
     committedThrough_ = std::max(committedThrough_, lastAdded_);
@@ -137,15 +138,13 @@ class StockTracker {
     }
     auto res = stock_->remove(current_, tp, assembly);
     if (!res.ok()) return res.error();
-    current_ = res.value().snapshot;
-    ++snapshots_;
-    if (snapshots_ > maxSnapshots_) return compact();
-    return Status::Ok();
+    return advance(res.value().snapshot);
   }
 
   Result<HeightGrid> grid() const { return readHeightGrid(*stock_, current_, box_); }
 
-  // Mesh of the committed stock; marks it as the exported state.
+  // Mesh of the committed stock; marks it as the exported state. meshBound() then bounds the
+  // heights of exactly this mesh (level 1, see "Performance").
   Result<Mesh> exportMesh(double& volume) {
     auto g = grid();
     if (!g.ok()) return g.error();
@@ -153,10 +152,20 @@ class StockTracker {
     meshVolume_ = volume;
     meshThrough_ = committedThrough_;
     ++meshIndex_;
+    meshBound_ = HeightBound(g.value());
     return heightGridMesh(g.value());
   }
   double meshVolume() const { return meshVolume_; }
-  void setInitialVolume(double v) { meshVolume_ = v; }
+  // Volume of the uncut stock, which is the stock body the worlds start with; its heights are
+  // those of the initial grid.
+  Result<double> initialVolume() {
+    auto g = grid();
+    if (!g.ok()) return g.error();
+    meshVolume_ = materialVolume(g.value());
+    meshBound_ = HeightBound(g.value());
+    return meshVolume_;
+  }
+  const HeightBound& meshBound() const { return meshBound_; }
 
   Result<double> volume() const {
     auto g = grid();
@@ -173,64 +182,24 @@ class StockTracker {
     std::vector<StockSeg> segs;
   };
 
-  // HeightMapStock never frees snapshots (needed change, V2). Copy the current heights into a
-  // fresh instance by plunging a tool narrower than one cell at every cut cell centre, then
-  // check the copy cell by cell.
-  Status compact() {
-    auto src = grid();
-    if (!src.ok()) return src.error();
-    const HeightGrid& g = src.value();
-    auto fresh = std::make_unique<stock::HeightMapStock>(resolution_);
-    auto base = fresh->createBox(box_);
-    if (!base.ok()) return base.error();
-    ToolAssembly pin;
-    pin.cutter.shape = CutterShape::kFlat;
-    pin.cutter.diameter = 0.5 * resolution_;
-    const double above = box_.max.z + 1.0;
-    Toolpath tp;
-    bool first = true;
-    for (int j = 0; j < g.ny; ++j)
-      for (int i = 0; i < g.nx; ++i) {
-        const double h = g.at(i, j);
-        if (h >= box_.max.z - 1e-12) continue;
-        const double cx = box_.min.x + (i + 0.5) * resolution_, cy = box_.min.y + (j + 0.5) * resolution_;
-        if (first) {
-          tp.start = {cx, cy, above};
-          first = false;
-        } else {
-          tp.moves.push_back(LinearMove{{cx, cy, above}, 0.0, MoveType::kRapid});
-        }
-        tp.moves.push_back(LinearMove{{cx, cy, std::max(h, box_.min.z)}, 1.0, MoveType::kCutting});
-        tp.moves.push_back(LinearMove{{cx, cy, above}, 1.0, MoveType::kCutting});
-      }
-    SnapshotId id = base.value();
-    if (!first) {
-      auto res = fresh->remove(id, tp, pin);
-      if (!res.ok()) return res.error();
-      id = res.value().snapshot;
-    }
-    auto copy = readHeightGrid(*fresh, id, box_);
-    if (!copy.ok()) return copy.error();
-    for (std::size_t k = 0; k < g.h.size(); ++k)
-      if (std::fabs(copy.value().h[k] - std::max(g.h[k], box_.min.z)) > 1e-9 &&
-          !(g.h[k] >= box_.max.z - 1e-12 && copy.value().h[k] == box_.max.z))
-        return makeError(ErrorCode::kInternal, "stock: height-map compaction did not reproduce the stock");
-    stock_ = std::move(fresh);
-    current_ = id;
-    snapshots_ = 2;
-    return Status::Ok();
+  // The new snapshot replaces the current one, which nothing reads again: free it, so the
+  // height map holds one snapshot however long the program is (SimOptions::maxStockSnapshots
+  // is therefore never reached).
+  Status advance(SnapshotId next) {
+    const SnapshotId old = current_;
+    current_ = next;
+    return stock_->release(old);
   }
 
   Box3 box_;
   double resolution_;
-  int maxSnapshots_;
   std::unique_ptr<stock::HeightMapStock> stock_;
   SnapshotId current_;
-  int snapshots_ = 0;
   std::vector<Run> runs_;
   long long lastAdded_ = -1, committedThrough_ = -1, meshThrough_ = -1;
   int meshIndex_ = 0;
   double meshVolume_ = 0.0;
+  HeightBound meshBound_;       // heights of the stock geometry in the collision worlds
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -247,6 +216,7 @@ struct WorldBody {
   bool moving = false;
   ToolPart tool = ToolPart::kNone;
   Box3 localBox;                // body coordinates
+  std::vector<Vec2> profile;    // tool parts: the revolved profile given to the world
 };
 
 struct World {
@@ -255,6 +225,7 @@ struct World {
   bool stockWorld = false;      // static side is the stock alone; tool bodies eroded
   std::vector<WorldBody> bodies;
   std::string label;
+  bool stockPending = false;    // the latest stock mesh is not in cw yet (see "Performance")
 };
 
 Box3 meshBox(const Mesh& m) { return bounds(m); }
@@ -300,6 +271,7 @@ class Simulator {
 
   Result<MachineSimResult> run() {
     res_.interpretedMotions = in_.interp->motions.size();
+    motionSeq_.assign(in_.interp->motions.size(), -1);
     // Pass-through for the browser: what the interpreter said and recorded (machine_sim.h).
     res_.interpreterWarnings = in_.interp->warnings;
     res_.events = in_.interp->events;
@@ -320,6 +292,7 @@ class Simulator {
       between(mi);
       ++seq_;
       motion(motions[mi], static_cast<long long>(mi));
+      if (opt_.progress) opt_.progress(mi + 1, motions.size());
     }
     ++seq_;
     between(motions.size());  // tool changes and offset changes after the last motion
@@ -327,6 +300,7 @@ class Simulator {
       setupIssue("the interpreter's offset changes or events could not be placed between its motions");
     // Final V2 second check on whatever was not committed yet.
     if (stock_) commitStock();
+    if (opt_.progress) opt_.progress(motions.size(), motions.size());
     return finish();
   }
 
@@ -421,18 +395,17 @@ class Simulator {
     if (!machine_.toolChangePosition) assume("the machine file gives no tool-change position: every M06 is 'cannot verify'");
 
     // Stock.
-    stock_ = std::make_unique<StockTracker>(job_.stock, opt_.stockResolution, opt_.maxStockSnapshots);
+    stock_ = std::make_unique<StockTracker>(job_.stock, opt_.stockResolution);
     if (auto st = stock_->init(); !st.ok()) {
       setupIssue("stock: " + st.error().message);
       return false;
     }
     {
-      auto v = stock_->volume();
+      auto v = stock_->initialVolume();
       if (!v.ok()) {
         setupIssue("stock: " + v.error().message);
         return false;
       }
-      stock_->setInitialVolume(v.value());
       res_.stockSnapshots.push_back({0, -1, "initial", v.value()});
     }
     erosion_ = opt_.stockResolution * std::sqrt(2.0) / 2.0 + opt_.stockContactTolerance;
@@ -585,6 +558,7 @@ class Simulator {
       wb.moving = moving;
       wb.tool = s.tool;
       wb.localBox = tool ? profileBox(g.profile) : meshBox(g.mesh);
+      if (tool) wb.profile = g.profile;
       if (!moving) {
         if (auto st = w.cw->setPose(wb.id, s.local); !st.ok()) {
           setupIssue("collision world: " + st.error().message);
@@ -1107,6 +1081,7 @@ class Simulator {
         }
         wb.local = tl;
         wb.localBox = profileBox(p);
+        wb.profile = p;
       }
     toolOk_ = true;
   }
@@ -1155,7 +1130,9 @@ class Simulator {
       is.stockSnapshot = "height map (V2 second check)";
       is.message = where(is.program, is.line) + ": V2 height-map check: " + issueKindName(is.kind);
       // Ordered with the motion it belongs to.
-      keys_.push_back(motionSeq_.count(x.motion) ? motionSeq_.at(x.motion) : seq_);
+      const bool reached = x.motion >= 0 && static_cast<std::size_t>(x.motion) < motionSeq_.size() &&
+                           motionSeq_[static_cast<std::size_t>(x.motion)] >= 0;
+      keys_.push_back(reached ? motionSeq_[static_cast<std::size_t>(x.motion)] : seq_);
       res_.issues.push_back(std::move(is));
     }
   }
@@ -1182,16 +1159,38 @@ class Simulator {
       return false;
     }
     stockGone_ = false;
-    CollisionGeometry g;
-    g.mesh = std::move(mesh).value();
+    auto g = std::make_shared<CollisionGeometry>();
+    g->mesh = std::move(mesh).value();
+    const Box3 box = bounds(g->mesh);
+    stockGeometry_ = g;
     for (auto& w : worlds_)
       for (auto& wb : w.bodies)
         if (wb.role == BodyRole::kStock) {
-          if (auto st = w.cw->setGeometry(wb.id, g); !st.ok()) {
-            stockBroken("stock mesh into the collision world: " + st.error().message);
-            return false;
-          }
-          wb.localBox = bounds(g.mesh);
+          wb.localBox = box;
+          w.stockPending = true;
+        }
+    // Reference path: into every world now, as before the lazy upload existed.
+    if (opt_.referencePath)
+      for (auto& w : worlds_)
+        if (!uploadStock(w)) return false;
+    return true;
+  }
+
+  // Puts the latest exported stock mesh into world w if it is not there yet. Fast path: called
+  // only right before w answers a query (sweepWorld), so meshes that no query ever needs (stock
+  // refreshes followed by motions far from the stock, or by another refresh) never pay for the
+  // collision world's preprocessing. The queries see exactly the geometry they saw when every
+  // refresh was uploaded at once, so results do not change.
+  bool uploadStock(World& w) {
+    if (!w.stockPending) return true;
+    w.stockPending = false;
+    if (!stockGeometry_) return true;
+    if (opt_.stats) ++opt_.stats->stockUploads;
+    for (auto& wb : w.bodies)
+      if (wb.role == BodyRole::kStock)
+        if (auto st = w.cw->setGeometry(wb.id, *stockGeometry_); !st.ok()) {
+          stockBroken("stock mesh into the collision world: " + st.error().message);
+          return false;
         }
     return true;
   }
@@ -1404,7 +1403,7 @@ class Simulator {
   }
 
   void motion(const Motion& m, long long mi) {
-    motionSeq_[mi] = seq_;
+    motionSeq_[static_cast<std::size_t>(mi)] = seq_;
     lastWcs_ = m.wcs;
     lastShift_ = m.localShift;
     curWcs_ = m.wcs;
@@ -1629,7 +1628,8 @@ class Simulator {
       for (const auto& q : ep) e.push_back(v(q));
       p.alternates.push_back(e);
     }
-    res_.sweptPaths.push_back(std::move(p));
+    if (opt_.sweptPathSink) opt_.sweptPathSink(std::move(p));
+    else res_.sweptPaths.push_back(std::move(p));
   }
 
   // Every moving-vs-static body set of every world stays vertically apart by more than the
@@ -1704,6 +1704,105 @@ class Simulator {
     return IssueKind::kMachineContact;
   }
 
+  // Level 1 of the contact check (see "Performance" in machine_sim.h). True only if moving body
+  // wb, translated from body pose `from` to body pose `to` (body coordinates to the static
+  // link frame, as relPose gives them), stays farther than
+  // clr + kLevel1Margin from every static body of its world at every instant, so the exact
+  // sweep (level 2) at clearance clr cannot report anything and is skipped. The argument, for
+  // review:
+  //   (1) Moving body cover. A tool part (revolved profile P about local z) lies inside the
+  //       union of its bands: for each profile segment k, the local box
+  //       [-r_k, r_k]^2 x [z_lo, z_hi], r_k = max radius of the segment's ends, z range = its
+  //       ends' z. A point of the solid at height z and radius rho: the horizontal ray from the
+  //       axis through it leaves the solid through a profile segment spanning height z with
+  //       radius >= rho (profile radii vary linearly along a segment), so it is in that band.
+  //       Any other body is covered by its local box (localBox, the mesh bounds), as in
+  //       mayReach. The collision world may enlarge revolved solids (FCL: circumscribed
+  //       polygons, at most kFclRevolvedMaxOversize = 0.01 mm) and mesh bodies (its own
+  //       rounding); kLevel1Margin = 0.1 mm covers that, as it already did in mayReach.
+  //   (2) Sweep cover. The move is split into n equal pieces (n > 1 only for moves along two
+  //       or more axes; axis-parallel moves are covered exactly by one box). For a piece, the
+  //       box of a band posed at both ends (transformBox, conservative for any rotation)
+  //       contains the band at every pose in between: a translation moves every point along
+  //       a straight line, and a box contains the straight segment between two of its points.
+  //       Piece ends are computed by the same expression on both sides of each joint, so
+  //       the pieces leave no gap (rounding is far below the margin).
+  //   (3) Static bodies. For each static body with box S (local box posed by its fixed
+  //       placement), a piece box B is far if B and S are separated on some axis by more than
+  //       T = clr + kLevel1Margin (then their Euclidean distance exceeds T). The stock is
+  //       also far if the stock height bound says so: every point of the stock mesh lies over
+  //       a cell whose clipped square, widened by the mesh's split offset (<= 1e-6 * sqrt(2)
+  //       mm, heightmap_mesh.h), contains it, and lies at or below that cell's top. Widening
+  //       B's XY footprint by T + 1e-5 and finding every cell top there below B.min.z - T
+  //       (HeightBound::maxOver is never below the true maximum) leaves no stock point within
+  //       T of B: points over the widened footprint are more than T below B, points outside
+  //       it are more than T away horizontally. The bound is taken from the stock mesh the
+  //       world holds (or will hold when uploaded), never from a newer, smaller stock.
+  //   (4) If every band of every piece is far from every static body, the swept solid is
+  //       farther than T from every static body, so every pair distance along the move
+  //       exceeds clr by more than the margin, and a sweep obeying the port contract (no
+  //       report unless some pair comes within clr; "never misses" is not needed here)
+  //       returns nothing. Skipping it changes no result. Anything not proven far goes to
+  //       level 2 unchanged.
+  bool provablyFar(const WorldBody& wb, const Frame& from, const Frame& to, double clr,
+                   const std::vector<const WorldBody*>& statics, const std::vector<Box3>& staticBoxes) const {
+    const double T = clr + kLevel1Margin;
+    if (!std::isfinite(T)) return false;
+    std::vector<Box3> bands;
+    if (!wb.profile.empty()) {
+      for (std::size_t k = 0; k + 1 < wb.profile.size(); ++k) {
+        const Vec2 p = wb.profile[k], q = wb.profile[k + 1];
+        const double r = std::max(p.x, q.x);
+        bands.push_back(Box3{{-r, -r, std::min(p.y, q.y)}, {r, r, std::max(p.y, q.y)}});
+      }
+      // A one-point profile has no segment: fall back to the whole box.
+      if (bands.empty()) bands.push_back(wb.localBox);
+    } else {
+      bands.push_back(wb.localBox);
+    }
+    for (const auto& b : bands)
+      if (b.empty()) return false;
+    const Vec3 delta = to.origin - from.origin;
+    int axes = 0;
+    for (double d : {delta.x, delta.y, delta.z}) axes += std::fabs(d) > 1e-12;
+    if (!std::isfinite(norm(delta))) return false;
+    const int n = axes >= 2 ? std::clamp(static_cast<int>(std::ceil(norm(delta) / kLevel1PieceLength)), 1, 64) : 1;
+    auto poseAt = [&](int k) {
+      Frame f = from;
+      if (k == n) f.origin = to.origin;
+      else if (k > 0) f.origin = from.origin + delta * (static_cast<double>(k) / n);
+      return f;
+    };
+    auto separated = [T](const Box3& a, const Box3& b) {
+      return a.min.x > b.max.x + T || b.min.x > a.max.x + T || a.min.y > b.max.y + T || b.min.y > a.max.y + T ||
+             a.min.z > b.max.z + T || b.min.z > a.max.z + T;
+    };
+    const HeightBound& stockBound = stock_->meshBound();
+    Frame fa = poseAt(0);
+    for (int k = 0; k < n; ++k) {
+      const Frame fb = poseAt(k + 1);
+      for (const auto& band : bands) {
+        Box3 piece = transformBox(band, fa);   // from / to are body poses (relPose)
+        const Box3 end = transformBox(band, fb);
+        piece.expand(end.min);
+        piece.expand(end.max);
+        for (std::size_t si = 0; si < statics.size(); ++si) {
+          const Box3& sb = staticBoxes[si];
+          if (sb.empty() || separated(piece, sb)) continue;
+          if (statics[si]->role != BodyRole::kStock || !stockBound.valid()) return false;
+          // Stock local frame (its placement is a translation, see buildWorlds; anything
+          // else is transformed conservatively by transformBox).
+          const Box3 lb = transformBox(piece, inverse(statics[si]->local));
+          const double w = T + 1e-5;
+          const double top = stockBound.maxOver(lb.min.x - w, lb.max.x + w, lb.min.y - w, lb.max.y + w);
+          if (!(top < lb.min.z - T)) return false;
+        }
+      }
+      fa = fb;
+    }
+    return true;
+  }
+
   // Sweeps every moving body of every world along the segments; returns findings per world.
   void sweepWorld(std::size_t wi, const std::vector<Seg>& segs, bool rapid, bool onlyNonFlute,
                   std::vector<Finding>& out) {
@@ -1712,10 +1811,14 @@ class Simulator {
     // Static bodies' boxes in the static link frame: a moving body whose swept box stays farther
     // than the clearance (plus 0.1 mm for tessellation) from all of them cannot be reported.
     std::vector<Box3> staticBoxes;
+    std::vector<const WorldBody*> staticBodies;
     for (const auto& x : w.bodies)
-      if (!x.moving) staticBoxes.push_back(transformBox(x.localBox, x.local));
+      if (!x.moving) {
+        staticBoxes.push_back(transformBox(x.localBox, x.local));
+        staticBodies.push_back(&x);
+      }
     auto mayReach = [&](const Box3& b, double clr) {
-      const double t = clr + 0.1;
+      const double t = clr + kLevel1Margin;
       for (const auto& sb : staticBoxes)
         if (!sb.empty() && !b.empty() && b.min.x <= sb.max.x + t && b.max.x >= sb.min.x - t &&
             b.min.y <= sb.max.y + t && b.max.y >= sb.min.y - t && b.min.z <= sb.max.z + t && b.max.z >= sb.min.z - t)
@@ -1741,8 +1844,21 @@ class Simulator {
           swept.expand(toBox.min);
           swept.expand(toBox.max);
         }
-        if (!mayReach(swept, near ? contactClr : nearClr)) continue;
+        // Level 1, coarse: whole-body boxes (also on the reference path, as before).
+        if (!mayReach(swept, near ? contactClr : nearClr)) {
+          if (opt_.stats) ++opt_.stats->level1Skipped;
+          continue;
+        }
+        if (!opt_.referencePath && provablyFar(wb, from, to, near ? contactClr : nearClr, staticBodies, staticBoxes)) {
+          if (opt_.stats) ++opt_.stats->level1Skipped;
+          continue;
+        }
+        if (!uploadStock(w)) {
+          sweepError_ = w.label + ": " + stockWhy_;
+          return;
+        }
         auto sweepAt = [&](double clr) -> std::optional<std::optional<SweepContact>> {
+          if (opt_.stats) ++opt_.stats->level2Sweeps;
           auto r = w.cw->sweep(wb.id, from, to, clr);
           if (!r.ok()) {
             sweepError_ = w.label + ": " + wb.name + ": " + r.error().message;
@@ -1998,7 +2114,7 @@ class Simulator {
   MachineSimResult res_;
   std::vector<long long> keys_;       // sort key per issue
   long long seq_ = 0;
-  std::map<long long, long long> motionSeq_;
+  std::vector<long long> motionSeq_;  // event sequence number of each motion (-1: not reached)
 
   std::unique_ptr<KinematicModel> kin_;
   int spindle_ = -1, wp_ = -1;
@@ -2045,6 +2161,7 @@ class Simulator {
   int sinceCommit_ = 0;
   bool stockBroken_ = false, stockGone_ = false;
   std::string stockWhy_;
+  std::shared_ptr<const CollisionGeometry> stockGeometry_;   // latest exported stock mesh
 };
 
 int lineOf(const std::string& message) {

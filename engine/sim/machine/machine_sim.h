@@ -158,6 +158,22 @@
 //   - interpreterWarnings, events, offsetChanges: InterpResult::warnings / events /
 //     offsetChanges passed through unchanged.
 //
+// Performance (two levels; SimOptions::referencePath turns every fast path off, and tests
+// compare whole results with it on and off)
+//   - Level 1, "far away" (provablyFar in machine_sim.cc, argument there line by line): before
+//     a moving body is swept exactly against its world, a lower bound on its distance to every
+//     static body is checked: boxes of the tool's profile bands, posed at both ends of each
+//     piece of the move (diagonal moves cut into pieces of at most 2 mm), against the static
+//     bodies' boxes, and against the stock through a max-height pyramid over the exact stock
+//     mesh the world holds (height_bound.h). If the bound exceeds the clearance plus 0.1 mm,
+//     the exact sweep could report nothing and is skipped. Not a likelihood: a bound.
+//   - Level 2, exact: the CollisionWorld sweep, unchanged in meaning. A new stock mesh is put
+//     into a world only when a level-2 query there needs it (lazy upload); queries see the
+//     same geometry as if every refresh had been uploaded at once.
+//   - The height map frees each snapshot once replaced, so memory does not grow with the
+//     program; SimOptions::sweptPathSink streams swept paths for very long programs.
+//   - SimOptions::progress reports motions handled; it never affects the result.
+//
 // Determinism: issues are sorted by motion index (execution order), then line, kind, and body
 // names. No unordered containers, no clocks, single-threaded. The CollisionWorld factory is
 // injected; the FCL adapter (engine/adapters/fcl) and the test fake both work.
@@ -188,6 +204,16 @@ using CollisionWorldFactory = std::function<std::unique_ptr<CollisionWorld>()>;
 // X/Y as unknown after M06 (see "Unknown start position").
 enum class ToolChangeXY { kUnknown, kStay, kMoveToToolChangePosition };
 
+struct SweptPath;
+
+// Counters of the two-level contact check, for tests and benchmarks (SimOptions::stats). They
+// describe the work done, never the result.
+struct SimStats {
+  long long level1Skipped = 0;   // exact sweeps skipped: level 1 proved the body far (boxes or bounds)
+  long long level2Sweeps = 0;    // exact sweeps run (CollisionWorld::sweep calls)
+  long long stockUploads = 0;    // stock meshes put into a collision world
+};
+
 struct SimOptions {
   double nearMissClearance = 2.0;        // mm
   double maxChordDeviation = 0.01;       // mm, arcs
@@ -195,9 +221,21 @@ struct SimOptions {
   double stockContactTolerance = 0.01;   // mm, see "Stock contacts"
   double stockRefreshVolume = 2000.0;    // mm^3 removed before the stock mesh is re-exported
   int stockCommitMotions = 1000;         // motions cut into the height map per batch
-  int maxStockSnapshots = 16;            // height-map snapshots kept before compacting
+  int maxStockSnapshots = 16;            // unused: replaced snapshots are released at once
   ToolChangeXY toolChangeXY = ToolChangeXY::kUnknown;
   std::optional<Vec3> initialPosition;   // machine X/Y/Z at program start, if known
+  // Progress for the browser: called after each interpreted motion (and once more at the end)
+  // with the number of motions handled and the total, in execution order, from the calling
+  // thread. It only observes: what it does never changes the result.
+  std::function<void(std::size_t done, std::size_t total)> progress;
+  // Streaming for long programs: when set, every swept path (see "Result data") is handed to
+  // the sink, in execution order, as soon as it is final, instead of being kept in
+  // MachineSimResult::sweptPaths (which then stays empty). Nothing else changes.
+  std::function<void(SweptPath&&)> sweptPathSink;
+  // Debug: run the reference path, without any of the fast paths described under
+  // "Performance" (exact, slower). The result is identical either way; tests compare the two.
+  bool referencePath = false;
+  SimStats* stats = nullptr;             // filled in when set (not part of the result)
 };
 
 enum class RunStatus { kVerified, kIssuesFound, kCannotVerify };

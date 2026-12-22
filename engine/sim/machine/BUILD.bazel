@@ -12,18 +12,22 @@ cc_library(
     name = "machine",
     srcs = [
         "block_trace.cc",
+        "height_bound.cc",
         "heightmap_mesh.cc",
         "kinematics.cc",
         "line_words.cc",
         "machine_sim.cc",
+        "result_dump.cc",
         "tool_bodies.cc",
     ],
     hdrs = [
         "block_trace.h",
+        "height_bound.h",
         "heightmap_mesh.h",
         "kinematics.h",
         "line_words.h",
         "machine_sim.h",
+        "result_dump.h",
         "tool_bodies.h",
     ],
     deps = [
@@ -41,6 +45,7 @@ cc_library(
     name = "machine_tests_fake",
     testonly = True,
     srcs = [
+        "height_bound_test.cc",
         "kinematics_test.cc",
         "machine_sim_fake_test.cc",
         "machine_sim_state_test.cc",
@@ -65,6 +70,7 @@ cc_library(
     testonly = True,
     srcs = [
         "heightmap_mesh_test.cc",
+        "machine_fast_path_test.cc",
         "machine_sim_fcl_test.cc",
     ],
     deps = [
@@ -85,6 +91,24 @@ cc_test(
         ":machine_tests_fake",
         ":machine_tests_fcl",
         "//engine/testing:testing_no_main",
+    ],
+)
+
+# The fast paths against the reference path on every hsim fault and clean case (FCL; reads
+# the hsim files, so native only).
+cc_test(
+    name = "machine_fast_path_hsim_test",
+    size = "medium",
+    srcs = ["machine_fast_path_hsim_test.cc"],
+    data = [
+        "//fixtures/hsim:files",
+        "//tests/hsim:assets",
+    ],
+    deps = [
+        ":machine",
+        "//engine/adapters/fcl",
+        "//engine/testing",
+        "//tests/hsim:fault_set",
     ],
 )
 
@@ -140,4 +164,65 @@ node_test(
     data = [":machine_wasm"],
     entry = "machine_wasm_test.js",
     tags = ["wasm"],
+)
+
+# Whole-result dumps (result_dump.h) of the hsim set and the synthetic program, for comparing
+# builds or the fast and reference paths. Manual:
+#   bazel run -c opt //engine/sim/machine:machine_result_dump -- /tmp/out.txt [motions] [reference]
+cc_binary(
+    name = "machine_result_dump",
+    testonly = True,
+    srcs = ["machine_result_dump.cc"],
+    data = [
+        "//fixtures/hsim:files",
+        "//tests/hsim:assets",
+    ],
+    deps = [
+        ":machine",
+        ":machine_tests_fake",
+        "//engine/adapters/fcl",
+        "//engine/testing:testing_no_main",
+        "//tests/hsim:fault_set",
+    ],
+)
+
+# WebAssembly timing of the benchmark (manual; prints timings, not a test):
+#   bazel build --config=wasm //engine/sim/machine:machine_benchmark_wasm
+#   node bazel-bin/engine/sim/machine/machine_benchmark_wasm/machine_benchmark_wasm_main.js 100000
+cc_binary(
+    name = "machine_benchmark_wasm_main",
+    testonly = True,
+    srcs = ["machine_benchmark.cc"],
+    features = ["wasm_exceptions"],
+    linkopts = [
+        "-sENVIRONMENT=node",
+        "-sEXIT_RUNTIME=1",
+        "-sALLOW_MEMORY_GROWTH=1",
+        "-sMAXIMUM_MEMORY=4GB",
+        "-sSTACK_SIZE=1048576",
+    ],
+    tags = [
+        "manual",
+        "wasm",
+    ],
+    target_compatible_with = ["@platforms//cpu:wasm32"],
+    deps = [
+        ":machine",
+        ":machine_tests_fake",
+        "//engine/adapters/fcl",
+    ],
+)
+
+wasm_cc_binary(
+    name = "machine_benchmark_wasm",
+    testonly = True,
+    cc_target = ":machine_benchmark_wasm_main",
+    outputs = [
+        "machine_benchmark_wasm_main.js",
+        "machine_benchmark_wasm_main.wasm",
+    ],
+    tags = [
+        "manual",
+        "wasm",
+    ],
 )

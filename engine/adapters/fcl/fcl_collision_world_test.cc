@@ -278,7 +278,61 @@ CAM_TEST(FclCollisionWorld, ConcurrentConstQueries) {
   }
 }
 
+// Fast paths (soup culling, BVH walk with early exit, quick pair test) against the reference
+// path: seeded sweeps of revolved tools and a mesh body past boxes and a stepped block, many
+// in contact, at several clearances. Results must be equal in every field.
+CAM_TEST(FclCollisionWorld, FastPathsMatchReference) {
+  Lcg g{20261222};
+  int contacts = 0, clear = 0;
+  for (int trial = 0; trial < 40; ++trial) {
+    std::unique_ptr<CollisionWorld> w[2] = {makeFclCollisionWorld(adapters::FclOptions{.fastPaths = true}),
+                                            makeFclCollisionWorld(adapters::FclOptions{.fastPaths = false})};
+    CollisionBodyId tool[2], spindle[2];
+    const double r = g.in(1, 15);
+    const std::vector<Vec2> profile = {{r, 0}, {r, g.in(5, 30)}, {g.in(r, 30), 40}, {g.in(r, 30), 60}};
+    for (int k = 0; k < 2; ++k) {
+      Lcg h = g;   // same geometry in both worlds
+      CAM_ASSERT(w[k]->addBody("block", meshGeom(boxMesh({h.in(-40, 0), h.in(-40, 0), -30}, {h.in(5, 40), h.in(5, 40), 0})), 0).ok());
+      CAM_ASSERT(w[k]->addBody("jaw", meshGeom(boxMesh({-60, h.in(40, 50), -40}, {60, 70, h.in(-5, 20)})), 0).ok());
+      CAM_ASSERT(w[k]->addBody("post", meshGeom(cylinderMesh({h.in(-50, 50), -50, -40}, 6, 60, 48)), 0).ok());
+      auto t = w[k]->addBody("tool", revolvedGeom(profile), 7);
+      auto n = w[k]->addBody("nose", meshGeom(cylinderMesh({0, 0, 60}, 40, 50, 64)), 7);
+      CAM_ASSERT(t.ok() && n.ok());
+      tool[k] = t.value();
+      spindle[k] = n.value();
+    }
+    for (int i = 0; i < 7; ++i) g.next();   // past the geometry draws (block 4, jaw 2, post 1)
+    for (int q = 0; q < 6; ++q) {
+      const Vec3 a{g.in(-70, 70), g.in(-70, 80), g.in(-20, 40)}, b{g.in(-70, 70), g.in(-70, 80), g.in(-20, 40)};
+      const double clearance = q % 3 == 0 ? 0.0 : g.in(0, 3);
+      const CollisionBodyId moving = q % 2 == 0 ? tool[0] : spindle[0];
+      Result<std::optional<SweepContact>> res[2] = {
+          w[0]->sweep(moving, Frame::translation(a), Frame::translation(b), clearance),
+          w[1]->sweep(moving, Frame::translation(a), Frame::translation(b), clearance)};
+      CAM_ASSERT(res[0].ok() && res[1].ok());
+      CAM_EXPECT(res[0].value().has_value() == res[1].value().has_value());
+      if (!res[0].value() || !res[1].value()) {
+        ++clear;
+        continue;
+      }
+      ++contacts;
+      const SweepContact &x = *res[0].value(), &y = *res[1].value();
+      CAM_EXPECT(x.t == y.t);
+      CAM_EXPECT(x.at.first == y.at.first && x.at.second == y.at.second);
+      CAM_EXPECT(x.at.distance == y.at.distance && x.at.penetrating == y.at.penetrating);
+      CAM_EXPECT(x.at.pointOnFirst == y.at.pointOnFirst && x.at.pointOnSecond == y.at.pointOnSecond);
+    }
+    // The static query has no fast path, but it must agree too after the sweeps.
+    auto q0 = w[0]->query(1.0), q1 = w[1]->query(1.0);
+    CAM_ASSERT(q0.ok() && q1.ok());
+    CAM_EXPECT(q0.value().size() == q1.value().size());
+  }
+  CAM_EXPECT(contacts > 20 && clear > 20);
+}
+
 int main(int argc, char** argv) {
   conformance::registerCollisionWorldSuite("fcl", [] { return makeFclCollisionWorld(); });
+  conformance::registerCollisionWorldSuite("fcl-reference",
+                                           [] { return makeFclCollisionWorld(adapters::FclOptions{.fastPaths = false}); });
   return testing::runAllTests(argc, argv);
 }

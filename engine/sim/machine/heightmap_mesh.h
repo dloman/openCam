@@ -5,12 +5,12 @@
 // CollisionWorld (RFC 0008) can test machine and tool bodies against the current material.
 //
 // Reading the snapshot (readHeightGrid)
-//   Only HeightMapStock's public API is used (resolution(), topAt()). The cell layout is the one
-//   HeightMapStock::createBox() builds today: origin at the box's min corner, square cells of
-//   `resolution()`, nx = max(1, ceil(dx / resolution)), likewise ny. readHeightGrid() probes the
-//   layout through topAt() (last cell inside, next cell outside) and fails with kInternal if it
-//   differs, so a change in V2 cannot silently shift the exported stock. (Needed change, V2: a
-//   public read-only view of a snapshot's grid would replace the probing.)
+//   The cell layout is the one HeightMapStock::createBox() builds today: origin at the box's min
+//   corner, square cells of `resolution()`, nx = max(1, ceil(dx / resolution)), likewise ny.
+//   readHeightGrid() probes the layout through topAt() (last cell inside, next cell outside),
+//   checks the snapshot's grid view (HeightMapStock::snapshotGrid) has exactly that layout, and
+//   fails with kInternal otherwise, so a change in V2 cannot silently shift the exported stock.
+//   The heights are copied from the view (the values topAt() returns at the cell centres).
 //
 // Mesh (heightGridMesh)
 //   Each non-empty cell is a column [bottom, h] over its square; the last row and column are

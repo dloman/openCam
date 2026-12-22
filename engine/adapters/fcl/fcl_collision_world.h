@@ -43,6 +43,14 @@
 // kFclSweepTolerance of it, and no contact is missed (proof in fcl_collision_world.cc). The
 // Proximity reported at t may be up to |v| * kFclSweepTolerance farther than the clearance.
 //
+// Fast paths (see clean(), soupWithin() and pairWithin() in the .cc): soup triangles provably
+// farther than the clearance from the other body (by bounding boxes) are dropped, and "is
+// anything within the clearance?" is answered by walking the other body's BVH with our own
+// node boxes, stopping at the first triangle pair within the clearance, instead of building
+// a BVH for the soup and computing the exact least distance. Same triangles, same
+// triangle-distance calls: neither can hide a contact, and results equal the reference
+// path's except possibly for a distance within FCL's rounding (~1e-12 mm) of the clearance.
+//
 // Rotation in poses is supported for query(); sweep() rejects rotation (kInvalidArgument).
 // Determinism: queries are single-threaded, pairs visited in id order, results sorted.
 // Errors: FCL exceptions are caught and returned as kInternal; BVH build failures as kGeometry.
@@ -64,6 +72,13 @@ inline constexpr double kFclRevolvedMaxOversize = 0.01;
 inline constexpr double kFclSweepTolerance = 1e-9;
 
 std::unique_ptr<CollisionWorld> makeFclCollisionWorld();
+
+// Debug switch for tests: fastPaths = false runs every sweep the reference way (full soups,
+// FCL's own distance). Tests compare the two.
+struct FclOptions {
+  bool fastPaths = true;
+};
+std::unique_ptr<CollisionWorld> makeFclCollisionWorld(const FclOptions& options);
 
 // Closed, outward-oriented mesh containing the solid of revolution of `profile` (x = radius,
 // y = z, closed by the axis) about local +z, with every surface point at most `maxOversize`
