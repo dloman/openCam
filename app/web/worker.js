@@ -11,15 +11,18 @@
 // Messages in:
 //   {type: "run", id, machine, job, program, subprograms: [{name, text}]}   (type may be omitted)
 //   {type: "retime", id, rapid, feed}    overrides in percent; re-estimates the last run's cycle time
+//   {type: "validate", id, machine, job}  reads the two files with the engine readers only
+//                                         (hsim_validate_setup, revision 3; the setup editor)
 // Messages out:
 //   {id, kind: "progress", stage, fraction}    during a run (stage 0: loading the engine; 1..6 as
 //                                              hsim_set_progress in hsim_api.h; fraction -1: unknown)
 //   {id, kind: "result", ok: true, header, data, engineMs} or {id, kind: "result", ok: false, error}
 //   {id, kind: "retime", ok: true, header, data} or {id, kind: "retime", ok: false, error}
+//   {id, kind: "validate", ok: true, result} or {id, kind: "validate", ok: false, error}
 // header: parsed result JSON; data: the binary blob as a transferred ArrayBuffer. engineMs is the
 // wall-clock time of the run, for the UI's information only.
 import createHsimEngine from "./engine/hsim_engine.js";
-import { callHsimRetime, callHsimRun } from "./hsim_call.js";
+import { callHsimRetime, callHsimRun, callHsimValidate } from "./hsim_call.js";
 
 let enginePromise = null;
 let currentId = 0;
@@ -56,6 +59,15 @@ self.onmessage = async (event) => {
       self.postMessage({ id, kind: "retime", ok: true, header: JSON.parse(json), data }, [data]);
     } catch (err) {
       self.postMessage({ id, kind: "retime", ok: false, error: String(err && err.message ? err.message : err) });
+    }
+    return;
+  }
+  if (msg.type === "validate") {
+    try {
+      const mod = await engine();
+      self.postMessage({ id, kind: "validate", ok: true, result: callHsimValidate(mod, msg.machine, msg.job) });
+    } catch (err) {
+      self.postMessage({ id, kind: "validate", ok: false, error: String(err && err.message ? err.message : err) });
     }
     return;
   }

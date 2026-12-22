@@ -54,6 +54,8 @@
         <option value="mm">mm</option>
       </select>
     </label>
+    <button id="editor-open" title="Fill in the placeholder values of the machine and job files from the control's screens, then download the files">Setup editor</button>
+    <button id="checklist-open" title="Print the list of values to read off the control (one line per placeholder)">Checklist</button>
     <button id="about-open" title="Licences, source code, and what hsim checks">About</button>
   </header>
 
@@ -160,6 +162,27 @@
         uses placeholder values until the shop measures them (listed under Cycle time).</p>
     </section>
   </main>
+
+  <dialog id="editor" class="editor">
+    <div class="editor-head">
+      <h2>Setup editor</h2>
+      <span class="spacer"></span>
+      <button id="editor-check" title="Read the edited files with the engine's own readers">Check files</button>
+      <button id="editor-download-job" title="Write the edited job file (checked by the engine first)">Download job file</button>
+      <button id="editor-download-machine" title="Write the edited machine file (checked by the engine first)">Download machine file</button>
+      <button id="editor-use" title="Run the loaded program with the edited files (they are not saved until downloaded)">Use in simulator</button>
+      <button id="editor-print" title="Print the values still to collect at the machine">Print checklist</button>
+      <form method="dialog"><button>Close</button></form>
+    </div>
+    <p class="muted">Every placeholder of the loaded files, grouped by the control screen it is read from.
+      A value leaves the placeholder list only when "confirmed from the control" is ticked; typed values
+      that are not confirmed are written but stay placeholders, so hsim keeps saying "cannot verify".
+      Everything stays in this browser.</p>
+    <div id="editor-status" class="editor-status" role="status" aria-live="polite"></div>
+    <div id="editor-body" class="editor-body"></div>
+  </dialog>
+
+  <section id="checklist" class="checklist" aria-hidden="true"></section>
 
   <dialog id="about">
     <h2>About hsim</h2>

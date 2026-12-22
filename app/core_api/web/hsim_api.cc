@@ -335,6 +335,68 @@ void writeSetupPanel(std::string& o, const su::Setup& setup) {
   o += ']';
 }
 
+// The result's "setup" object (also hsim_validate_setup's): machine and job summary, fixtures, H
+// totals, and the setup-panel data. Display only.
+void writeSetup(std::string& o, const su::Setup& setup) {
+  const su::MachineFile& mf = setup.machine;
+  const su::JobFile& job = setup.job;
+  o += "{\"machineId\":";
+  str(o, mf.id);
+  o += ",\"machineName\":";
+  str(o, mf.machine.name);
+  o += ",\"jobDescription\":";
+  str(o, job.description);
+  o += ",\"setupWcs\":";
+  str(o, job.setupWcs);
+  o += ",\"workOffset\":";
+  if (const su::WorkOffset* w = su::findWorkOffset(job, job.setupWcs)) vec(o, w->value); else o += "null";
+  o += ",\"placeholders\":[";
+  for (std::size_t k = 0; k < mf.placeholders.size(); ++k) {
+    if (k) o += ',';
+    o += "{\"field\":";
+    str(o, mf.placeholders[k].field);
+    o += ",\"note\":";
+    str(o, mf.placeholders[k].note);
+    o += '}';
+  }
+  o += "],\"fixtures\":[";
+  for (std::size_t k = 0; k < job.fixtures.size(); ++k) {
+    const su::FixtureSpec& f = job.fixtures[k];
+    if (k) o += ',';
+    o += "{\"name\":";
+    str(o, f.name);
+    o += ",\"kind\":";
+    str(o, su::fixtureKindName(f.kind));
+    if (f.shape.kind == su::ShapeKind::kCylinder) {
+      o += ",\"shape\":\"cylinder\",\"baseCenter\":";
+      vec(o, f.shape.baseCenter);
+      o += ",\"axis\":";
+      vec(o, f.shape.axis);
+      o += ",\"radius\":";
+      num(o, f.shape.radius);
+      o += ",\"length\":";
+      num(o, f.shape.length);
+    } else {
+      o += ",\"shape\":\"box\",\"min\":";
+      vec(o, f.shape.box.min);
+      o += ",\"max\":";
+      vec(o, f.shape.box.max);
+    }
+    o += '}';
+  }
+  o += "],\"lengthOffsets\":{";
+  bool first = true;
+  for (const auto& [reg, v] : job.lengthOffsets) {
+    if (!first) o += ',';
+    first = false;
+    o += "\"" + std::to_string(reg) + "\":";
+    num(o, v.total());
+  }
+  o += '}';
+  writeSetupPanel(o, setup);
+  o += '}';
+}
+
 std::string render(std::vector<Issue> issues, const RunContext& ctx, BlobWriter& blob) {
   std::stable_sort(issues.begin(), issues.end(), [](const Issue& a, const Issue& b) { return a.stage < b.stage; });
   // Status (fail closed). An input or pre-run problem means the files or the program's offsets are
@@ -435,63 +497,10 @@ std::string render(std::vector<Issue> issues, const RunContext& ctx, BlobWriter&
     o += "],\"toolChangeMoves\":" + std::to_string(ctx.sim->toolChangeMoves);
   }
   if (ctx.setup) {
-    const su::MachineFile& mf = ctx.setup->machine;
     const su::JobFile& job = ctx.setup->job;
-    o += ",\"setup\":{\"machineId\":";
-    str(o, mf.id);
-    o += ",\"machineName\":";
-    str(o, mf.machine.name);
-    o += ",\"jobDescription\":";
-    str(o, job.description);
-    o += ",\"setupWcs\":";
-    str(o, job.setupWcs);
-    o += ",\"workOffset\":";
-    if (const su::WorkOffset* w = su::findWorkOffset(job, job.setupWcs)) vec(o, w->value); else o += "null";
-    o += ",\"placeholders\":[";
-    for (std::size_t k = 0; k < mf.placeholders.size(); ++k) {
-      if (k) o += ',';
-      o += "{\"field\":";
-      str(o, mf.placeholders[k].field);
-      o += ",\"note\":";
-      str(o, mf.placeholders[k].note);
-      o += '}';
-    }
-    o += "],\"fixtures\":[";
-    for (std::size_t k = 0; k < job.fixtures.size(); ++k) {
-      const su::FixtureSpec& f = job.fixtures[k];
-      if (k) o += ',';
-      o += "{\"name\":";
-      str(o, f.name);
-      o += ",\"kind\":";
-      str(o, su::fixtureKindName(f.kind));
-      if (f.shape.kind == su::ShapeKind::kCylinder) {
-        o += ",\"shape\":\"cylinder\",\"baseCenter\":";
-        vec(o, f.shape.baseCenter);
-        o += ",\"axis\":";
-        vec(o, f.shape.axis);
-        o += ",\"radius\":";
-        num(o, f.shape.radius);
-        o += ",\"length\":";
-        num(o, f.shape.length);
-      } else {
-        o += ",\"shape\":\"box\",\"min\":";
-        vec(o, f.shape.box.min);
-        o += ",\"max\":";
-        vec(o, f.shape.box.max);
-      }
-      o += '}';
-    }
-    o += "],\"lengthOffsets\":{";
-    bool first = true;
-    for (const auto& [reg, v] : job.lengthOffsets) {
-      if (!first) o += ',';
-      first = false;
-      o += "\"" + std::to_string(reg) + "\":";
-      num(o, v.total());
-    }
-    o += '}';
-    writeSetupPanel(o, *ctx.setup);
-    o += "},\"stock\":{\"min\":";
+    o += ",\"setup\":";
+    writeSetup(o, *ctx.setup);
+    o += ",\"stock\":{\"min\":";
     vec(o, job.stock.min);
     o += ",\"max\":";
     vec(o, job.stock.max);
@@ -783,6 +792,41 @@ std::string failure(const char* kind, const char* message) {
   return o;
 }
 
+// hsim_validate_setup (revision 3): read both files with the engine readers and nothing else.
+std::string validateImpl(std::string_view machineJson, std::string_view jobJson) {
+  auto machine = su::parseMachineFile(machineJson);
+  auto job = su::parseJobFile(jobJson);
+  std::string o = "{\"apiVersion\":" + std::to_string(HSIM_API_VERSION) +
+                  ",\"apiRevision\":" + std::to_string(HSIM_API_REVISION);
+  auto fileStatus = [&o](const char* name, bool ok, const std::string& error) {
+    o += ",\"";
+    o += name;
+    o += "\":{\"ok\":";
+    o += ok ? "true" : "false";
+    if (!ok) {
+      o += ",\"error\":";
+      str(o, error);
+    }
+    o += '}';
+  };
+  fileStatus("machine", machine.ok(), machine.ok() ? std::string() : machine.error().message);
+  fileStatus("job", job.ok(), job.ok() ? std::string() : job.error().message);
+  o += ",\"setup\":";
+  if (machine.ok() && job.ok()) {
+    const su::Setup setup{std::move(machine).value(), std::move(job).value()};
+    writeSetup(o, setup);
+  } else {
+    o += "null";
+  }
+  o += '}';
+  return o;
+}
+
+std::string& validateStore() {
+  static std::string s;
+  return s;
+}
+
 }  // namespace
 
 void setStreamSweptPathsForTesting(bool on) { streamSweptPathsFlag() = on; }
@@ -832,6 +876,24 @@ const char* hsim_run(const char* machine_json, const char* job_json, const char*
 }
 
 int32_t hsim_api_revision(void) { return HSIM_API_REVISION; }
+
+const char* hsim_validate_setup(const char* machine_json, const char* job_json) {
+  std::string& out = cam::hsim::validateStore();
+  const char* m = machine_json ? machine_json : "";
+  const char* j = job_json ? job_json : "";
+#if defined(__cpp_exceptions)
+  try {
+    out = cam::hsim::validateImpl(m, j);
+  } catch (...) {
+    out = "{\"apiVersion\":" + std::to_string(HSIM_API_VERSION) +
+          ",\"machine\":{\"ok\":false,\"error\":\"internal error\"},"
+          "\"job\":{\"ok\":false,\"error\":\"internal error\"},\"setup\":null}";
+  }
+#else
+  out = cam::hsim::validateImpl(m, j);
+#endif
+  return out.c_str();
+}
 
 const char* hsim_retime(double rapid_override_percent, double feed_override_percent) {
   cam::hsim::Store& store = cam::hsim::resultStore();

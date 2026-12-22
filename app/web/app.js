@@ -15,6 +15,10 @@
 //
 // Cycle time: the V8 estimate from the engine; the rapid and feed override menus re-estimate it
 // in the worker (hsim_retime) without simulating again, and the playback clock follows.
+//
+// Setup editor (setup_editor_view.js): placeholders of the loaded files as a form; edited files are
+// checked by the engine's readers in a worker of their own (so a long check does not hold them up,
+// and Cancel does not lose them) and downloaded or used for the next run.
 import {
   createMachinePaths,
   createTimeline,
@@ -30,6 +34,7 @@ import { createProgramView } from "./program_view.js";
 import { largeProgram } from "./load_test.js";
 import { loadRenderer } from "./renderer.js";
 import { applyRetime, arrayOf, decodeResult, failureResult, headerProblem, meshOf, severityOf } from "./result_model.js";
+import { createSetupEditorView } from "./setup_editor_view.js";
 import { defaultSystem, durationText, feedText, jobUnitsOf, lengthText, pointText, unitSystem } from "./units.js";
 
 const $ = (id) => document.getElementById(id);
@@ -989,8 +994,51 @@ for (const id of ["show-machine", "show-fixtures", "show-stock", "show-path", "s
 
 $("about-open").addEventListener("click", () => $("about").showModal());
 
+// ---- Setup editor ----
+
+// The engine's readers for the editor (hsim_validate_setup), in a worker started on first use.
+let editorWorker = null;
+let editorRequest = 0;
+const editorPending = new Map();
+function validateSetup(machine, job) {
+  if (!editorWorker) {
+    editorWorker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+    editorWorker.onmessage = (e) => {
+      const p = editorPending.get(e.data.id);
+      if (!p) return;
+      editorPending.delete(e.data.id);
+      if (e.data.ok) p.resolve(e.data.result);
+      else p.reject(new Error(e.data.error));
+    };
+    editorWorker.onerror = (e) => {
+      e.preventDefault();
+      for (const p of editorPending.values()) p.reject(new Error(e.message || "worker error"));
+      editorPending.clear();
+      editorWorker = null;
+    };
+  }
+  const id = ++editorRequest;
+  return new Promise((resolve, reject) => {
+    editorPending.set(id, { resolve, reject });
+    editorWorker.postMessage({ type: "validate", id, machine, job });
+  });
+}
+
+const setupEditor = createSetupEditorView({
+  dialog: $("editor"),
+  getFiles: () => ({ machine: state.machine, job: state.job }),
+  validate: validateSetup,
+  onUse: ({ machine, job }) => {
+    setMachine(machine, false);
+    setJob(job, false);
+    run();
+  },
+});
+$("editor-open").addEventListener("click", () => setupEditor.open());
+$("checklist-open").addEventListener("click", () => setupEditor.printChecklist());
+
 document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || $("about").open) return;
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || $("about").open || $("editor").open) return;
   if (e.key === " ") { e.preventDefault(); playback.toggle(); }
   else if (e.key === "ArrowRight") playback.stepForward();
   else if (e.key === "ArrowLeft") playback.stepBack();

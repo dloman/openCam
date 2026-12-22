@@ -31,7 +31,7 @@ async function main() {
   const { default: createHsimEngine } = await importAsModule("tools/wasm/hsim_engine.js");
   const mod = await createHsimEngine({ wasmBinary: fs.readFileSync("tools/wasm/hsim_engine.wasm") });
   // Sibling imports: copy every module first, then import.
-  for (const f of ["result_model.js", "path_model.js", "machine_model.js", "playback.js", "hsim_call.js", "units.js"]) {
+  for (const f of ["result_model.js", "path_model.js", "machine_model.js", "playback.js", "hsim_call.js", "units.js", "setup_editor.js"]) {
     fs.copyFileSync(path.join("app/web", f), path.join(modDir, f));
   }
   const imp = (f) => import(pathToFileURL(path.join(modDir, f)).href);
@@ -44,7 +44,8 @@ async function main() {
   const { createPlayback } = await imp("playback.js");
   // The exact call sequence of app/web/worker.js (C API version 3, pointer arrays for subprograms,
   // blob copied out of the wasm heap).
-  const { callHsimRun, callHsimRetime } = await imp("hsim_call.js");
+  const { callHsimRun, callHsimRetime, callHsimValidate } = await imp("hsim_call.js");
+  const se = await imp("setup_editor.js");
 
   const testMachine = read("fixtures/hsim/machines/test_vmc.machine.json");
   const shopMachine = read("fixtures/hsim/machines/shop_haas_vmc.machine.json");
@@ -281,11 +282,11 @@ async function main() {
 
   // ---- Revision 1: cycle time, retime, setup panel, notes, progress, units ----
 
-  test("api revision 2 and the V8 cycle time drive the playback clock", () => {
-    assert.equal(mod._hsim_api_revision(), 2);
+  test("api revision 3 and the V8 cycle time drive the playback clock", () => {
+    assert.equal(mod._hsim_api_revision(), 3);
     const r = run(contour);
     const h = r.header;
-    assert.equal(h.apiRevision, 2);
+    assert.equal(h.apiRevision, 3);
     assert.equal(h.cycleTime.available, true);
     assert.equal(h.timing.v8, true);
     const b = h.cycleTime.breakdown;
@@ -481,6 +482,198 @@ async function main() {
     assert.equal(v4[0], 0);
     assert.equal(v4[v4.length - 1], 1);
     for (let k = 1; k < v4.length; ++k) assert.ok(v4[k] >= v4[k - 1]);
+  });
+
+  // ---- Revision 3: setup editor (app/web/setup_editor.js) and hsim_validate_setup ----
+
+  const shopJob = read("fixtures/hsim/jobs/shop_template.job.json");
+  const shopEditors = () => ({
+    job: se.createEditor(shopJob, "job"),
+    machine: se.createEditor(shopMachine, "machine", { entryUnits: "inch" }),
+  });
+  const leafText = (ed, id) => se.findLeaf(ed, id).text;
+
+  test("setup editor: lists every placeholder of the shop files, grouped by control screen", () => {
+    const { job, machine } = shopEditors();
+    const jobDoc = JSON.parse(shopJob);
+    const machineDoc = JSON.parse(shopMachine);
+    assert.equal(job.error, "");
+    assert.equal(job.entryUnits, "inch");
+    assert.deepEqual(job.entries.map((e) => e.field), jobDoc.placeholders.map((p) => p.field));
+    assert.deepEqual(job.entries.map((e) => e.note), jobDoc.placeholders.map((p) => p.note));
+    assert.deepEqual(machine.entries.map((e) => e.field), machineDoc.placeholders.map((p) => p.field));
+    for (const e of [...job.entries, ...machine.entries]) {
+      assert.ok(!e.missing, e.field);
+      assert.ok(e.leaves.length > 0, e.field);
+    }
+    const groups = se.groupsOf(job).map((g) => g.id);
+    assert.deepEqual(groups, ["work_offsets", "g52", "tool_offsets", "length_reference", "tools", "boring_bars", "stock_fixtures"]);
+    assert.equal(se.findEntry(job, "length_offsets.2").group, "tool_offsets");
+    assert.equal(se.findEntry(machine, "controller_profile.g28_cancels_length_offset").group, "behaviour");
+    assert.equal(se.findEntry(machine, "links[1].joint.min").group, "travels");
+    // Inch entry with the control's four decimals; the machine file's mm shown in inch.
+    assert.equal(leafText(job, "work_offsets.G54[0]"), "-15.0000");
+    assert.equal(se.findLeaf(job, "work_offsets.G54[0]").unit, "in");
+    assert.equal(se.findLeaf(job, "work_offsets.G54[0]").label, "G54 X");
+    assert.equal(leafText(job, "tool_length_reference.gauge_length"), "6.0000");
+    assert.equal(leafText(job, "tool_library.tools[0].gauge_length"), "4.0000");
+    assert.equal(leafText(job, "tool_library.tools[0].stick_out"), "1.5000");
+    assert.equal(leafText(job, "tool_library.tools[0].cutter.flute_length"), "1.2500");
+    assert.equal(leafText(job, "boring_bars[0].insert_reach"), "0.3750");
+    assert.equal(leafText(job, "boring_bars[0].insert_direction_deg"), "unset");
+    assert.equal(leafText(job, "g52_at_start[0]"), "");   // "unset" on the control page until read
+    assert.equal(leafText(machine, "links[2].joint.min"), "-30.0000");   // -762 mm
+    assert.equal(se.findLeaf(machine, "links[2].joint.rapid_rate").unit, "in/min");
+    assert.equal(leafText(machine, "links[2].joint.rapid_rate"), "1000.0");
+    assert.deepEqual(se.findLeaf(machine, "controller_profile.tool_change_xy").options, ["unset", "stay", "tool_change_position"]);
+    assert.equal(se.findLeaf(machine, "tool_capacity").kind, "integer");
+    // Nothing edited: the written files read back unchanged (placeholders and values).
+    const jb = se.buildFile(job);
+    assert.deepEqual(jb.errors, []);
+    assert.deepEqual(JSON.parse(jb.text), jobDoc);
+    assert.deepEqual(JSON.parse(se.buildFile(machine).text), machineDoc);
+  });
+
+  test("setup editor: confirmed fields leave placeholders and load back through the engine", () => {
+    const { job, machine } = shopEditors();
+    se.setLeafText(job, "work_offsets.G54[0]", "-14.1234");
+    se.setLeafText(job, "work_offsets.G54[1]", "-8.5");
+    se.setLeafText(job, "work_offsets.G54[2]", "-11.9876");
+    se.setConfirmed(job, "work_offsets.G54", true);
+    for (const [k, v] of [[0, "0"], [1, "0."], [2, "-.0000"]]) se.setLeafText(job, `g52_at_start[${k}]`, v);
+    se.setConfirmed(job, "g52_at_start", true);
+    se.setLeafText(job, "length_offsets.2.geometry", "-2.0312");
+    se.setLeafText(job, "length_offsets.2.wear", "-0.0011");
+    se.setConfirmed(job, "length_offsets.2", true);
+    se.setLeafText(job, "tool_length_reference.gauge_length", "6.1250");
+    se.setConfirmed(job, "tool_length_reference.gauge_length", true);
+    se.setLeafText(machine, "links[1].joint.min", "-16.0000");
+    se.setConfirmed(machine, "links[1].joint.min", true);
+    se.setLeafText(machine, "controller_profile.g28_cancels_length_offset", "true");
+    se.setConfirmed(machine, "controller_profile.g28_cancels_length_offset", true);
+    se.setLeafText(machine, "links[1].joint.rapid_rate", "710");
+    se.setConfirmed(machine, "links[1].joint.rapid_rate", true);
+    const jb = se.buildFile(job);
+    const mb = se.buildFile(machine);
+    assert.deepEqual(jb.errors, []);
+    assert.deepEqual(mb.errors, []);
+    assert.deepEqual(jb.removed, ["g52_at_start", "tool_length_reference.gauge_length", "work_offsets.G54", "length_offsets.2"]);
+    // The job keeps its units and key order.
+    const jd = JSON.parse(jb.text);
+    assert.equal(jd.units, "inch");
+    assert.deepEqual(Object.keys(jd), Object.keys(JSON.parse(shopJob)));
+    assert.deepEqual(jd.work_offsets.G54, [-14.1234, -8.5, -11.9876]);
+    assert.deepEqual(jd.g52_at_start, [0, 0, 0]);
+    // The machine file is mm: inch entries converted.
+    const md = JSON.parse(mb.text);
+    assert.equal(md.links[1].joint.min, -406.4);
+    assert.equal(md.links[1].joint.rapid_rate, 18034);
+    assert.equal(md.controller_profile.g28_cancels_length_offset, true);
+    assert.equal(md.links[2].joint.min, -762);   // untouched value kept exactly
+    const v = callHsimValidate(mod, mb.text, jb.text);
+    assert.equal(v.apiRevision, 3);
+    assert.deepEqual(v.machine, { ok: true });
+    assert.deepEqual(v.job, { ok: true });
+    const s = v.setup;
+    for (const f of jb.removed) assert.ok(!s.jobPlaceholders.some((p) => p.field === f), f);
+    for (const f of mb.removed) assert.ok(!s.machinePlaceholders.some((p) => p.field === f), f);
+    assert.equal(s.jobPlaceholders.length, JSON.parse(shopJob).placeholders.length - 4);
+    // inch -> mm through the engine's reader (setup panel data).
+    const g54 = s.workOffsets.find((w) => w.code === "G54").value;
+    assert.ok(Math.abs(g54[0] - -14.1234 * 25.4) < 1e-9, String(g54[0]));
+    assert.ok(Math.abs(g54[2] - -11.9876 * 25.4) < 1e-9);
+    assert.ok(Math.abs(s.lengthRegisters["2"].geometry - -2.0312 * 25.4) < 1e-9);
+    assert.ok(Math.abs(s.lengthRegisters["2"].wear - -0.0011 * 25.4) < 1e-9);
+    assert.ok(Math.abs(s.lengthReference.referenceGaugeLength - 6.125 * 25.4) < 1e-9);
+    // Validation does not disturb the last run's result.
+    const before = run(contour);
+    callHsimValidate(mod, mb.text, jb.text);
+    assert.equal(before.header.status, "verified");
+  });
+
+  test("setup editor: an unconfirmed edit keeps its placeholder", () => {
+    const { job } = shopEditors();
+    se.setLeafText(job, "work_offsets.G54[0]", "-14.1234");
+    se.setLeafText(job, "length_offsets.3.geometry", "-1.4987");
+    se.setConfirmed(job, "length_offsets.3", true);
+    se.setConfirmed(job, "length_offsets.3", false);   // un-ticked again
+    const jb = se.buildFile(job);
+    assert.deepEqual(jb.errors, []);
+    assert.deepEqual(jb.removed, []);
+    const jd = JSON.parse(jb.text);
+    assert.equal(jd.work_offsets.G54[0], -14.1234);   // value saved (progress) ...
+    assert.ok(jd.placeholders.some((p) => p.field === "work_offsets.G54"));   // ... still a placeholder
+    assert.ok(jd.placeholders.some((p) => p.field === "length_offsets.3"));
+    const v = callHsimValidate(mod, shopMachine, jb.text);
+    assert.equal(v.job.ok, true);
+    assert.ok(v.setup.jobPlaceholders.some((p) => p.field === "work_offsets.G54"));
+    assert.equal(v.setup.jobPlaceholders.length, JSON.parse(shopJob).placeholders.length);
+    // Still "cannot verify" when run.
+    const r = run(contour, { machine: shopMachine, job: jb.text });
+    assert.equal(r.header.status, "cannot verify");
+    assert.ok(prerun(r, "placeholder_data").length > 0);
+  });
+
+  test("setup editor: invalid values show the editor's or the reader's error with the field path", () => {
+    const { job, machine } = shopEditors();
+    // Not a number: the editor refuses to write the file.
+    se.setLeafText(job, "work_offsets.G54[1]", "-8.0.1");
+    let jb = se.buildFile(job);
+    assert.equal(jb.text, null);
+    assert.equal(jb.errors.length, 1);
+    assert.equal(jb.errors[0].leafId, "work_offsets.G54[1]");
+    se.setLeafText(job, "work_offsets.G54[1]", "-8.0000");
+    // Two of three G52 values.
+    se.setLeafText(job, "g52_at_start[0]", "0");
+    assert.equal(se.buildFile(job).errors[0].leafId, "g52_at_start[1]");
+    se.setLeafText(job, "g52_at_start[0]", "");
+    // A number the reader refuses: the engine names the field.
+    se.setLeafText(job, "length_check_tolerance", "0");
+    se.setConfirmed(job, "length_check_tolerance", true);
+    jb = se.buildFile(job);
+    assert.deepEqual(jb.errors, []);
+    let v = callHsimValidate(mod, shopMachine, jb.text);
+    assert.equal(v.job.ok, false);
+    assert.equal(v.setup, null);
+    let e = se.readerError(v.job.error);
+    assert.equal(e.file, "job");
+    assert.equal(e.path, "length_check_tolerance");
+    assert.equal(se.locatePath(job, e.path).leaf.id, "length_check_tolerance");
+    // A tool length deeper in the file.
+    const { job: job2 } = shopEditors();
+    se.setLeafText(job2, "tool_library.tools[0].stick_out", "9.0000");   // longer than the tool
+    v = callHsimValidate(mod, shopMachine, se.buildFile(job2).text);
+    assert.equal(v.job.ok, false);
+    e = se.readerError(v.job.error);
+    assert.ok(e.path.startsWith("tool_library.tools[0]"), v.job.error);
+    assert.equal(se.locatePath(job2, e.path).entry.field, "tool_library.tools[0]");
+    // Machine file: a travel with min > max.
+    se.setLeafText(machine, "links[3].joint.min", "1.0000");
+    v = callHsimValidate(mod, se.buildFile(machine).text, shopJob);
+    assert.equal(v.machine.ok, false);
+    assert.equal(v.job.ok, true);
+    e = se.readerError(v.machine.error);
+    assert.equal(e.file, "machine");
+    assert.ok(e.path.startsWith("links[3].joint"), v.machine.error);
+    assert.ok(se.locatePath(machine, e.path).entry.field.startsWith("links[3].joint"));
+  });
+
+  test("setup editor: the checklist lists every placeholder with its note", () => {
+    const { job, machine } = shopEditors();
+    const rows = se.checklist([machine, job]);
+    const listed = rows.flatMap((g) => g.entries.map((e) => `${g.file}:${e.field}:${e.note}`));
+    const want = [
+      ...JSON.parse(shopMachine).placeholders.map((p) => `machine:${p.field}:${p.note}`),
+      ...JSON.parse(shopJob).placeholders.map((p) => `job:${p.field}:${p.note}`),
+    ];
+    assert.deepEqual([...listed].sort(), [...want].sort());
+    for (const g of rows) for (const e of g.entries) assert.ok(e.lines.length > 0, e.field);
+    const g54 = rows.find((g) => g.file === "job" && g.entries.some((e) => e.field === "work_offsets.G54"));
+    assert.deepEqual(g54.entries[0].lines.map((l) => l.label), ["G54 X", "G54 Y", "G54 Z"]);
+    const text = se.checklistText([machine, job]);
+    for (const p of [...JSON.parse(shopMachine).placeholders, ...JSON.parse(shopJob).placeholders]) {
+      assert.ok(text.includes(p.note), p.field);
+    }
   });
 
   let failed = 0;
