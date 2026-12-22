@@ -210,6 +210,14 @@ double Scene::gaugeOf(int tool) const {
 }
 
 Scene Scene::build(const SceneInput& in) {
+  Scene s = begin(in);
+  if (s.streaming_ && in.sim)
+    for (const sm::SweptPath& p : in.sim->sweptPaths) s.addSweptPath(p);
+  s.finish();
+  return s;
+}
+
+Scene Scene::begin(const SceneInput& in) {
   Scene s;
   s.in_ = &in;
   const su::JobFile& job = in.setup->job;
@@ -254,51 +262,76 @@ Scene Scene::build(const SceneInput& in) {
                          " is not set: stock and fixtures are drawn at machine zero");
     }
   }
-  if (in.interp) {
-    s.buildTimeline();
-    s.applyEstimate();
+  if (in.interp && s.kinematic_) {
+    // Ready for V4's swept paths. Tool changes: InterpEvent kToolChange, from V4's pass-through
+    // copy when its result is already there (build()), else from the interpreter (streaming;
+    // MachineSimResult::events is InterpResult::events unchanged).
+    s.streaming_ = true;
+    TimelineState& st = s.tl_;
+    st.segEnd.assign(n, 0);
+    for (const sim::InterpEvent& e : in.sim ? in.sim->events : in.interp->events)
+      if (e.kind == sim::EventKind::kToolChange) st.changes.push_back(&e);
   }
-  if (s.kinematic_) {
+  return s;
+}
+
+void Scene::addSweptPath(const sm::SweptPath& path) {
+  if (!streaming_) return;
+  stepTimeline(&path);
+}
+
+void Scene::finish() {
+  const SceneInput& in = *in_;
+  const su::JobFile& job = in.setup->job;
+  if (in.interp) {
+    buildTimeline();
+    applyEstimate();
+  }
+  streaming_ = false;
+  tl_ = TimelineState();
+  if (kinematic_) {
     // The uncut stock is drawn even when nothing ran (interpreter stopped).
     su::Shape shape;
     shape.kind = su::ShapeKind::kBox;
     shape.box = job.stock;
     if (auto mesh = su::tessellate(shape); mesh.ok()) {
-      s.stock_.push_back({-1, 0.0, "initial", mesh.value()});
-      if (in.assemblies && in.interp) s.buildStock();
+      stock_.push_back({-1, 0.0, "initial", mesh.value()});
+      if (in.assemblies && in.interp) buildStock();
     } else {
-      s.notes_.push_back("stock: " + mesh.error().message);
+      notes_.push_back("stock: " + mesh.error().message);
     }
   }
-  return s;
+}
+
+// Paced duration of one display segment (see hsim_scene.h, "Timing"); mapped onto the V8
+// estimate afterwards by applyEstimate().
+double Scene::segmentSeconds(const Q& from, const Q& to, SegmentKind k, double feed) const {
+  const DisplayPacing& tm = in_->timing;
+  if (k == SegmentKind::kRapid || k == SegmentKind::kHome || k == SegmentKind::kToolChangeMove ||
+      k == SegmentKind::kMachineCoordinates) {
+    double s = 0.0;
+    for (int a = 0; a < 3; ++a) s = std::max(s, std::fabs(to[a] - from[a]) / (rapid_[a] > 0 ? rapid_[a] : tm.fallbackRapid) * 60.0);
+    return s;
+  }
+  const double len = std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+  return len / (feed > 0 ? feed : tm.fallbackFeed) * 60.0;
 }
 
 void Scene::buildTimeline() {
   const auto& motions = in_->interp->motions;
   const std::size_t n = motions.size();
-  const DisplayPacing& tm = in_->timing;
-  double t = 0.0;
-  auto rate = [&](int a) { return rapid_[a] > 0 ? rapid_[a] : tm.fallbackRapid; };
 
-  // Paced duration of one display segment (see hsim_scene.h, "Timing"); mapped onto the V8
-  // estimate afterwards by applyEstimate().
-  auto segmentSeconds = [&](const Q& from, const Q& to, SegmentKind k, double feed) {
-    if (k == SegmentKind::kRapid || k == SegmentKind::kHome || k == SegmentKind::kToolChangeMove ||
-        k == SegmentKind::kMachineCoordinates) {
-      double s = 0.0;
-      for (int a = 0; a < 3; ++a) s = std::max(s, std::fabs(to[a] - from[a]) / rate(a) * 60.0);
-      return s;
-    }
-    const double len = std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-    return len / (feed > 0 ? feed : tm.fallbackFeed) * 60.0;
-  };
-
-  const sm::MachineSimResult* sim = in_->sim;
-  if (!kinematic_ || !sim) {
-    // No machine model, or no V4 result to draw it from: pace the backplot along the
-    // work-coordinate path; the machine stays where it is drawn.
+  if (!kinematic_ || !in_->sim) {
+    // No machine model, or no V4 result to draw it from (V4 failed: anything streamed is
+    // dropped): pace the backplot along the work-coordinate path; the machine stays where it is
+    // drawn.
+    segments_.clear();
+    ghosts_.clear();
+    toolChanges_.clear();
+    motionSegStart_.assign(n + 1, 0);
     if (kinematic_)
       notes_.push_back("the machine simulation (V4) did not run: the machine is not moved in the viewer");
+    double t = 0.0;
     for (std::size_t i = 0; i < n; ++i) {
       const sim::Motion& m = motions[i];
       t0_[i] = t;
@@ -317,35 +350,54 @@ void Scene::buildTimeline() {
     return;
   }
 
-  // The machine timeline is V4's own swept paths (MachineSimResult::sweptPaths), in execution
-  // order; nothing here re-derives machine positions. Where V4 reports an axis as unknown (NaN),
-  // the display holds the value it last showed (program start: machine home, all joints 0).
-  Q q{0, 0, 0};
-  int tool = 0;
-  std::vector<std::int32_t> segEnd(n, 0);
-  std::size_t notSimulated = 0, fromUnknown = 0;
-  bool outOfOrder = false;
+  // The machine timeline is V4's own swept paths (MachineSimResult::sweptPaths, or the same paths
+  // streamed through addSweptPath), in execution order; nothing here re-derives machine
+  // positions. Everything up to the last path was laid out as the paths came; finish the rest.
+  stepTimeline(nullptr);
+  TimelineState& st = tl_;
+  motionSegStart_[n] = static_cast<std::int32_t>(segments_.size());
+  motionSegEnd_ = std::move(st.segEnd);
+  total_ = st.t;
 
+  if (st.notSimulated)
+    notes_.push_back(std::to_string(st.notSimulated) + " motion(s) were not simulated by V4 (see the issues): the machine "
+                     "holds its position there in the viewer");
+  if (st.fromUnknown)
+    notes_.push_back(std::to_string(st.fromUnknown) + " motion(s) start from a position V4 does not know (accepted by "
+                     "vertical separation): unknown axes are drawn where the viewer last showed them");
+  if (st.outOfOrder)
+    notes_.push_back("some machine paths of V4 could not be matched to their motions and are not drawn");
+}
+
+// One display segment from the shown position to `to`.
+void Scene::pushSegment(const Q& to, SegmentKind k, std::int32_t motion, double feed, std::int32_t change) {
+  TimelineState& st = tl_;
+  if (to == st.q) return;
+  Segment g;
+  g.t0 = st.t;
+  g.from = st.q;
+  g.to = to;
+  g.motion = motion;
+  g.kind = k;
+  g.tool = st.tool;
+  g.change = change;
+  st.t += segmentSeconds(st.q, to, k, feed);
+  g.t1 = st.t;
+  segments_.push_back(g);
+  st.q = to;
+}
+
+// One swept path: the display jumps to its start (V4 knows where the move begins; the display
+// may have held an unknown axis), then follows its joints. Where V4 reports an axis as unknown
+// (NaN), the display holds the value it last showed (program start: machine home, all joints 0).
+void Scene::followPath(const sm::SweptPath& p, std::int32_t motion, double feed, std::int32_t change) {
+  TimelineState& st = tl_;
+  if (p.joints.empty()) return;
   auto shown = [&](const Vec3& v) {
-    Q r = q;
+    Q r = st.q;
     for (int a = 0; a < 3; ++a)
       if (known(comp(v, a))) r[a] = comp(v, a);
     return r;
-  };
-  auto push = [&](const Q& to, SegmentKind k, std::int32_t motion, double feed, std::int32_t change) {
-    if (to == q) return;
-    Segment g;
-    g.t0 = t;
-    g.from = q;
-    g.to = to;
-    g.motion = motion;
-    g.kind = k;
-    g.tool = tool;
-    g.change = change;
-    t += segmentSeconds(q, to, k, feed);
-    g.t1 = t;
-    segments_.push_back(g);
-    q = to;
   };
   auto segmentKind = [](sm::PathKind k) {
     switch (k) {
@@ -358,96 +410,105 @@ void Scene::buildTimeline() {
     }
     return SegmentKind::kRapid;
   };
-  // One swept path: the display jumps to its start (V4 knows where the move begins; the display
-  // may have held an unknown axis), then follows its joints.
-  auto follow = [&](const sm::SweptPath& p, std::int32_t motion, double feed, std::int32_t change) {
-    if (p.joints.empty()) return;
-    q = shown(p.joints.front());
-    const SegmentKind k = segmentKind(p.kind);
-    for (std::size_t j = 1; j < p.joints.size(); ++j) push(shown(p.joints[j]), k, motion, feed, change);
-    if (p.fromUnknown) ++fromUnknown;
-    // Faint ghosts: every other path V4 swept for the same move (dog-leg, Z-first), and the main
-    // path of moves the program backplot cannot show (G28, G53, M06 moves).
-    const bool hidden = p.kind == sm::PathKind::kHome || p.kind == sm::PathKind::kMachineCoordinates ||
-                        p.kind == sm::PathKind::kToolChangeMove;
-    if (hidden) ghosts_.push_back({motion, change, p.kind, false, p.tool, p.joints});
-    for (const auto& alt : p.alternates) ghosts_.push_back({motion, change, p.kind, true, p.tool, alt});
-  };
+  st.q = shown(p.joints.front());
+  const SegmentKind k = segmentKind(p.kind);
+  for (std::size_t j = 1; j < p.joints.size(); ++j) pushSegment(shown(p.joints[j]), k, motion, feed, change);
+  if (p.fromUnknown) ++st.fromUnknown;
+  // Faint ghosts: every other path V4 swept for the same move (dog-leg, Z-first), and the main
+  // path of moves the program backplot cannot show (G28, G53, M06 moves).
+  const bool hidden = p.kind == sm::PathKind::kHome || p.kind == sm::PathKind::kMachineCoordinates ||
+                      p.kind == sm::PathKind::kToolChangeMove;
+  if (hidden) ghosts_.push_back({motion, change, p.kind, false, p.tool, p.joints});
+  for (const auto& alt : p.alternates) ghosts_.push_back({motion, change, p.kind, true, p.tool, alt});
+}
 
-  const auto& paths = sim->sweptPaths;
-  std::size_t pi = 0;
-  std::vector<const sim::InterpEvent*> changes;
-  for (const sim::InterpEvent& e : sim->events)
-    if (e.kind == sim::EventKind::kToolChange) changes.push_back(&e);
-  std::size_t ci = 0;
-
-  // M06 events before motion `next`: the move V4 swept with the old tool (if any), then the swap.
-  auto toolChangesBefore = [&](std::size_t next) {
-    for (; ci < changes.size() && changes[ci]->motionIndex <= next; ++ci) {
-      const sim::InterpEvent& e = *changes[ci];
-      ToolChange c;
-      c.nextMotion = static_cast<std::int32_t>(next);
-      c.tool = e.tool;
-      c.previousTool = tool;
-      c.program = e.program;
-      c.line = e.line;
-      c.time = t;
-      toolChanges_.push_back(c);
-      const auto change = static_cast<std::int32_t>(toolChanges_.size() - 1);
-      if (pi < paths.size() && paths[pi].kind == sm::PathKind::kToolChangeMove &&
-          paths[pi].motionIndex == static_cast<long long>(next)) {
-        follow(paths[pi], -1, 0.0, change);
-        ++pi;
+// The machine timeline as a state machine over V4's paths, one at a time (`head`; null: no more
+// paths). It walks the motions in order; for each motion first the M06 events before it (the
+// tool-change move V4 swept with the old tool when `head` is that move, then the swap), then the
+// paths of that motion. Every decision looks only at `head`, so feeding the paths one by one
+// gives exactly what walking the whole list would. Returns true when `head` was used (drawn or
+// dropped as out of order), false when the walk is done (only with a null head).
+bool Scene::stepTimeline(const sm::SweptPath* head) {
+  TimelineState& st = tl_;
+  const auto& motions = in_->interp->motions;
+  const std::size_t n = motions.size();
+  for (;;) {
+    switch (st.phase) {
+      case TimelineState::Phase::kToolChanges: {
+        if (st.ci < st.changes.size() && st.changes[st.ci]->motionIndex <= st.motion) {
+          // M06 event before motion `st.motion`: the move V4 swept with the old tool (if any),
+          // then the swap.
+          const sim::InterpEvent& e = *st.changes[st.ci];
+          ToolChange c;
+          c.nextMotion = static_cast<std::int32_t>(st.motion);
+          c.tool = e.tool;
+          c.previousTool = st.tool;
+          c.program = e.program;
+          c.line = e.line;
+          c.time = st.t;
+          toolChanges_.push_back(c);
+          const auto change = static_cast<std::int32_t>(toolChanges_.size() - 1);
+          bool used = false;
+          if (head && head->kind == sm::PathKind::kToolChangeMove &&
+              head->motionIndex == static_cast<long long>(st.motion)) {
+            followPath(*head, -1, 0.0, change);
+            used = true;
+          }
+          st.tool = e.tool;
+          Segment g;
+          g.t0 = st.t;
+          g.from = g.to = st.q;
+          g.kind = SegmentKind::kToolSwap;
+          g.tool = st.tool;
+          g.change = change;
+          st.t += in_->timing.toolChangeSeconds;
+          g.t1 = st.t;
+          segments_.push_back(g);
+          ++st.ci;
+          if (used) return true;
+          continue;
+        }
+        if (st.motion >= n) {
+          st.phase = TimelineState::Phase::kDone;
+          continue;
+        }
+        t0_[st.motion] = st.t;
+        motionSegStart_[st.motion] = static_cast<std::int32_t>(segments_.size());
+        st.drawn = false;
+        st.phase = TimelineState::Phase::kSkip;
+        continue;
       }
-      tool = e.tool;
-      Segment g;
-      g.t0 = t;
-      g.from = g.to = q;
-      g.kind = SegmentKind::kToolSwap;
-      g.tool = tool;
-      g.change = change;
-      t += tm.toolChangeSeconds;
-      g.t1 = t;
-      segments_.push_back(g);
+      case TimelineState::Phase::kSkip:
+        // Paths of earlier motions left over (should not happen: V4 records in execution order).
+        if (head && head->motionIndex < static_cast<long long>(st.motion)) {
+          st.outOfOrder = true;
+          return true;
+        }
+        st.phase = TimelineState::Phase::kDraw;
+        continue;
+      case TimelineState::Phase::kDraw: {
+        if (head && head->motionIndex == static_cast<long long>(st.motion) &&
+            head->kind != sm::PathKind::kToolChangeMove) {
+          if (head->tool != st.tool) st.tool = head->tool;
+          followPath(*head, static_cast<std::int32_t>(st.motion), motions[st.motion].feed, -1);
+          st.drawn = true;
+          return true;
+        }
+        if (!st.drawn) ++st.notSimulated;
+        t1_[st.motion] = st.t;
+        st.segEnd[st.motion] = static_cast<std::int32_t>(segments_.size());
+        ++st.motion;
+        st.phase = TimelineState::Phase::kToolChanges;
+        continue;
+      }
+      case TimelineState::Phase::kDone:
+        if (head) {
+          st.outOfOrder = true;
+          return true;
+        }
+        return false;
     }
-  };
-
-  for (std::size_t i = 0; i < n; ++i) {
-    toolChangesBefore(i);
-    const auto mIndex = static_cast<std::int32_t>(i);
-    t0_[i] = t;
-    motionSegStart_[i] = static_cast<std::int32_t>(segments_.size());
-    // Paths of earlier motions left over (should not happen: V4 records in execution order).
-    while (pi < paths.size() && paths[pi].motionIndex < static_cast<long long>(i)) {
-      outOfOrder = true;
-      ++pi;
-    }
-    bool drawn = false;
-    while (pi < paths.size() && paths[pi].motionIndex == static_cast<long long>(i) &&
-           paths[pi].kind != sm::PathKind::kToolChangeMove) {
-      if (paths[pi].tool != tool) tool = paths[pi].tool;
-      follow(paths[pi], mIndex, motions[i].feed, -1);
-      drawn = true;
-      ++pi;
-    }
-    if (!drawn) ++notSimulated;
-    t1_[i] = t;
-    segEnd[i] = static_cast<std::int32_t>(segments_.size());
   }
-  toolChangesBefore(n);
-  if (pi < paths.size()) outOfOrder = true;
-  motionSegStart_[n] = static_cast<std::int32_t>(segments_.size());
-  motionSegEnd_ = std::move(segEnd);
-  total_ = t;
-
-  if (notSimulated)
-    notes_.push_back(std::to_string(notSimulated) + " motion(s) were not simulated by V4 (see the issues): the machine "
-                     "holds its position there in the viewer");
-  if (fromUnknown)
-    notes_.push_back(std::to_string(fromUnknown) + " motion(s) start from a position V4 does not know (accepted by "
-                     "vertical separation): unknown axes are drawn where the viewer last showed them");
-  if (outOfOrder)
-    notes_.push_back("some machine paths of V4 could not be matched to their motions and are not drawn");
 }
 
 // Maps the paced timeline onto the V8 estimate (hsim_scene.h, "Timing"). Display only.

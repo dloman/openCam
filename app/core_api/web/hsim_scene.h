@@ -148,6 +148,16 @@ class Scene {
   // Never fails: what cannot be shown is left out and explained in notes().
   static Scene build(const SceneInput& in);
 
+  // Streaming (to keep long programs' swept paths out of memory): begin() before V4 runs, with
+  // SceneInput::sim still null; addSweptPath() for every path V4 hands to
+  // SimOptions::sweptPathSink, in the order it hands them; then set SceneInput::sim to V4's result
+  // (left null when V4 failed: what was streamed is dropped, as build() without a result) and call
+  // finish() once. Gives exactly what build() gives with the same paths kept in
+  // MachineSimResult::sweptPaths (build() is begin + addSweptPath for each + finish).
+  static Scene begin(const SceneInput& in);
+  void addSweptPath(const sim::machine::SweptPath& path);
+  void finish();
+
   IssuePlace place(const sim::machine::Issue& issue) const;
   // Appends the display arrays and meshes to `blob` and returns the JSON members (each
   // starting with ',') for the result header: machine, workOffsets, bodies, tools, toolChanges,
@@ -216,6 +226,29 @@ class Scene {
   std::vector<Frame> poses(const std::array<double, 3>& q) const;
   double gaugeOf(int tool) const;
   void buildTimeline();
+  // Machine timeline from V4's swept paths, one path at a time (hsim_scene.cc, stepTimeline).
+  struct TimelineState {
+    enum class Phase { kToolChanges, kSkip, kDraw, kDone };
+    Phase phase = Phase::kToolChanges;
+    std::size_t motion = 0;         // motion being laid out (n: after the last)
+    bool drawn = false;             // the current motion got a path
+    double t = 0.0;                 // paced time
+    std::array<double, 3> q{};      // joint values last shown (machine home at the start)
+    int tool = 0;
+    std::vector<const sim::InterpEvent*> changes;   // M06 events, execution order
+    std::size_t ci = 0;
+    std::vector<std::int32_t> segEnd;
+    std::size_t notSimulated = 0, fromUnknown = 0;
+    bool outOfOrder = false;
+  };
+  TimelineState tl_;
+  bool streaming_ = false;          // begin() done, the timeline takes V4's paths
+  bool stepTimeline(const sim::machine::SweptPath* head);
+  void followPath(const sim::machine::SweptPath& p, std::int32_t motion, double feed, std::int32_t change);
+  void pushSegment(const std::array<double, 3>& to, SegmentKind k, std::int32_t motion, double feed,
+                   std::int32_t change);
+  double segmentSeconds(const std::array<double, 3>& from, const std::array<double, 3>& to, SegmentKind k,
+                        double feed) const;
   void applyEstimate();
   void buildStock();
   bool v8Timing_ = false;           // times are the V8 estimate's

@@ -39,10 +39,13 @@ const kStageName = {
   1: "reading the setup files and pre-run checks",
   2: "interpreting the program",
   3: "estimating the cycle time",
-  4: "simulating every motion on the machine model",
+  4: "simulating every motion on the machine model (V4)",
   5: "building the stock display",
   6: "writing the result",
 };
+// Share of the progress bar per stage (1..6): V4 dominates a run (about 80 % of the engine time on
+// a 100k-motion program), the stock display most of the rest.
+const kStageWeight = { 1: 0.01, 2: 0.02, 3: 0.01, 4: 0.8, 5: 0.15, 6: 0.01 };
 const kMotionName = ["rapid", "feed", "arc", "G28 home"];
 const kSegmentName = { 4: "M06: Z to tool change", 5: "M06: tool change" };
 const kOffsetKindLabel = {
@@ -135,7 +138,7 @@ function cancelRun() {
   startWorker();
   state.runId += 1; // anything still in flight belongs to the old worker
   stopRunning();
-  showResult(failureResult("check cancelled: the program was not verified"));
+  showResult(failureResult("check cancelled: the program was not verified", "cancelled"));
 }
 $("cancel").addEventListener("click", cancelRun);
 
@@ -152,8 +155,10 @@ function showProgress(stage, fraction) {
   bar.hidden = false;
   const known = fraction >= 0 && fraction <= 1;
   bar.classList.toggle("indeterminate", !known);
-  // Overall bar: stages 1..6 share the width; within a stage the fraction when known.
-  $("progress-bar").style.width = known ? `${Math.round(((Math.max(0, stage - 1) + fraction) / 6) * 100)}%` : "";
+  // Overall bar: stages 1..6 share the width by kStageWeight; within a stage the fraction when known.
+  let done = 0;
+  for (let k = 1; k < stage; ++k) done += kStageWeight[k] || 0;
+  $("progress-bar").style.width = known ? `${Math.round((done + (kStageWeight[stage] || 0) * fraction) * 100)}%` : "";
   updateRunningBanner();
 }
 
@@ -659,7 +664,9 @@ async function showResult(result) {
   }
   // Only the exact engine status "verified" is shown as verified.
   const cls = h.status === "verified" ? "verified" : h.status === "issues found" ? "issues" : "cannot";
-  const title = h.status === "verified" ? "Verified" : h.status === "issues found" ? "Problems found" : "Cannot verify";
+  const cancelled = h.status === "cannot verify" && h.issues.length === 1 && h.issues[0].kind === "cancelled";
+  const title =
+    h.status === "verified" ? "Verified" : h.status === "issues found" ? "Problems found" : cancelled ? "Cancelled: not verified" : "Cannot verify";
   const firstCv = h.issues.find((i) => severityOf(i) === "cannot_verify" && i.line > 0);
   const detail = (h.summary || "") + (cls === "cannot" && firstCv ? ` · first at ${issueWhere(firstCv)}` : "");
   setBanner(cls, title, detail);

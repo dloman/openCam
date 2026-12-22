@@ -265,6 +265,11 @@ async function main() {
     assert.notEqual(headerProblem({ ...header, apiVersion: 2 }), "");
     assert.notEqual(headerProblem({ ...header, status: "ok" }), "");
     assert.equal(failureResult("x").header.status, "cannot verify");
+    // A cancelled check (the UI terminates the worker) is "cannot verify", never verified.
+    const cancelled = failureResult("check cancelled: the program was not verified", "cancelled");
+    assert.equal(cancelled.header.status, "cannot verify");
+    assert.equal(cancelled.header.issues[0].kind, "cancelled");
+    assert.equal(cancelled.header.issues[0].severity, "cannot_verify");
   });
 
   test("deterministic output (JSON and blob)", () => {
@@ -470,7 +475,12 @@ async function main() {
     assert.equal(loud.json, quiet.json);
     assert.equal(stages[0][0], 1);
     assert.equal(stages[stages.length - 1][0], 6);
-    assert.ok(stages.some(([s, f]) => s === 4 && f === -1));
+    // V4 (stage 4) reports its own progress through to the end.
+    const v4 = stages.filter(([s]) => s === 4).map(([, f]) => f);
+    assert.ok(v4.length >= 3, `V4 progress calls: ${v4.length}`);
+    assert.equal(v4[0], 0);
+    assert.equal(v4[v4.length - 1], 1);
+    for (let k = 1; k < v4.length; ++k) assert.ok(v4[k] >= v4[k - 1]);
   });
 
   let failed = 0;
