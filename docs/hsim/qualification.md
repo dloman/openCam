@@ -37,7 +37,11 @@ pocket wall, shank rubbing above the flutes, spindle nose into the vise, Z over-
 wrong H, X over-travel from a wrong G54, G43 without H, wrong D on cutter comp, comp gouge on a
 small inside corner, spindle off while feeding, feed missing, G91 left on, arc in the wrong plane
 (two cases), inch program on a metric setup, peck depth past the hole bottom, subprogram not
-found, unknown code.
+found, unknown code. Added for the shop's setup (2026-12-21): wrong H and a mistyped H with a
+table tool setter, the setter height forgotten, G21 on an inch control, an inch job file typed in
+mm, a G70 bolt-hole circle into a clamp, a G13 pocket into a vise jaw, a G76 shift into the bore
+wall, a G83 R plane below the top with Setting 52, a feed after M06 without M03, a G53 Z retract
+typed too low, and wrong offsets from G10, G52 and G92. Each has a clean counterpart.
 
 Rules:
 
@@ -53,19 +57,28 @@ Rules:
    case before the next release.
 6. Case programs are hand-written and never run on a machine. They are test inputs only.
 
-Status after the switch to V7 setups (2026-12-21): 7 of 20 cases detected (F01, F04, F10, F13,
-F15, F19, F20); 13 pending on V4 and V6, of which 8 pass silently today. F10 is detected by the V7
-pre-run shop rule (D must equal the tool), not by a model of the gouge. See the status table in
+Status (2026-12-21, after the table tool setter, inch control and Haas dialect slices): 16 of 34
+cases detected (F01, F04, F09, F10, F13, F15-F17, F19-F25, F29); 18 pending on V4, V6 and three
+V7 machine-profile keys, of which 8 pass silently today (F02, F03, F05, F06, F12, F18, F26, F30).
+F10 is detected by the V7 pre-run shop rule (D must equal the tool), not by a model of the gouge;
+F21-F23 by the V7 tool length check against the table setter. See the status table in
 `tests/hsim/README.md`.
+
+7. Interpreter refusals are classified by the interpreter's stable `RefusalKind`, not by its
+   message text (one documented exception until V6 adds a kind: G43 without H).
 
 ## 3. Clean set (G2)
 
 The clean set is programs that are known to be good, so any issue hsim reports on them is a false
-alarm. It starts with the five programs in `tests/hsim/clean/` and grows to the V6 corpus: every
+alarm. It starts with the programs in `tests/hsim/clean/` (one clean counterpart per fault
+class that has a fixable form) and grows to the V6 corpus: every
 real shop program the founder supplies that has run on the Haas without trouble, with its real
 setup (offsets, tools, workholding) entered through V7.
 
-- Each clean program must report no issues and no "cannot verify".
+- Each clean program must report no issues and no "cannot verify". A clean program that uses a
+  code hsim cannot verify yet (G12/G13, G76, G53, G10, G52, G92 today) is listed as pending with
+  the card it waits for; it must fail closed until then and blocks the release like a pending
+  fault case.
 - A false issue is not waived. It is explained (hsim bug, wrong setup data, a control setting
   missing from the machine profile), fixed, and the program re-run. The explanation goes in the
   release record.
@@ -194,16 +207,16 @@ Checklist (extend it whenever a card adds a feature):
 | A9 | Positions unknown after power-up or G28 | motions from an unknown position are modelled (machine home known, V7) or "cannot verify" | V3 skips **rapids** with an unknown position without an issue; feeds are reported | | |
 | A10 | G28 / home motions | modelled through the intermediate point to machine home | skipped by V3 | | |
 | A11 | Tool not in the setup | stops before the run (V7) | V7 pre-run `unknown_tool` error on the T line; the web app then says "cannot verify" | | |
-| A12 | H or D register missing or not matching the tool | stops before the run (V7) | V7 pre-run: H/D register not set or zero, H and D not equal to the spindle tool (shop rules; F10 detected), work offset Z0 with each H outside Z travel (F07 refused as a setup issue). The H value is not compared with the tool's length | | |
-| A13 | G43 without H; G49 / no length comp when moving | profile behaviour, flagged | runner: accepted silently (F09). Web app: a Z move without G43 or with H not equal to the tool is "cannot verify" (lexical check, main program without calls) | | |
+| A12 | H or D register missing or not matching the tool | stops before the run (V7) | V7 pre-run: H/D register not set or zero, H and D not equal to the spindle tool (shop rules; F10 detected), work offset Z0 with each H outside Z travel (F07 refused on the G43 line), and H minus the table setter top compared with the tool's gauge length (`tool_length_mismatch`: F21 wrong H, F22 mistyped H, F23 setter height forgotten, all detected) | | |
+| A13 | G43 without H; G49 / no length comp when moving | profile behaviour, flagged | interpreter refuses G43 without H on its line (F09 detected as `missing_length_offset`). Web app: a Z move without G43 or with H not equal to the tool is "cannot verify" (lexical check, main program without calls) | | |
 | A14 | Cutter compensation | modelled as the control does it, alarms reproduced | V6 models G41/G42 with Setting 40 and the start-up type from the machine file; the inside-arc interference alarm stops on line 18 of F11 (kind not yet `comp_interference`) | | |
 | A15 | Arcs outside XY, helices | modelled or "cannot verify" | V2 refuses non-XY arcs, which fails closed | | |
 | A16 | Motions outside the stock box | checked against fixtures and machine bodies (V4) | the height map sees only cells over the stock. The job file carries the fixtures (V7) and the web app lists them, but nothing checks them yet (F02, F03, F06, F18); the web app's "verified" says so in its assumptions | | |
 | A17 | Non-flute contact (shank, holder profile, spindle nose) | V4 contact with the real geometry | holder as one cylinder only; no shank or nose check (F05, F06) | | |
 | A18 | Axis travel in machine coordinates | V4 with V7 offsets | V7 pre-run checks every work offset's X/Y and the gauge line at program Z0 for each H used (F07, F08 refused as setup issues); travel during motion not checked (V4) | | |
-| A19 | Work coordinate changes G10, G52, G92, G54.1/G154, G51, G68 | modelled or "cannot verify" | rejected as unsupported except G54-G59; V7 pre-run marks G10 and G154 without P "cannot verify". Web app: a motion in any work offset other than the job's `setup_wcs` is "cannot verify" | | |
-| A20 | Inch/metric G20/G21 against the control setting | compared with the profile | power-up units come from the machine file (inch: "cannot verify"); G20 in the program is still accepted and scaled silently (F17) | | |
-| A21 | Spindle stopped or reversed while cutting | flagged | not checked (F12) | | |
+| A19 | Work coordinate changes G10, G52, G92, G53, G54.1/G154, G51, G68 | modelled or "cannot verify" | V6 records G10/G52/G92 and G53 but refuses them ("cannot verify" on the line) until V4 applies them (F31-F34, C13-C16 pending); G51/G68 refused; V7 pre-run marks G10 and G154 without P "cannot verify". Web app: a motion in any work offset other than the job's `setup_wcs` is "cannot verify" | | |
+| A20 | Inch/metric G20/G21 against the control setting | compared with the profile | power-up units come from the machine file (Setting 9); G20 on an mm control (F17) and G21 on an inch control (F24) stop on their line; an inch job file is converted at load, and one typed in mm is caught only through its offsets (F25) | | |
+| A21 | Spindle stopped or reversed while cutting | flagged | interpreter records spindle state per motion (M06 stops it); no check reads it (F12, F30) | | |
 | A22 | Feed rate zero or missing; F in G93/G95 | stops | G01 without feed stops (F13); G93/G95 rejected | | |
 | A23 | Program without M30/M02, or text after M30 | warning shown; text after the end not silently dropped | warning only; lines after M30 ignored | | |
 | A24 | Errors inside a check (library limits, resolution) | the whole result becomes "cannot verify", never a partial pass | V3 returns an error, so the runner reports `cannot_verify` | | |
@@ -212,6 +225,7 @@ Checklist (extend it whenever a card adds a feature):
 | A27 | Height-map limits (cell size, bottom of stock) | stated in the result; no false "verified" from resolution | cell size (0.5 mm) stated in the web app's assumptions; the stock-bottom artifact is fixed in V2 | | |
 | A28 | Machine data that is not measured | every run "cannot verify" until each value is measured and reviewed | V7 `placeholders` give one `placeholder_data` issue each; the web app shows the list and "cannot verify" for the shop Haas file | | |
 | A29 | Machine bodies from STL files | loaded and checked, or "cannot verify" | the web app has no STL reader yet: any STL body is "cannot verify" | | |
+| A30 | Haas cycles that need a setting (G12/G13 lead-in, G76/G77 Setting 27, G72 first hole) | "cannot verify" until the machine file gives the value | interpreter refuses them (`kNeedsMachineSetting`); the machine file has no keys for them yet (F27, F28, C09, C10) | | |
 
 ## 6. Determinism across browsers (G5)
 

@@ -54,13 +54,18 @@ CAM_TEST(HsimFaultSet, ManifestCoversEveryV9FaultClass) {
       "shank_above_flutes",     "spindle_nose_into_vise",   "z_overtravel_wrong_h",    "x_overtravel_wrong_g54",
       "g43_without_h",          "wrong_d_on_comp",          "comp_gouge_inside_corner", "spindle_off_feeding",
       "feed_missing",           "g91_left_on",              "arc_wrong_plane",         "inch_program_metric_setup",
-      "peck_past_hole_bottom",  "subprogram_not_found",     "unknown_code"};
+      "peck_past_hole_bottom",  "subprogram_not_found",     "unknown_code",
+      // Added 2026-12-21 (table tool setter, inch control, Haas cycles, offset codes).
+      "wrong_h_table_setter",   "h_register_mistyped",      "setter_height_forgotten", "g21_on_inch_control",
+      "inch_job_entered_as_mm", "bolt_circle_into_clamp",   "circular_pocket_into_jaw", "boring_shift_into_wall",
+      "g83_r_below_top",        "feed_after_m06_without_m03", "g53_z_too_low",         "g10_wrong_work_offset",
+      "g52_local_shift",        "g92_shift"};
   for (const auto& r : required) {
     bool found = false;
     for (const auto& c : m->faults) found = found || c.fault == r;
     if (!found) fail("no fault case for '" + r + "'");
   }
-  CAM_EXPECT(m->clean.size() >= 3);
+  CAM_EXPECT(m->allClean().size() >= 16);
 }
 
 CAM_TEST(HsimFaultSet, EverySetupLoads) {
@@ -70,9 +75,9 @@ CAM_TEST(HsimFaultSet, EverySetupLoads) {
     auto s = loadSetupForCase(&readWorkspaceFile, *m, c);
     if (!s.ok()) fail(c.id + ": " + s.error().message);
   }
-  for (const auto& c : m->clean) {
-    auto s = loadSetup(&readWorkspaceFile, m->machine, c.job);
-    if (!s.ok()) fail(c.id + ": " + s.error().message);
+  for (const CleanCase* c : m->allClean()) {
+    auto s = loadSetupForCase(&readWorkspaceFile, *m, *c);
+    if (!s.ok()) fail(c->id + ": " + s.error().message);
   }
 }
 
@@ -132,13 +137,31 @@ CAM_TEST(HsimFaultSet, PendingFaultsAreListedAndStillFailClosedWhereStated) {
 CAM_TEST(HsimFaultSet, CleanProgramsReportNoIssues) {
   const Manifest* m = manifest();
   CAM_ASSERT(m != nullptr);
-  for (const auto& c : m->clean) {
-    auto setup = loadSetup(&readWorkspaceFile, m->machine, c.job);
+  int verified = 0, pending = 0;
+  for (const CleanCase* cp : m->allClean()) {
+    const CleanCase& c = *cp;
+    auto setup = loadSetupForCase(&readWorkspaceFile, *m, c);
     if (!setup.ok()) { fail(c.id + ": " + setup.error().message); continue; }
     const auto findings = runToday(c.programText, setup.value());
+    if (!c.available()) {
+      // Pending clean case: it cannot be verified today. It never counts as a pass, and where a
+      // `today` is given it must keep failing closed with exactly that issue.
+      ++pending;
+      std::printf("  PENDING  %s %-44s needs %s; today: %s\n", c.id.c_str(), c.title.c_str(),
+                  join(c.missingCards()).c_str(), describe(findings).c_str());
+      if (findings.empty())
+        fail(c.id + ": pending clean case reports no issue today; it must fail closed until " +
+             join(c.missingCards()) + " lands, or move its needs");
+      if (c.today && !matches(findings, *c.today))
+        fail(c.id + ": today's pipeline no longer reports " + c.today->kind + " at line " +
+             std::to_string(c.today->line) + " (got: " + describe(findings) + ")");
+      continue;
+    }
+    ++verified;
     std::printf("  CLEAN    %s %-44s %s\n", c.id.c_str(), c.title.c_str(), describe(findings).c_str());
     if (!findings.empty()) fail(c.id + " (" + c.title + ") is clean but reported: " + describe(findings));
   }
+  std::printf("  clean cases: %d verified with no issues, %d pending (cannot verify today)\n", verified, pending);
 }
 
 CAM_TEST(HsimFaultSet, ResultsAreDeterministic) {
@@ -150,6 +173,31 @@ CAM_TEST(HsimFaultSet, ResultsAreDeterministic) {
     if (!(runToday(c.programText, setup.value()) == runToday(c.programText, setup.value())))
       fail(c.id + ": findings differ between two runs");
   }
+  for (const CleanCase* cp : m->allClean()) {
+    const CleanCase& c = *cp;
+    auto setup = loadSetupForCase(&readWorkspaceFile, *m, c);
+    if (!setup.ok()) continue;
+    if (!(runToday(c.programText, setup.value()) == runToday(c.programText, setup.value())))
+      fail(c.id + ": findings differ between two runs");
+  }
+}
+
+CAM_TEST(HsimFaultSet, InterpreterRefusalsMapByKind) {
+  using K = sim::RefusalKind;
+  CAM_EXPECT(interpRefusalKind(K::kSubprogramNotFound, "") == "subprogram_not_found");
+  CAM_EXPECT(interpRefusalKind(K::kArcPlaneWords, "") == "arc_plane_words");
+  CAM_EXPECT(interpRefusalKind(K::kUnitsMismatch, "") == "units_mismatch");
+  CAM_EXPECT(interpRefusalKind(K::kNotEnabled, "line 3: G53 machine-coordinate move") == "cannot_verify");
+  CAM_EXPECT(interpRefusalKind(K::kNeedsMachineSetting, "") == "cannot_verify");
+  CAM_EXPECT(interpRefusalKind(K::kUnknownPosition, "") == "cannot_verify");
+  CAM_EXPECT(interpRefusalKind(K::kCannotVerify, "line 13: G43 without an H word (cannot verify)") ==
+             "missing_length_offset");
+  CAM_EXPECT(interpRefusalKind(K::kCannotVerify, "line 2: G04 with axis words") == "cannot_verify");
+  CAM_EXPECT(interpRefusalKind(K::kControlAlarm, "") == "program_error");
+  CAM_EXPECT(interpRefusalKind(K::kUnsupportedCode, "") == "program_error");
+  CAM_EXPECT(interpRefusalKind(K::kCutterComp, "") == "program_error");
+  // Message text alone never decides the kind: a units message under another kind is not units_mismatch.
+  CAM_EXPECT(interpRefusalKind(K::kControlAlarm, "G20 (inch) on a control set up in mm") == "program_error");
 }
 
 CAM_TEST(HsimFaultSet, OverridesEditTheParsedJobAndAliasesAreTodayKinds) {

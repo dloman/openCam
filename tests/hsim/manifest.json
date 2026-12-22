@@ -63,8 +63,8 @@
       "id": "F09", "fault": "g43_without_h", "title": "G43 without H",
       "program": "faults/f09_g43_without_h.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "missing_length_offset", "line": 13, "lineText": "G43 Z25."},
-      "detectedBy": "V6", "needs": ["V6", "V7"],
-      "notes": "What the control does with G43 and no H must come from the machine profile (alarm, H0, or the last H)."
+      "detectedBy": "V6", "needs": ["V6.length_comp"],
+      "notes": "The interpreter refuses G43 without an H word on its line (RefusalKind kCannotVerify); the runner reports that refusal as missing_length_offset (interpRefusalKind in fault_set.h, the one message match left until V6 gives it its own RefusalKind). What the control itself does with G43 and no H (alarm, H0, or the last H) is still to be confirmed on the shop's control."
     },
     {
       "id": "F10", "fault": "wrong_d_on_comp", "title": "Wrong D on cutter compensation",
@@ -142,6 +142,114 @@
       "program": "faults/f20_unknown_code.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "program_error", "line": 11, "lineText": "G05.1", "messageContains": "unsupported G code"},
       "detectedBy": "V1", "needs": ["V1"]
+    },
+    {
+      "id": "F21", "fault": "wrong_h_table_setter", "title": "Wrong H with a table tool setter",
+      "program": "faults/f21_wrong_h_table_setter.nc", "job": "tests/hsim/jobs/vise_setter.job.json",
+      "expect": {"kind": "tool_length_mismatch", "line": 13, "lineText": "G43 H02 Z25.", "messageContains": "5 mm below"},
+      "detectedBy": "V7", "needs": ["V7"],
+      "notes": "Unverified test data. H02 minus the setter top Z (-210 - -300 = 90) is not T1's 95 mm gauge length, so the real tip runs 5 mm below the programmed one. length_offset_not_tool (shop rule H = T) is reported on the same line too; the case pins the length check. V4 must later also show the resulting contact."
+    },
+    {
+      "id": "F22", "fault": "h_register_mistyped", "title": "H register mistyped (table tool setter)",
+      "program": "faults/f22_h_register_mistyped.nc", "job": "tests/hsim/jobs/vise_setter.job.json",
+      "overrides": {"lengthOffsets": {"1": -215.0}},
+      "expect": {"kind": "tool_length_mismatch", "line": 13, "lineText": "G43 H01 Z25.", "messageContains": "10 mm below"},
+      "detectedBy": "V7", "needs": ["V7"],
+      "notes": "Unverified test data. The program and the shop rule are fine; only the H01 value is wrong (-215 typed for the setter reading -205). Nothing but the tool length check can see this before the tool hits the part (V4: the Z5. rapid would end 5 mm inside it)."
+    },
+    {
+      "id": "F23", "fault": "setter_height_forgotten", "title": "Tool setter height forgotten in the job",
+      "program": "faults/f23_setter_height_forgotten.nc", "job": "tests/hsim/jobs/vise_setter_s_forgotten.job.json",
+      "expect": {"kind": "tool_length_mismatch", "line": 13, "lineText": "G43 H01 Z25.", "messageContains": "300 mm below"},
+      "detectedBy": "V7", "needs": ["V7"],
+      "notes": "Unverified test data. setter_top_z is 0 instead of -300, so every H (a setter reading) disagrees with its tool by 300 mm: tool_length_mismatch on both G43 lines (13 for H01, 23 for H02). The case pins the first; the runner output shows both."
+    },
+    {
+      "id": "F24", "fault": "g21_on_inch_control", "title": "G21 program on an inch control",
+      "program": "faults/f24_g21_on_inch_control.nc", "job": "tests/hsim/jobs/vise_inch.job.json",
+      "machine": "tests/hsim/machines/test_vmc_inch.machine.json",
+      "expect": {"kind": "units_mismatch", "line": 9, "lineText": "G21"},
+      "detectedBy": "V6", "needs": ["V6.units", "V7"],
+      "notes": "Unverified test data. The shop's control is in inch (Setting 9); the interpreter refuses G21 there (RefusalKind kUnitsMismatch) because the control would read its offsets in inch and the program in mm."
+    },
+    {
+      "id": "F25", "fault": "inch_job_entered_as_mm", "title": "Inch job file with mm numbers",
+      "program": "faults/f25_inch_job_entered_as_mm.nc", "job": "tests/hsim/jobs/vise_inch_entered_as_mm.job.json",
+      "machine": "tests/hsim/machines/test_vmc_inch.machine.json",
+      "expect": {"kind": "work_offset_outside_travel", "line": 12, "lineText": "G00 G90 G54 X1.", "messageContains": "outside X travel"},
+      "detectedBy": "V7", "needs": ["V7"],
+      "notes": "Unverified test data. The reader scales every number by 25.4, so G54 X-350 becomes -8890 mm, far outside X travel. Tool lengths scale with their H values, so the tool length check alone would not notice; the work offset travel check does. A file with longer tools would already be refused by the reader (H over 2000 mm), which is not a case here because the runner needs every setup to load."
+    },
+    {
+      "id": "F26", "fault": "bolt_circle_into_clamp", "title": "G70 bolt-hole circle into a clamp",
+      "program": "faults/f26_bolt_circle_into_clamp.nc", "job": "fixtures/hsim/jobs/clamps_plate.job.json",
+      "expect": {"kind": "fixture_contact", "line": 15, "lineText": "G70 I30. J180. L3", "bodies": ["tool", "left clamp"]},
+      "detectedBy": "V4", "needs": ["V4", "V7"],
+      "notes": "Unverified test data. The interpreter expands G70 (motions carry the G70 line and patternCode 70); nothing before V4 checks fixtures, so it passes silently today."
+    },
+    {
+      "id": "F27", "fault": "circular_pocket_into_jaw", "title": "G13 circular pocket into a vise jaw",
+      "program": "faults/f27_circular_pocket_into_jaw.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+      "expect": {"kind": "fixture_contact", "line": 14, "lineText": "G13 Z-8. I12.", "bodies": ["tool", "fixed jaw"]},
+      "detectedBy": "V4", "needs": ["V4", "V7.circular_pocket_path"],
+      "today": {"kind": "cannot_verify", "line": 14, "lineText": "G13 Z-8. I12.", "messageContains": "circularPocketPath"},
+      "notes": "Unverified test data. Today the interpreter refuses G12/G13 (RefusalKind kNeedsMachineSetting) because the machine file has no key for the G12/G13 lead-in path; the machinist must confirm the path first."
+    },
+    {
+      "id": "F28", "fault": "boring_shift_into_wall", "title": "G76 shift into the bore wall",
+      "program": "faults/f28_g76_shift_into_wall.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+      "expect": {"kind": "rapid_into_stock", "line": 14, "lineText": "G98 G76 Z-10. R2. Q5."},
+      "detectedBy": "V3", "needs": ["V3", "V7.boring_shift"],
+      "today": {"kind": "cannot_verify", "line": 14, "lineText": "G98 G76 Z-10. R2. Q5.", "messageContains": "Setting 27"},
+      "notes": "Unverified test data. Today the interpreter refuses G76 (kNeedsMachineSetting) because the machine file has no Setting 27 key. With it, the shifted rapid out of the bore removes material, which V3 already reports. With a round cutter any shift gouges, so the clean counterpart C10 also needs V4 to model the boring bar's one-sided insert."
+    },
+    {
+      "id": "F29", "fault": "g83_r_below_top", "title": "G83 R plane below the top (Setting 52)",
+      "program": "faults/f29_g83_r_below_top_setting52.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+      "machine": "tests/hsim/machines/test_vmc_setting52.machine.json",
+      "expect": {"kind": "rapid_into_stock", "line": 15, "lineText": "G98 G83 Z-15. R-1."},
+      "detectedBy": "V3", "needs": ["V3", "V7"],
+      "notes": "Unverified test data. Runs on the machine variant with Setting 52 = 0.12954 mm (the shop's value), which the V7 profile passes to InterpOptions::peckRetractAboveR."
+    },
+    {
+      "id": "F30", "fault": "feed_after_m06_without_m03", "title": "Feed after a tool change without M03",
+      "program": "faults/f30_feed_after_m06_no_m03.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+      "expect": {"kind": "spindle_off_feed", "line": 25, "lineText": "G01 Z-2. F200."},
+      "detectedBy": "V4", "needs": ["V4"],
+      "notes": "Unverified test data. M06 stops the spindle (V6 models it: Motion::spindleOn is false after M06 until M03). No check reads it yet, so it passes silently today, like F12."
+    },
+    {
+      "id": "F31", "fault": "g53_z_too_low", "title": "G53 Z retract typed too low",
+      "program": "faults/f31_g53_z_too_low.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+      "expect": {"kind": "rapid_into_stock", "line": 19, "lineText": "G53 G49 Z-320."},
+      "detectedBy": "V4", "needs": ["V4"],
+      "today": {"kind": "cannot_verify", "line": 19, "lineText": "G53 G49 Z-320.", "messageContains": "G53"},
+      "notes": "Unverified test data. The interpreter records G53 moves in machine coordinates but refuses them (kNotEnabled) until a consumer places them; V4 with machine coordinates will, and must then see the tip end 15 mm inside the part."
+    },
+    {
+      "id": "F32", "fault": "g10_wrong_work_offset", "title": "G10 writes a wrong G54 Z",
+      "program": "faults/f32_g10_sets_wrong_g54.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+      "expect": {"kind": "rapid_into_stock", "line": 15, "lineText": "Z2."},
+      "detectedBy": "V4", "needs": ["V4", "V7.offset_changes"],
+      "today": {"kind": "cannot_verify", "line": 10, "lineText": "G10 L2 P1", "messageContains": "G10"},
+      "notes": "Unverified test data. Today the V7 scan reports G10 as program_scan and the interpreter refuses it (kNotEnabled), both on line 10. Final: V4 applies InterpResult::offsetChanges and the Z2. rapid ends 18 mm inside the part."
+    },
+    {
+      "id": "F33", "fault": "g52_local_shift", "title": "G52 local shift left in Z",
+      "program": "faults/f33_g52_z_shift.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+      "expect": {"kind": "rapid_into_stock", "line": 15, "lineText": "Z2."},
+      "detectedBy": "V4", "needs": ["V4", "V7.offset_changes"],
+      "today": {"kind": "cannot_verify", "line": 13, "lineText": "G52 X0. Y0. Z-20.", "messageContains": "G52"},
+      "notes": "Unverified test data. Today the interpreter refuses G52 (kNotEnabled; Setting 33 is not in the machine file either). Final: V4 applies Motion::localShift."
+    },
+    {
+      "id": "F34", "fault": "g92_shift", "title": "G92 shifts Z",
+      "program": "faults/f34_g92_z_shift.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+      "expect": {"kind": "rapid_into_stock", "line": 15, "lineText": "Z2."},
+      "detectedBy": "V4", "needs": ["V4", "V7.offset_changes"],
+      "today": {"kind": "cannot_verify", "line": 13, "lineText": "G92 Z45.", "messageContains": "G92"},
+      "notes": "Unverified test data. Today the interpreter refuses G92 (kNotEnabled; Setting 33 is not in the machine file either). Final: V4 applies the G92 shift."
     }
   ],
   "clean": [
@@ -149,6 +257,37 @@
     {"id": "C02", "title": "Spot and peck drill, G99/G98", "program": "clean/c02_spot_and_peck_drill.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json"},
     {"id": "C03", "title": "Helical entry and circular pocket", "program": "clean/c03_helix_circular_pocket.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json"},
     {"id": "C04", "title": "G82 dwell, G04, G73 chip break", "program": "clean/c04_chip_break_and_dwell.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json"},
-    {"id": "C05", "title": "Slots between strap clamps", "program": "clean/c05_slots_between_clamps.nc", "job": "fixtures/hsim/jobs/clamps_plate.job.json"}
+    {"id": "C05", "title": "Slots between strap clamps", "program": "clean/c05_slots_between_clamps.nc", "job": "fixtures/hsim/jobs/clamps_plate.job.json"},
+    {"id": "C06", "title": "Table tool setter, two tools", "program": "clean/c06_table_setter_two_tools.nc", "job": "tests/hsim/jobs/vise_setter.job.json"},
+    {"id": "C07", "title": "Inch program on an inch control", "program": "clean/c07_inch_program_inch_control.nc", "job": "tests/hsim/jobs/vise_inch.job.json",
+     "machine": "tests/hsim/machines/test_vmc_inch.machine.json"},
+    {"id": "C08", "title": "G70 bolt-hole circle between clamps", "program": "clean/c08_bolt_circle_between_clamps.nc", "job": "fixtures/hsim/jobs/clamps_plate.job.json"},
+    {"id": "C09", "title": "G13 circular pocket, centred", "program": "clean/c09_circular_pocket_centred.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+     "needs": ["V7.circular_pocket_path"],
+     "today": {"kind": "cannot_verify", "line": 13, "lineText": "G13 Z-5. I15.", "messageContains": "circularPocketPath"},
+     "notes": "Cannot verify today: G12/G13 need the lead-in path from the machine profile (no key yet)."},
+    {"id": "C10", "title": "G76 fine bore", "program": "clean/c10_g76_fine_bore.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+     "needs": ["V4", "V7.boring_shift"],
+     "today": {"kind": "cannot_verify", "line": 12, "lineText": "G98 G76 Z-10. R2. Q0.5", "messageContains": "Setting 27"},
+     "notes": "Cannot verify today: no Setting 27 key in the machine file. Also needs V4 to model the boring bar's insert on one side: with a round cutter the 0.5 mm shift would show as a false gouge."},
+    {"id": "C11", "title": "G83 peck drill with Setting 52", "program": "clean/c11_g83_setting52.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+     "machine": "tests/hsim/machines/test_vmc_setting52.machine.json"},
+    {"id": "C12", "title": "Tool change, spindle restarted", "program": "clean/c12_tool_change_restarts_spindle.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json"},
+    {"id": "C13", "title": "G53 Z retract", "program": "clean/c13_g53_z_retract.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+     "needs": ["V4"],
+     "today": {"kind": "cannot_verify", "line": 16, "lineText": "G53 G49 Z0.", "messageContains": "G53"},
+     "notes": "Cannot verify today: G53 moves are refused until V4 places machine-coordinate moves."},
+    {"id": "C14", "title": "G10 writes the job's own G54", "program": "clean/c14_g10_sets_g54.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+     "needs": ["V4", "V7.offset_changes"],
+     "today": {"kind": "cannot_verify", "line": 9, "lineText": "G10 L2 P1", "messageContains": "G10"},
+     "notes": "Cannot verify today: G10 is refused by the interpreter and the V7 scan until V4 applies offset changes."},
+    {"id": "C15", "title": "G52 repeats a slot", "program": "clean/c15_g52_repeat_slot.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+     "needs": ["V4", "V7.offset_changes"],
+     "today": {"kind": "cannot_verify", "line": 16, "lineText": "G52 X0. Y30.", "messageContains": "G52"},
+     "notes": "Cannot verify today: G52 is refused until V4 applies local shifts and the machine file gives Setting 33."},
+    {"id": "C16", "title": "G92 sets the XY origin at the tool", "program": "clean/c16_g92_xy_origin.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
+     "needs": ["V4", "V7.offset_changes"],
+     "today": {"kind": "cannot_verify", "line": 13, "lineText": "G92 X0. Y0.", "messageContains": "G92"},
+     "notes": "Cannot verify today: G92 is refused until V4 applies the shift and the machine file gives Setting 33."}
   ]
 }

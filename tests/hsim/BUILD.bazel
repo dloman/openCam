@@ -8,6 +8,8 @@ filegroup(
     srcs = ["manifest.json"] + glob([
         "faults/*.nc",
         "clean/*.nc",
+        "jobs/*.json",
+        "machines/*.json",
     ]),
 )
 

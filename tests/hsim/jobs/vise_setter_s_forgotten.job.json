@@ -1,0 +1,31 @@
+{
+  "schema": "hsim.job/2",
+  "units": "mm",
+  "description": "Fault setup (tests/hsim F23): vise_setter.job.json with the setter height forgotten (setter_top_z left at 0 instead of -300). The H values are still setter readings, so every H minus S disagrees with its tool's gauge length by 300 mm. Test data, not measurements of the shop's machine.",
+  "machine_id": "test-vmc-synthetic",
+  "work_offsets": {"G54": [-350.0, -200.0, -100.0]},
+  "length_offsets": {"1": {"geometry": -205.0, "wear": 0.0}, "2": {"geometry": -210.0, "wear": 0.0}},
+  "diameter_offsets": {"1": {"geometry": 10.0, "wear": 0.0}, "2": {"geometry": 10.0, "wear": 0.0}},
+  "tool_library": {
+    "schema": "cam.tools/1",
+    "units": "mm",
+    "tools": [
+      {"id": "t1", "number": 1, "length_offset": 1, "diameter_offset": 1, "description": "10 mm 3FL flat end mill", "cutter": {"shape": "flat", "diameter": 10.0, "flute_length": 22.0, "shank_diameter": 10.0, "overall_length": 75.0}, "holder": {"name": "CT40 ER32 collet chuck", "profile": [[22.0, 0.0], [31.75, 15.0], [31.75, 35.0], [20.0, 60.0]]}, "stick_out": 35.0, "gauge_length": 95.0},
+      {"id": "t2", "number": 2, "length_offset": 2, "diameter_offset": 2, "description": "10 mm 90 deg spot drill", "cutter": {"shape": "spot_drill", "diameter": 10.0, "tip_angle_deg": 90.0, "flute_length": 15.0, "shank_diameter": 10.0, "overall_length": 70.0}, "holder": {"name": "CT40 ER32 collet chuck", "profile": [[22.0, 0.0], [31.75, 15.0], [31.75, 35.0], [20.0, 60.0]]}, "stick_out": 30.0, "gauge_length": 90.0}
+    ]
+  },
+  "setup_wcs": "G54",
+  "stock": {"min": [0.0, 0.0, -20.0], "max": [100.0, 60.0, 0.0]},
+  "fixtures": [
+    {"name": "fixed jaw", "kind": "vise_jaw", "do_not_cut": true, "shape": "box", "min": [-30.0, -20.0, -100.0], "max": [130.0, 0.0, -5.0]},
+    {"name": "moving jaw", "kind": "vise_jaw", "do_not_cut": true, "shape": "box", "min": [-30.0, 60.0, -100.0], "max": [130.0, 80.0, -5.0]},
+    {"name": "front parallel", "kind": "parallel", "do_not_cut": true, "shape": "box", "min": [-10.0, 2.0, -30.0], "max": [110.0, 8.0, -20.0]},
+    {"name": "back parallel", "kind": "parallel", "do_not_cut": true, "shape": "box", "min": [-10.0, 52.0, -30.0], "max": [110.0, 58.0, -20.0]},
+    {"name": "vise base", "kind": "vise_body", "do_not_cut": true, "shape": "box", "min": [-30.0, 0.0, -100.0], "max": [130.0, 60.0, -30.0]},
+    {"name": "table", "kind": "table", "do_not_cut": true, "shape": "box", "min": [-300.0, -150.0, -140.0], "max": [400.0, 210.0, -100.0]}
+  ],
+  "subprograms": [],
+  "tool_length_reference": {"kind": "table_setter", "setter_top_z": 0.0},
+  "length_check_tolerance": 0.05,
+  "placeholders": []
+}

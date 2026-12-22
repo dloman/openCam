@@ -140,16 +140,35 @@ Status cards(const Json& o, FaultCase& c, const std::string& where) {
   return Status::Ok();
 }
 
-}  // namespace
+Result<std::vector<std::string>> needsList(const Json& o, const std::string& where, bool required) {
+  std::vector<std::string> out;
+  const Json* needs = o.find("needs");
+  if (!needs) {
+    if (required) return bad(where, "missing 'needs'");
+    return out;
+  }
+  if (!needs->isArray() || needs->elements.empty()) return bad(where, "'needs' must be a non-empty array");
+  for (const Json& n : needs->elements) {
+    if (!n.isString() || !(contains(kKnownCards, n.string) || contains(kKnownCardParts, n.string)))
+      return bad(where, "unknown card in 'needs'");
+    out.push_back(n.string);
+  }
+  return out;
+}
 
-bool FaultCase::available() const { return missingCards().empty(); }
-
-std::vector<std::string> FaultCase::missingCards() const {
+std::vector<std::string> missing(const std::vector<std::string>& needs) {
   std::vector<std::string> out;
   for (const auto& n : needs)
     if (!contains(kAvailableCards, n)) out.push_back(n);
   return out;
 }
+
+}  // namespace
+
+bool FaultCase::available() const { return missingCards().empty(); }
+std::vector<std::string> FaultCase::missingCards() const { return missing(needs); }
+bool CleanCase::available() const { return missingCards().empty(); }
+std::vector<std::string> CleanCase::missingCards() const { return missing(needs); }
 
 Result<Manifest> loadManifest(const FileReader& readFile) {
   const std::string text = readFile(std::string(kBase) + "manifest.json");
@@ -176,14 +195,15 @@ Result<Manifest> loadManifest(const FileReader& readFile) {
     c.id = id.value();
     const std::string where = "manifest " + c.id;
     if (!ids.insert(c.id).second) return bad(where, "duplicate id");
-    if (auto st = onlyKeys(f, {"id", "fault", "title", "program", "job", "overrides", "expect", "detectedBy", "needs",
-                               "today", "notes"}, where);
+    if (auto st = onlyKeys(f, {"id", "fault", "title", "program", "job", "machine", "overrides", "expect", "detectedBy",
+                               "needs", "today", "notes"}, where);
         !st.ok())
       return st.error();
     auto fault = str(f, "fault", where), title = str(f, "title", where), prog = str(f, "program", where),
-         job = str(f, "job", where), notes = str(f, "notes", where, false);
-    for (auto* r : {&fault, &title, &prog, &job, &notes})
+         job = str(f, "job", where), notes = str(f, "notes", where, false), mach = str(f, "machine", where, false);
+    for (auto* r : {&fault, &title, &prog, &job, &notes, &mach})
       if (!r->ok()) return r->error();
+    c.machine = mach.value();
     c.fault = fault.value();
     c.title = title.value();
     c.program = prog.value();
@@ -214,6 +234,7 @@ Result<Manifest> loadManifest(const FileReader& readFile) {
     m.faults.push_back(std::move(c));
   }
 
+  std::vector<std::pair<bool, std::size_t>> order;  // manifest order: (in m.clean, index)
   const Json* clean = root.find("clean");
   if (!clean || !clean->isArray()) return bad("manifest", "missing 'clean'");
   for (const Json& f : clean->elements) {
@@ -223,18 +244,44 @@ Result<Manifest> loadManifest(const FileReader& readFile) {
     c.id = id.value();
     const std::string where = "manifest " + c.id;
     if (!ids.insert(c.id).second) return bad(where, "duplicate id");
-    if (auto st = onlyKeys(f, {"id", "title", "program", "job"}, where); !st.ok()) return st.error();
-    auto title = str(f, "title", where), prog = str(f, "program", where), job = str(f, "job", where);
-    for (auto* r : {&title, &prog, &job})
+    if (auto st = onlyKeys(f, {"id", "title", "program", "job", "machine", "needs", "today", "notes"}, where); !st.ok())
+      return st.error();
+    auto title = str(f, "title", where), prog = str(f, "program", where), job = str(f, "job", where),
+         mach = str(f, "machine", where, false), notes = str(f, "notes", where, false);
+    for (auto* r : {&title, &prog, &job, &mach, &notes})
       if (!r->ok()) return r->error();
     c.title = title.value();
     c.program = prog.value();
     c.job = job.value();
+    c.machine = mach.value();
+    c.notes = notes.value();
     c.programText = readFile(kBase + c.program);
     if (c.programText.empty()) return bad(where, "cannot read program " + c.program);
-    m.clean.push_back(std::move(c));
+    auto needs = needsList(f, where, false);
+    if (!needs.ok()) return needs.error();
+    c.needs = needs.value();
+    if (const Json* t = f.find("today")) {
+      if (c.available()) return bad(where, "'today' is only for pending clean cases (with 'needs' not yet available)");
+      auto te = expectation(*t, where + ".today", c.programText, true);
+      if (!te.ok()) return te.error();
+      if (!contains(kTodayKinds, te.value().kind)) return bad(where, "'today' must use a kind today's pipeline reports");
+      c.today = te.value();
+    }
+    if (!c.available() && c.notes.empty()) return bad(where, "a pending clean case must say why in 'notes'");
+    // Verifiable today on the manifest's machine -> m.clean (the contract existing consumers use).
+    const bool main = c.machine.empty() && c.available();
+    std::vector<CleanCase>& into = main ? m.clean : m.cleanOther;
+    order.push_back({main, into.size()});
+    into.push_back(std::move(c));
   }
+  m.cleanOrder_ = std::move(order);
   return m;
+}
+
+std::vector<const CleanCase*> Manifest::allClean() const {
+  std::vector<const CleanCase*> out;
+  for (const auto& [main, i] : cleanOrder_) out.push_back(main ? &clean[i] : &cleanOther[i]);
+  return out;
 }
 
 Result<su::Setup> loadSetup(const FileReader& readFile, const std::string& machinePath, const std::string& jobPath) {
@@ -249,8 +296,12 @@ Result<su::Setup> loadSetup(const FileReader& readFile, const std::string& machi
   return su::Setup{std::move(machine).value(), std::move(job).value()};
 }
 
+Result<su::Setup> loadSetupForCase(const FileReader& readFile, const Manifest& m, const CleanCase& c) {
+  return loadSetup(readFile, c.machine.empty() ? m.machine : c.machine, c.job);
+}
+
 Result<su::Setup> loadSetupForCase(const FileReader& readFile, const Manifest& m, const FaultCase& c) {
-  auto s = loadSetup(readFile, m.machine, c.job);
+  auto s = loadSetup(readFile, c.machine.empty() ? m.machine : c.machine, c.job);
   if (!s.ok()) return s.error();
   su::Setup out = std::move(s).value();
   const std::string where = "manifest " + c.id + ".overrides";
@@ -307,22 +358,11 @@ std::vector<Finding> runToday(std::string_view program, const su::Setup& setup) 
     return finish();
   }
   const sim::InterpOptions& options = inputs.value().options;
-  auto interp = sim::interpret(program, options);
+  sim::InterpFailure failure;
+  auto interp = sim::interpret(program, options, &failure);
   if (!interp.ok()) {
     const std::string& msg = interp.error().message;
-    // The interpreter's message for an M98 whose program the job does not supply (V6).
-    const bool notSupplied = msg.find(": M98: program O") != std::string::npos &&
-                             msg.find(" was not supplied with the job") != std::string::npos;
-    // The interpreter's refusals for a centre word outside the arc plane and for G20 on an mm
-    // control or G21 on an inch control (V6, fail closed).
-    const bool planeWords = msg.find(" is not a centre word for an arc in G1") != std::string::npos;
-    const bool units = msg.find("G20 (inch) on a control set up in mm") != std::string::npos ||
-                       msg.find("G21 (mm) on a control set up in inch") != std::string::npos;
-    const char* kind = notSupplied ? "subprogram_not_found"
-                       : planeWords ? "arc_plane_words"
-                       : units      ? "units_mismatch"
-                                    : "program_error";
-    out.push_back({kind, lineOf(msg), msg});
+    out.push_back({interpRefusalKind(failure.kind, msg), lineOf(msg), msg});
     return finish();
   }
   stock::HeightMapStock stockModel(kStockResolution);
@@ -353,6 +393,34 @@ std::vector<Finding> runToday(std::string_view program, const su::Setup& setup) 
     out.push_back({kind, i.line, i.message});
   }
   return finish();
+}
+
+std::string interpRefusalKind(sim::RefusalKind kind, const std::string& message) {
+  using K = sim::RefusalKind;
+  switch (kind) {
+    case K::kSubprogramNotFound: return "subprogram_not_found";
+    case K::kArcPlaneWords: return "arc_plane_words";
+    case K::kUnitsMismatch: return "units_mismatch";
+    case K::kCannotVerify:
+      // The only text match left (no RefusalKind for it yet): G43 with no H word is the
+      // missing_length_offset fault (F09).
+      if (message.find("G43 without an H word") != std::string::npos) return "missing_length_offset";
+      return "cannot_verify";
+    case K::kNeedsMachineSetting:
+    case K::kNotEnabled:
+    case K::kUnknownPosition: return "cannot_verify";
+    case K::kNone:
+    case K::kSyntax:
+    case K::kUnsupportedWord:
+    case K::kUnsupportedCode:
+    case K::kUnusedWord:
+    case K::kControlAlarm:
+    case K::kArcGeometry:
+    case K::kCutterComp:
+    case K::kSubprogramFlow:
+    case K::kRunawayProgram: return "program_error";
+  }
+  return "program_error";
 }
 
 bool matches(const std::vector<Finding>& findings, const Expectation& e) {

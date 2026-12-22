@@ -15,10 +15,9 @@
 // - runToday() reports what today's pipeline says, as findings sorted by line then kind:
 //     <V7 kind>       a pre-run issue (issueKindName(), e.g. "unknown_tool",
 //                     "diameter_offset_not_tool"); line 0 for setup issues
-//     program_error   the interpreter stopped at a line (an alarm or an unsupported code)
-//     subprogram_not_found  the interpreter stopped at an M98 whose program the job does not supply
-//     arc_plane_words the interpreter stopped at an arc with a centre word outside its plane
-//     units_mismatch  the interpreter stopped at G20 on a control set up in mm
+//     <interpreter>   the interpreter stopped at a line; the kind comes from its RefusalKind
+//                     (interpRefusalKind() below), never from the message text, except the one
+//                     refinement listed there
 //     cannot_verify   the check stopped (for example the height map cannot sweep the motion),
 //                     a motion could not be simulated, or the simulation inputs could not be built
 //     rapid_into_stock, holder_contact, unknown_tool   issues from checkPostedProgram
@@ -29,8 +28,10 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "engine/sim/interp/gcode_interpreter.h"
 #include "engine/sim/setup/prerun_check.h"
 #include "engine/types/result.h"
 #include "tests/hsim/hsim_json.h"
@@ -40,10 +41,17 @@ namespace cam::hsim {
 // What `needs` may name: a card ("V4"), or a part of a card that has landed before the whole card
 // ("V6.subprograms": M97/M98/M99 in the interpreter). Update when a card or a part lands.
 inline const std::vector<std::string> kAvailableCards = {"V1", "V3", "V7", "V6.subprograms", "V6.plane_words",
-                                                         "V6.units"};
-// Every card a case may name, and the card parts.
+                                                         "V6.units", "V6.length_comp"};
+// Every card a case may name, and the card parts. Parts not yet available:
+//   V7.boring_shift          machine profile key for Haas Setting 27 -> InterpOptions::boringShift (G76/G77)
+//   V7.circular_pocket_path  machine profile key for the G12/G13 path -> InterpOptions::circularPocketPath
+//   V7.offset_changes        machine profile key for Setting 33 -> InterpOptions::coordinateSystem, and
+//                            allowOffsetChanges set once V4 applies G10/G52/G92 (pre-run scan reads G10)
 inline const std::vector<std::string> kKnownCards = {"V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "A4"};
-inline const std::vector<std::string> kKnownCardParts = {"V6.subprograms", "V6.plane_words", "V6.units"};
+inline const std::vector<std::string> kKnownCardParts = {"V6.subprograms",    "V6.plane_words",
+                                                         "V6.units",          "V6.length_comp",
+                                                         "V7.boring_shift",   "V7.circular_pocket_path",
+                                                         "V7.offset_changes"};
 
 // Issue kinds today's pipeline can report (see runToday).
 inline const std::vector<std::string> kTodayKinds = {
@@ -77,7 +85,7 @@ struct Expectation {
 };
 
 struct FaultCase {
-  std::string id, fault, title, program, job, detectedBy, notes;
+  std::string id, fault, title, program, job, machine, detectedBy, notes;  // machine: "" = manifest's
   std::vector<std::string> needs;
   Expectation expect;
   std::optional<Expectation> today;  // what today's pipeline must still report (fail closed)
@@ -88,14 +96,28 @@ struct FaultCase {
 };
 
 struct CleanCase {
-  std::string id, title, program, job;
+  std::string id, title, program, job, machine, notes;
+  std::vector<std::string> needs;    // empty: verifiable today
+  std::optional<Expectation> today;  // pending clean case: what today's pipeline must still report
   std::string programText;
+  bool available() const;
+  std::vector<std::string> missingCards() const;
 };
 
 struct Manifest {
-  std::string machine;               // workspace path of the machine file every case uses
+  std::string machine;               // workspace path of the default machine file; a case's own
+                                     // `machine` (FaultCase/CleanCase::machine) replaces it
   std::vector<FaultCase> faults;
+  // The manifest's one "clean" array, split at load so existing consumers keep their contract:
+  //   clean       verifiable today on the manifest's machine (no `machine`, no pending `needs`);
+  //               every consumer may run these with loadSetup(m.machine, c.job)
+  //   cleanOther  cases with their own machine file or with `needs` not yet available; run them
+  //               with loadSetupForCase and honour available()
+  // allClean() gives both, in manifest order.
   std::vector<CleanCase> clean;
+  std::vector<CleanCase> cleanOther;
+  std::vector<const CleanCase*> allClean() const;
+  std::vector<std::pair<bool, std::size_t>> cleanOrder_;  // set by loadManifest: (in clean, index)
 };
 
 struct Finding {
@@ -118,6 +140,18 @@ Result<sim::setup::Setup> loadSetup(const FileReader& readFile, const std::strin
 // and lengthOffsets / diameterOffsets (register -> geometry value; wear is kept). Only values the
 // job already defines may be overridden.
 Result<sim::setup::Setup> loadSetupForCase(const FileReader& readFile, const Manifest& m, const FaultCase& c);
+Result<sim::setup::Setup> loadSetupForCase(const FileReader& readFile, const Manifest& m, const CleanCase& c);
+
+// The manifest kind for an interpreter refusal. By RefusalKind:
+//   kSubprogramNotFound -> subprogram_not_found, kArcPlaneWords -> arc_plane_words,
+//   kUnitsMismatch -> units_mismatch;
+//   kNeedsMachineSetting, kNotEnabled, kCannotVerify, kUnknownPosition -> cannot_verify (modelled
+//     or recorded, but not checkable with today's inputs);
+//   every other kind (alarm, syntax, unsupported code or word, unused word, arc geometry, cutter
+//     comp, subprogram flow, runaway) -> program_error.
+// One refinement, because the interpreter has no dedicated kind for it yet: kCannotVerify for
+// "G43 without an H word" -> missing_length_offset (F09). Remove when V6 adds a RefusalKind.
+std::string interpRefusalKind(sim::RefusalKind kind, const std::string& message);
 
 // Runs today's pipeline (V7 pre-run, V1/V6 interpreter, V3 over the V2 height map).
 std::vector<Finding> runToday(std::string_view program, const sim::setup::Setup& setup);
