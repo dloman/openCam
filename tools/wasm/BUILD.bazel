@@ -24,8 +24,8 @@ cc_binary(
         "-sSTACK_SIZE=1048576",
         "-sFILESYSTEM=0",
         "-sINCOMING_MODULE_JS_API=wasmBinary",
-        "-sEXPORTED_FUNCTIONS=_hsim_run,_hsim_api_version,_hsim_release,_malloc,_free",
-        "-sEXPORTED_RUNTIME_METHODS=stringToNewUTF8,UTF8ToString,setValue",
+        "-sEXPORTED_FUNCTIONS=_hsim_run,_hsim_api_version,_hsim_result_data,_hsim_result_data_size,_hsim_release,_malloc,_free",
+        "-sEXPORTED_RUNTIME_METHODS=stringToNewUTF8,UTF8ToString,setValue,HEAPU8",
     ],
     tags = ["wasm"],
     target_compatible_with = ["@platforms//cpu:wasm32"],
@@ -47,6 +47,8 @@ hsim_site(
     name = "hsim_site",
     files = {
         "//app/web:site_files": "",
+        "//app/web:licenses": "licenses",
+        "//app/web:examples": "examples",
         "//fixtures/hsim:files": "examples",
         ":hsim_wasm": "engine",
         "//app/adapters/three:three_renderer": "adapters/three",
@@ -56,15 +58,19 @@ hsim_site(
     tags = ["wasm"],
 )
 
-# Runs the WebAssembly engine under Node.js on the fixture programs.
+# Runs the WebAssembly engine under Node.js on the fixture programs, through the app's own call,
+# decoding, path, timeline and playback modules.
 node_test(
     name = "hsim_wasm_test",
-    size = "small",
+    size = "medium",
     data = [
         ":hsim_wasm",
+        "//app/web:examples",
         "//app/web:hsim_call.js",
+        "//app/web:machine_model.js",
         "//app/web:path_model.js",
         "//app/web:playback.js",
+        "//app/web:result_model.js",
         "//fixtures:gcode",
         "//fixtures/hsim:files",
     ],

@@ -1,18 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 //
-// Turns the engine's motion list (hsim result JSON, see app/core_api/web/hsim_api.h) into flat
-// buffers for drawing and playback. Pure functions, no DOM, no three.js: runs in the browser and
-// under node tests.
+// Turns the engine's per-motion arrays (hsim result version 3, decoded by result_model.js) into
+// flat buffers for drawing the toolpath and for playback. Pure functions, no DOM, no three.js:
+// runs in the browser and under node tests.
 //
-// Display only: rapid speed here is for playback pacing, not a cycle-time estimate (task V8).
+// Times come from the engine (motion/t0, motion/t1: display pacing from feeds and rapid rates,
+// see app/core_api/web/hsim_scene.h; not a cycle-time estimate until task V8). A result without
+// them is paced here at a fixed display rate.
+//
+// Frame: when the engine placed the work offsets on the machine (header.machine.workOffsets
+// with partZero), path positions are in the workpiece link's home frame (program point +
+// partZero of the motion's work offset) so the path rides on the table; otherwise they are
+// work coordinates. stateAt() returns the tool tip in both.
+import { arrayOf } from "./result_model.js";
 
 export const MotionKind = Object.freeze({ RAPID: 0, FEED: 1, ARC: 2, HOME: 3 });
 
 // Segment colour classes used by renderers.
 export const SegmentKind = Object.freeze({ RAPID: 0, FEED: 1, ARC: 2, CYCLE_FEED: 3, CYCLE_RAPID: 4 });
 
-const kDisplayRapid = 15000; // mm/min, playback pacing only
+const kDisplayRapid = 15000; // mm/min, pacing only when the engine gave no times
 const kChordTolerance = 0.01; // mm
 
 function finite3(a, b, c) {
@@ -51,16 +59,37 @@ export function tessellateArc(from, to, center, plane, ccw) {
   return pts;
 }
 
-// Builds playback/draw buffers from a result. Motions with an unknown endpoint (null) are kept in
-// the timeline with zero segments so motion indices stay aligned with the engine.
+// Offset (partZero) per work-offset index, or null to draw in work coordinates.
+function frameOffsets(header) {
+  const m = header && header.machine;
+  if (!m || !m.drawn || !Array.isArray(m.workOffsets)) return null;
+  return m.workOffsets.map((w) => (Array.isArray(w.partZero) && w.partZero.every(Number.isFinite) ? w.partZero : null));
+}
+
+// Builds playback/draw buffers from a decoded result. Motions with an unknown endpoint (NaN) are
+// kept in the timeline with zero segments so motion indices stay aligned with the engine.
 export function buildPath(result) {
-  const motions = (result && result.motions) || [];
+  const kind = arrayOf(result, "motion/kind", Uint8Array);
+  const flags = arrayOf(result, "motion/flags", Uint8Array);
+  const plane = arrayOf(result, "motion/plane", Uint8Array);
+  const line = arrayOf(result, "motion/line", Int32Array);
+  const wcs = arrayOf(result, "motion/wcs", Int32Array);
+  const feed = arrayOf(result, "motion/feed");
+  const from = arrayOf(result, "motion/from");
+  const to = arrayOf(result, "motion/to");
+  const center = arrayOf(result, "motion/center");
+  const t0 = arrayOf(result, "motion/t0", Float64Array);
+  const t1 = arrayOf(result, "motion/t1", Float64Array);
+  const n = line.length;
+  const engineTimes = t0.length === n && t1.length === n;
+  const offsets = frameOffsets(result.header);
+
   const pos = [];
   const kinds = [];
-  const segMotion = [];
-  const motionSegStart = new Uint32Array(motions.length + 1);
-  const motionTime = new Float64Array(motions.length + 1);
-  const lineFirstMotion = new Map();
+  const motionSegStart = new Uint32Array(n + 1);
+  const motionStart = new Float64Array(n);
+  const motionEnd = new Float64Array(n);
+  const motionOffset = new Float64Array(3 * n);
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
   let time = 0;
@@ -72,88 +101,105 @@ export function buildPath(result) {
     }
   };
 
-  for (let i = 0; i < motions.length; ++i) {
-    const m = motions[i];
-    const [kind, line, , feed, x0, y0, z0, x1, y1, z1, cx, cy, cz, plane, ccw, cycle] = m;
+  for (let i = 0; i < n; ++i) {
     motionSegStart[i] = kinds.length;
-    if (!lineFirstMotion.has(line)) lineFirstMotion.set(line, i);
-    const drawable = kind !== MotionKind.HOME && finite3(x0, y0, z0) && finite3(x1, y1, z1);
+    const off = (offsets && offsets[wcs[i]]) || [0, 0, 0];
+    motionOffset.set(off, 3 * i);
+    const k = kind[i];
+    const cycle = (flags[i] & 2) !== 0;
+    const a = [from[3 * i], from[3 * i + 1], from[3 * i + 2]];
+    const b = [to[3 * i], to[3 * i + 1], to[3 * i + 2]];
+    const drawable = k !== MotionKind.HOME && finite3(...a) && finite3(...b);
+    let length = 0;
     if (drawable) {
-      const from = [x0, y0, z0];
-      const to = [x1, y1, z1];
-      const pts = kind === MotionKind.ARC ? tessellateArc(from, to, [cx, cy, cz], plane, ccw === 1) : [to];
-      let prev = from;
-      let length = 0;
+      const pts =
+        k === MotionKind.ARC
+          ? tessellateArc(a, b, [center[3 * i], center[3 * i + 1], center[3 * i + 2]], plane[i], (flags[i] & 1) !== 0)
+          : [b];
       const segKind =
-        kind === MotionKind.RAPID
+        k === MotionKind.RAPID
           ? cycle ? SegmentKind.CYCLE_RAPID : SegmentKind.RAPID
-          : kind === MotionKind.ARC ? SegmentKind.ARC : cycle ? SegmentKind.CYCLE_FEED : SegmentKind.FEED;
+          : k === MotionKind.ARC ? SegmentKind.ARC : cycle ? SegmentKind.CYCLE_FEED : SegmentKind.FEED;
+      let prev = [a[0] + off[0], a[1] + off[1], a[2] + off[2]];
       for (const p of pts) {
-        pos.push(prev[0], prev[1], prev[2], p[0], p[1], p[2]);
+        const q = [p[0] + off[0], p[1] + off[1], p[2] + off[2]];
+        pos.push(prev[0], prev[1], prev[2], q[0], q[1], q[2]);
         kinds.push(segKind);
-        segMotion.push(i);
-        length += Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]);
+        length += Math.hypot(q[0] - prev[0], q[1] - prev[1], q[2] - prev[2]);
         grow(prev);
-        grow(p);
-        prev = p;
+        grow(q);
+        prev = q;
       }
-      const rate = kind === MotionKind.RAPID ? kDisplayRapid : feed > 0 ? feed : kDisplayRapid;
-      time += (length / rate) * 60;
     }
-    motionTime[i + 1] = time;
+    if (engineTimes) {
+      motionStart[i] = t0[i];
+      motionEnd[i] = t1[i];
+    } else {
+      motionStart[i] = time;
+      const rate = k === MotionKind.RAPID ? kDisplayRapid : feed[i] > 0 ? feed[i] : kDisplayRapid;
+      time += (length / rate) * 60;
+      motionEnd[i] = time;
+    }
   }
-  motionSegStart[motions.length] = kinds.length;
+  motionSegStart[n] = kinds.length;
+  const timing = result.header && result.header.timing;
+  const total = Math.max(n ? motionEnd[n - 1] : 0, timing && Number.isFinite(timing.totalSeconds) ? timing.totalSeconds : 0);
   return {
     positions: new Float32Array(pos),
     kinds: Uint8Array.from(kinds),
-    segMotion: Uint32Array.from(segMotion),
     motionSegStart,
-    motionTime,
-    lineFirstMotion,
-    motionCount: motions.length,
+    motionStart,
+    motionEnd,
+    motionOffset,
+    total,
+    motionCount: n,
+    frame: offsets ? "workpiece" : "wcs",
     bounds: { min, max, empty: !(min[0] <= max[0]) },
   };
 }
 
-// Index of the motion running at time t (0..motionCount-1), by binary search on motionTime.
+// Index of the motion that owns time t: the last motion starting at or before t (-1 before the
+// first motion starts). A motion owns its run and any pause after it (tool change).
 export function motionAt(path, t) {
-  const mt = path.motionTime;
+  const s = path.motionStart;
+  if (path.motionCount === 0 || t < s[0]) return -1;
   let lo = 0;
   let hi = path.motionCount - 1;
-  if (hi < 0) return -1;
   while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (mt[mid + 1] <= t) lo = mid + 1;
-    else hi = mid;
+    const mid = (lo + hi + 1) >> 1;
+    if (s[mid] <= t) lo = mid;
+    else hi = mid - 1;
   }
   return lo;
 }
 
-// Drawn segment count and tool tip position at time t.
+// Drawn segment count and tool tip position at time t. `tool` is in the path frame, `toolWcs` in
+// the work coordinates of the motion.
 export function stateAt(path, t) {
-  const total = path.motionTime[path.motionCount] || 0;
-  if (path.motionCount === 0) return { segments: 0, tool: null, motion: -1 };
-  if (t >= total) {
-    const last = path.positions.length;
-    const tool = last ? Array.from(path.positions.subarray(last - 3, last)) : null;
-    return { segments: path.kinds.length, tool, motion: path.motionCount - 1 };
-  }
+  if (path.motionCount === 0) return { segments: 0, tool: null, toolWcs: null, motion: -1 };
   const i = motionAt(path, t);
+  if (i < 0) return { segments: 0, tool: null, toolWcs: null, motion: -1 };
   const s0 = path.motionSegStart[i];
   const s1 = path.motionSegStart[i + 1];
-  const t0 = path.motionTime[i];
-  const t1 = path.motionTime[i + 1];
+  const off = path.motionOffset.subarray(3 * i, 3 * i + 3);
+  const wcsOf = (p) => (p ? [p[0] - off[0], p[1] - off[1], p[2] - off[2]] : null);
+  const t0 = path.motionStart[i];
+  const t1 = path.motionEnd[i];
   if (s1 === s0) {
     // Not drawable: hold the previous end point.
     const tool = s0 > 0 ? Array.from(path.positions.subarray(s0 * 6 - 3, s0 * 6)) : null;
-    return { segments: s0, tool, motion: i };
+    return { segments: s0, tool, toolWcs: wcsOf(tool), motion: i };
   }
-  const f = t1 > t0 ? (t - t0) / (t1 - t0) : 1;
+  const f = t >= t1 ? 1 : t1 > t0 ? Math.max(0, (t - t0) / (t1 - t0)) : 1;
+  if (f >= 1) {
+    const tool = Array.from(path.positions.subarray(s1 * 6 - 3, s1 * 6));
+    return { segments: s1, tool, toolWcs: wcsOf(tool), motion: i };
+  }
   const exact = s0 + f * (s1 - s0);
   const seg = Math.min(s1 - 1, Math.floor(exact));
   const g = exact - seg;
   const p = path.positions;
   const b = seg * 6;
   const tool = [p[b] + (p[b + 3] - p[b]) * g, p[b + 1] + (p[b + 4] - p[b + 1]) * g, p[b + 2] + (p[b + 5] - p[b + 2]) * g];
-  return { segments: seg, partial: { from: [p[b], p[b + 1], p[b + 2]], to: tool }, tool, motion: i };
+  return { segments: seg, partial: { from: [p[b], p[b + 1], p[b + 2]], to: tool }, tool, toolWcs: wcsOf(tool), motion: i };
 }

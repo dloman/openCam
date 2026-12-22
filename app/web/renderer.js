@@ -5,18 +5,35 @@
 // implementation lives in app/adapters/three (served as ./adapters/three/three_renderer.js) and
 // is the only code that imports three.js.
 //
-// Frame: program (WCS) coordinates, mm, Z up.
+// Frames: the machine view uses the HOME MACHINE FRAME (mm, Z up). Every mesh is given in the
+// home frame of the link that carries it; setPose() translates each link. Toolpath, stock,
+// fixtures and issue markers ride on the workpiece link. Without a machine (machine: null) the
+// view is the program's work coordinates and the tool is drawn as a plain cylinder.
 //
 // interface Renderer {
-//   // Replaces the scene. stock: {min:[x,y,z], max:[x,y,z]} or null.
-//   // path: output of path_model.buildPath() (positions, kinds, bounds).
-//   setScene({ stock, path }): void;
-//   // Shows the first `segments` path segments, plus an optional partial segment
-//   // {from:[..], to:[..]} and the tool tip at `tool` ([x,y,z] or null) with `toolDiameter`.
+//   // Replaces the scene.
+//   //   stock: {min, max} box in the path frame, used when there are no stock meshes;
+//   //   path: output of path_model.buildPath();
+//   //   machine: null, or {links: [{name, parent}], workpieceLink, spindleLink,
+//   //     bodies: [{name, kind: "machine"|"spindle"|"fixture", subKind, link, positions, indices}],
+//   //     tools: Map<number, [{part: "flutes"|"shank"|"holder", positions, indices}]>,
+//   //     stocks: [{positions, indices}]}   (stock snapshots, workpiece link)
+//   setScene({ stock, path, machine }): void;
+//   // Machine pose: link translations (Map name -> [x, y, z]), tool number in the spindle
+//   // (0: none), index into machine.stocks to show.
+//   setPose({ linkOffsets, tool, stockIndex }): void;
+//   // Toolpath progress: the first `segments` path segments, an optional partial segment
+//   // {from, to}, and (no machine) the tool tip `tool` with `toolDiameter`.
 //   setProgress({ segments, partial, tool, toolDiameter }): void;
-//   // Issue markers: [{ position: [x,y,z], severity: "error"|"cannot_verify"|"warning" }].
+//   // Issue markers in the path frame: [{ position: [x,y,z], severity: "error"|"cannot_verify"|
+//   // "warning", nearMiss: bool, selected: bool }]. Red contacts, amber near misses.
 //   setIssueMarkers(markers): void;
-//   frameAll(): void;        // fit the camera to stock and path
+//   // Bodies tinted as involved in the selected issue (names as in the engine: "holder",
+//   // "flutes", "shank", fixture and machine body names, "stock").
+//   setHighlight(names): void;
+//   // {machine, path, stock, fixtures, tool}: booleans.
+//   setVisibility(flags): void;
+//   frameAll(): void;        // fit the camera to the work area
 //   dispose(): void;
 // }
 //
