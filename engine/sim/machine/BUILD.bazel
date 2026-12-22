@@ -84,7 +84,8 @@ cc_library(
 
 cc_test(
     name = "machine_test",
-    size = "small",
+    # About 30 s natively; slower CI runners (windows-2022) passed 60 s.
+    size = "medium",
     srcs = ["machine_test_main.cc"],
     deps = [
         ":machine_tests_fake",
