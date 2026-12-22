@@ -33,9 +33,10 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
 | 71, 72 Default G51 scale / G68 rotation | 1.000 / 0.000 | (none) | G51 and G68 are refused by the interpreter |
 
 The shop's CAM post (Fusion 360 "SBHX HAAS (pre-NGC)") and what hsim does with each block it
-writes are in `docs/hsim/fusion-sbhx-post.md`. Two machine-file keys matter for it: the new
+writes are in `docs/hsim/fusion-sbhx-post.md`. Three machine-file keys matter for it: the new
 `g53_ignores_length_offset` (question 9) and `g28_cancels_length_offset` (question 4, only with the
-post's G28 option).
+post's G28 option). A third, `shop_rules.positioning_feed` (question 14), is the post's high feed:
+G1 moves at or above it are checked as rapids against the stock.
 
 ## Settings recorded, not modelled
 
@@ -147,6 +148,15 @@ are deliberately not recorded here.
     (`docs/hsim/fusion-sbhx-post.md`) assumes the defaults: G1 F300. for multi-axis rapids, G53
     retracts, tool check at the start, preload, M1, home position centre. Also: Fusion work
     offsets 7 and up come out as `G154 P`, which on 9.24F is not a work offset (hsim refuses it).
+
+14. **What is the post's high feed in Fusion?** The post writes rapids that move more than one
+    axis as `G1 ... F<high feed>` (default 300 in/min; the post property for the high feed /
+    "use G0 for multi-axis rapids" in Fusion's post dialog, or in the post's settings as the shop
+    saved them). hsim checks every G1/G2/G3 at or above `shop_rules.positioning_feed` as a rapid:
+    the cutter must not enter stock on it. The shop file has 7620 mm/min (300 in/min) as a
+    placeholder. Please read the high feed value off the post settings the shop uses (and say if
+    "use G0" is ever turned on); if the shop ever cuts at or above that feed (outside canned
+    cycles), say so too, because such a cut would then be reported as a rapid into stock.
 
 ## The control's graphics mode
 

@@ -153,10 +153,17 @@ struct MachineTiming {
   double spindleStopSeconds = 0.0;           // M05 to stop, >= 0
 };
 
-// Shop rules checked before a run.
+// Shop rules: how the shop's programs are written (checked before and during a run).
 struct ShopRules {
   bool hMustMatchT = false;                  // G43 H must equal the tool in the spindle
   bool dMustMatchT = false;                  // G41/G42 D must equal the tool in the spindle
+  // Positioning feed (machine file "shop_rules.positioning_feed", mm/min, optional when
+  // reading: absent or "unset" = nullopt; always written). The shop's CAM post writes rapids
+  // that move more than one axis as G1 at a fixed high feed. A G1/G2/G3 move (not from a
+  // canned cycle) at or above this feed is a positioning move, not a cut: the machine model
+  // (V4) reports its flutes entering stock as a rapid into stock (machine_sim.h). nullopt: every
+  // feed move is a cut (flutes in stock are not reported).
+  std::optional<double> positioningFeed;
 };
 
 // A value in the file that is not a measurement yet. Any placeholder (machine or job file)

@@ -134,7 +134,8 @@ void expectSameMachine(const MachineFile& a, const MachineFile& b) {
              a.timing.toolChangeSeconds == b.timing.toolChangeSeconds &&
              a.timing.spindleStartSeconds == b.timing.spindleStartSeconds &&
              a.timing.spindleStopSeconds == b.timing.spindleStopSeconds);
-  CAM_EXPECT(a.shopRules.hMustMatchT == b.shopRules.hMustMatchT && a.shopRules.dMustMatchT == b.shopRules.dMustMatchT);
+  CAM_EXPECT(a.shopRules.hMustMatchT == b.shopRules.hMustMatchT && a.shopRules.dMustMatchT == b.shopRules.dMustMatchT &&
+             a.shopRules.positioningFeed == b.shopRules.positioningFeed);
   CAM_ASSERT(a.placeholders.size() == b.placeholders.size());
   for (std::size_t i = 0; i < a.placeholders.size(); ++i)
     CAM_EXPECT(a.placeholders[i].field == b.placeholders[i].field && a.placeholders[i].note == b.placeholders[i].note);
@@ -261,6 +262,11 @@ CAM_TEST(HsimSetup, ShopMachinePlaceholdersAndControlSettings) {
   CAM_EXPECT_NEAR(f.profile.g73Retract, 0.254, 1e-12);                     // Setting 22: 0.0100 in
   CAM_EXPECT_NEAR(f.profile.g83RetractAboveR, 0.12954, 1e-12);             // Setting 52: 0.0051 in
   CAM_EXPECT(f.shopRules.hMustMatchT);                                      // Setting 15
+  // The post's default high feed (300 in/min), marked as a placeholder until confirmed in Fusion.
+  CAM_EXPECT(f.shopRules.positioningFeed == 7620.0);
+  bool positioningMarked = false;
+  for (const auto& ph : f.placeholders) positioningMarked = positioningMarked || ph.field == "shop_rules.positioning_feed";
+  CAM_EXPECT(positioningMarked);
   // Settings not seen yet stay unset, not guessed.
   CAM_EXPECT(f.profile.dwellPWithoutDecimal == DwellPWithoutDecimal::kUnset);
   // Every travel limit and every body dimension is marked.
@@ -1135,4 +1141,37 @@ CAM_TEST(HsimSetup, G53IgnoresLengthOffsetKey) {
                        "g53_ignores_length_offset: expected true, false, or \"unset\"");
   machineRoundTrip(with("true"));
   machineRoundTrip(with("false"));
+}
+
+// shop_rules.positioning_feed: optional when reading (absent = unset), a feed in mm/min > 0 or
+// "unset"; always written.
+CAM_TEST(HsimSetup, PositioningFeedKey) {
+  const std::string m = testMachineText();
+  const std::string anchor = R"("d_must_match_t": true, "positioning_feed": 7620})";
+  auto with = [&](const std::string& v) {
+    return REPLACE(m, anchor, v.empty() ? std::string(R"("d_must_match_t": true})")
+                                        : std::string(R"("d_must_match_t": true, "positioning_feed": )") + v + "}");
+  };
+  auto set = parseMachineFile(m);
+  CAM_ASSERT(set.ok());
+  CAM_EXPECT(set.value().shopRules.positioningFeed == 7620.0);
+  CAM_EXPECT(writeMachineFile(set.value()).find(R"("positioning_feed": 7620})") != std::string::npos);
+  machineRoundTrip(m);
+  auto absent = parseMachineFile(with(""));
+  CAM_ASSERT(absent.ok());
+  CAM_EXPECT(!absent.value().shopRules.positioningFeed.has_value());
+  CAM_EXPECT(writeMachineFile(absent.value()).find(R"("positioning_feed": "unset")") != std::string::npos);
+  auto unset = parseMachineFile(with("\"unset\""));
+  CAM_ASSERT(unset.ok());
+  CAM_EXPECT(!unset.value().shopRules.positioningFeed.has_value());
+  machineRoundTrip(with("\"unset\""));
+  auto fractional = parseMachineFile(with("2999.5"));
+  CAM_ASSERT(fractional.ok());
+  CAM_EXPECT(fractional.value().shopRules.positioningFeed == 2999.5);
+  machineRoundTrip(with("2999.5"));
+  EXPECT_MACHINE_ERROR(with("0"), ErrorCode::kInvalidArgument, "shop_rules.positioning_feed: must be > 0");
+  EXPECT_MACHINE_ERROR(with("-5"), ErrorCode::kInvalidArgument, "shop_rules.positioning_feed: out of range");
+  EXPECT_MACHINE_ERROR(with("\"fast\""), ErrorCode::kParse,
+                       "shop_rules.positioning_feed: expected a feed in mm/min or \"unset\"");
+  EXPECT_MACHINE_ERROR(with("true"), ErrorCode::kParse, "shop_rules.positioning_feed: expected a feed");
 }

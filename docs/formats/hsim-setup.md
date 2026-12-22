@@ -107,7 +107,7 @@ hsim needs everything the control knows that the program does not say. It comes 
   },
   "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2,
              "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
-  "shop_rules": {"h_must_match_t": true, "d_must_match_t": true},
+  "shop_rules": {"h_must_match_t": true, "d_must_match_t": true, "positioning_feed": 7620},
   "placeholders": [{"field": "links[1].joint.min", "note": "Y travel not measured yet"}]
 }
 ```
@@ -201,6 +201,21 @@ other).
 **Shop rules.** `h_must_match_t` and `d_must_match_t` (bool): the shop always uses H (D) equal to
 the tool number. When true, an H (D) that differs from the tool in the spindle is an error before
 the run, and one used where the spindle tool is not known is "cannot verify".
+
+`positioning_feed`: a feed in mm/min (> 0, like every machine-file feed; an inch control's
+in/min times 25.4), or `"unset"`; **optional** when reading, absent = `"unset"` (the writer always
+writes it). How the shop's CAM post writes rapids: the Fusion 360 Haas post writes rapids that
+move more than one axis as `G1 ... F300.` (300 in/min = 7620 mm/min, its "high feed"). A G1, G2 or
+G3 move that is not part of a canned cycle and whose feed is at or above this value is a
+positioning move, not a cut: the machine model keeps its programmed path (a straight line or arc,
+no dog-leg) but checks it like a rapid against the stock, so the cutter entering stock is
+`rapid_into_stock` on its line (message "positioning feed"), the shank and holder are checked
+against the stock as it was before the move, and V2's second check sees it as a rapid
+(`heightmap_rapid_into_stock`). Canned-cycle feeds are always cuts (a rigid-tap feed, pitch x
+rpm, can be as high). `"unset"`: every feed move is a cut and a positioning move through stock is
+not reported (stated in the result's assumptions). It is a shop rule, not a controller setting:
+the control does nothing different at that feed; the value comes from the post's settings in
+Fusion. The shop file has 7620 as a placeholder until the post's high feed is confirmed.
 
 **Placeholders.** `{"field", "note"}`. `field` is a path into this file (`"name"`,
 `"links[2].joint.min"`, `"bodies[0].max"`, `"controller_profile.g83_clearance"`); it must name a

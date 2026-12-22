@@ -529,11 +529,32 @@ async function main() {
     assert.deepEqual(se.findLeaf(machine, "controller_profile.g28_cancels_length_offset").options, ["unset", "true", "false"]);
     assert.deepEqual(se.findLeaf(machine, "controller_profile.g53_ignores_length_offset").options, ["unset", "true", "false"]);
     assert.equal(se.findLeaf(machine, "controller_profile.max_subprogram_nesting").kind, "integer");  // tool_capacity answered (20)
+    // shop_rules.positioning_feed: the Fusion post's high feed, a feed (in/min on an inch entry) or "unset".
+    assert.equal(se.findEntry(machine, "shop_rules.positioning_feed").group, "identity");
+    assert.equal(se.findLeaf(machine, "shop_rules.positioning_feed").kind, "numberOrUnset");
+    assert.equal(se.findLeaf(machine, "shop_rules.positioning_feed").unit, "in/min");
+    assert.equal(leafText(machine, "shop_rules.positioning_feed"), "300.0");   // 7620 mm/min
     // Nothing edited: the written files read back unchanged (placeholders and values).
     const jb = se.buildFile(job);
     assert.deepEqual(jb.errors, []);
     assert.deepEqual(JSON.parse(jb.text), jobDoc);
     assert.deepEqual(JSON.parse(se.buildFile(machine).text), machineDoc);
+  });
+
+  test("setup editor: positioning_feed is typed in in/min, written in mm/min, or unset", () => {
+    const edit = (text) => {
+      const { machine } = shopEditors();
+      se.setLeafText(machine, "shop_rules.positioning_feed", text);
+      se.setConfirmed(machine, "shop_rules.positioning_feed", true);
+      return se.buildFile(machine);
+    };
+    const fast = edit("400");
+    assert.deepEqual(fast.errors, []);
+    const doc = JSON.parse(fast.text);
+    assert.equal(doc.shop_rules.positioning_feed, 10160);
+    assert.ok(!doc.placeholders.some((p) => p.field === "shop_rules.positioning_feed"));
+    assert.equal(JSON.parse(edit("unset").text).shop_rules.positioning_feed, "unset");
+    assert.ok(edit("fast").errors.length > 0);
   });
 
   test("setup editor: confirmed fields leave placeholders and load back through the engine", () => {

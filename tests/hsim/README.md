@@ -48,7 +48,7 @@ is no longer used: V4 runs V2's height-map check itself as a second check (`heig
   (`kAvailableCards` in `fault_set.h`, today `V1`, `V4`, `V7`, and the card parts
   `V6.subprograms`, `V6.plane_words`, `V6.units`, `V6.length_comp`, `V6.comp_interference`,
   `V6.machine_home`, `V7.boring_shift`, `V7.circular_pocket_path`, `V7.offset_changes`,
-  `V7.tool_change_xy`, `V4.boring_insert`). An available case **must** report `expect.kind` (or its alias, below) on
+  `V7.tool_change_xy`, `V4.boring_insert`, `V4.positioning_feed`). An available case **must** report `expect.kind` (or its alias, below) on
   `expect.line`, with the expectation's `bodies` and `axis`, and no blocking finding on an
   earlier program line (setup issues on line 0 may precede it), or the test fails.
 - Every other case is **pending** and is printed as `PENDING ... needs ...`, with what the
@@ -75,7 +75,8 @@ moves to the part only when the part alone detects it on the expected line.
 
 ## Fusion 360 post programs (`fusion_post_test.cc`)
 
-Not part of the V9 manifest (the 35 faults and 16 clean cases stay as they are). Hand-written
+Not part of the V9 manifest (except F36, a Fusion-style program in `faults/` on the Fusion test
+machine and job). Hand-written
 programs in the style of the shop's Fusion 360 post (`fixtures/hsim/fusion/`,
 `docs/hsim/fusion-sbhx-post.md`) run through `runToday` on
 `fixtures/hsim/fusion/test_vmc_inch_g53.machine.json` with `vise_fusion.job.json`: three clean
@@ -252,8 +253,9 @@ Machine position, Haas convention (to be confirmed against the shop's control):
 | F33 | G52 local shift left in Z | V4 + V7.offset_changes | **detected**, line 15 |
 | F34 | G92 shifts Z | V4 + V7.offset_changes | **detected**, line 15 |
 | F35 | G76 with the insert pointing the way it shifts | V4 + V7.boring_shift + V4.boring_insert | **detected**, line 14 (`rapid_into_stock`, insert / stock) |
+| F36 | Fusion `G1 F300.` positioning link through the stock | V4 + V7 + V4.positioning_feed | **detected**, line 32 (`rapid_into_stock`, flutes / stock, "positioning feed"; V2 `heightmap_rapid_into_stock` on the same line). Inch Fusion test machine (`fixtures/hsim/fusion`, `positioning_feed` 7620 mm/min); with the key unset the link is a cut and the program verifies |
 
-35 of 35 detected on their line; none pending. No fault passes silently. With the three new
+36 of 36 detected on their line; none pending. No fault passes silently. With the three new
 machine-file keys "unset", as in the shop's machine file, F14, F27 and C09 stay `cannot_verify`
 on their lines (`HsimFaultSet.UnsetMachineKeysFailClosed`).
 
@@ -267,7 +269,8 @@ since V4 models the boring bar's one-sided insert (2026-12-22); it was a false
 - `engine/tools:json_doc` is visible only to `engine/tools`, `app/cad_import` and
   `engine/sim/setup`; `hsim_json.*` is a small duplicate kept only for `manifest.json`. Adding
   `//tests/hsim:__pkg__` to its visibility (engine/tools owner) would remove it.
-- V4 (`engine/sim/machine`): done 2026-12-22, a boring bar's one-sided insert (C10, F28, F35). A
+- V4 (`engine/sim/machine`): done 2026-12-22, a boring bar's one-sided insert (C10, F28, F35),
+  and the machine file's `shop_rules.positioning_feed` (F36). A
   way to keep the pre-run and interpreter kinds in `runProgramOnMachine` (e.g. a stage/kind field
   on `Issue`, or the RefusalKind) would let the runner call it directly instead of composing the
   same steps.

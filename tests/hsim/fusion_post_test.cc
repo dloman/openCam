@@ -169,3 +169,41 @@ CAM_TEST(FusionPostPrograms, UnmodelledCodesAreRefusedOnTheirLine) {
         fail(std::string(c.program) + ": blocking finding before line " + std::to_string(line) + ": " + describe(f));
   }
 }
+
+// The post writes multi-axis rapids as G1 F300. (in/min). With the machine file's
+// shop_rules.positioning_feed (7620 mm/min) such a move through stock is a rapid into stock on its
+// line (V9 F36); without the key it is a cut and the program verifies (the gap the key closes).
+// The same link at a cutting feed is a cut, and the clean programs (G1 F300. links above the
+// stock) verify with the key set (CleanProgramsVerifyWithBlockDeleteOnAndOff).
+CAM_TEST(FusionPostPrograms, PositioningFeedLinkThroughStockIsFound) {
+  const std::string text = readWorkspaceFile("tests/hsim/faults/f36_fusion_positioning_feed_into_stock.nc");
+  CAM_ASSERT(!text.empty());
+  const std::string link = "G1 X3. Y1.75 Z-0.1 F300.";
+  const int line = lineOf(text, link);
+  CAM_ASSERT(line > 0);
+  auto setup = loadSetup(&readWorkspaceFile, kMachine, kJob);
+  CAM_ASSERT(setup.ok());
+  CAM_EXPECT(setup.value().machine.shopRules.positioningFeed == 7620.0);
+  const auto f = runToday(text, setup.value());
+  std::printf("  f36 positioning feed set: %s\n", describe(f).c_str());
+  Expectation e;
+  e.kind = "rapid_into_stock";
+  e.line = line;
+  e.messageContains = "positioning feed";
+  e.bodies = {"flutes", "stock"};
+  if (!matches(f, e)) fail("expected rapid_into_stock on line " + std::to_string(line) + ", got: " + describe(f));
+  for (const Finding& x : f)
+    if (!x.warning && x.line > 0 && x.line < line) fail("blocking finding before the link: " + describe(f));
+
+  auto unset = setup.value();
+  unset.machine.shopRules.positioningFeed.reset();
+  const auto u = runToday(text, unset);
+  std::printf("  f36 positioning feed unset: %s\n", u.empty() ? "verified, no findings" : describe(u).c_str());
+  CAM_EXPECT(!hasBlocking(u));
+
+  std::string cut = text;
+  cut.replace(cut.find(link), link.size(), "G1 X3. Y1.75 Z-0.1 F60.");
+  const auto c = runToday(cut, setup.value());
+  std::printf("  f36 link at F60.: %s\n", c.empty() ? "verified, no findings" : describe(c).c_str());
+  CAM_EXPECT(!hasBlocking(c));
+}

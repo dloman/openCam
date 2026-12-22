@@ -116,7 +116,7 @@ function numberUnit(fileKind, keys) {
   if (fileKind === "machine") {
     if (named[0] === "timing") return key === "axis_acceleration" ? "mm/s²" : "s";
     if (key === "max_spindle_rpm") return "rpm";
-    if (key === "max_feed" || key === "rapid_rate") return "feed";
+    if (key === "max_feed" || key === "rapid_rate" || key === "positioning_feed") return "feed";
     if (named[0] === "links" && named.includes("joint") && (key === "min" || key === "max")) return "length";
     if (key === "gauge_point" || named[0] === "tool_change_position") return "length";
     if (named[0] === "bodies" && ["min", "max", "base_center", "radius", "length"].includes(key)) return "length";
@@ -268,6 +268,11 @@ function collectLeaves(editor, entry, keys, baseLen, value) {
     addLeaf(editor, entry, keys, baseLen, { kind: "enum", options: kEnums[key].map(String), text: String(value) });
     return;
   }
+  // shop_rules.positioning_feed: a feed (mm/min in the file, typed in the entry units) or "unset".
+  if (key === "positioning_feed") {
+    addLeaf(editor, entry, keys, baseLen, { kind: "numberOrUnset", unitKind: "feed", text: typeof value === "number" ? numberText(editor, value, "feed") : String(value) });
+    return;
+  }
   if (key === "insert_direction_deg") {
     addLeaf(editor, entry, keys, baseLen, { kind: "numberOrUnset", unitKind: "deg", text: typeof value === "number" ? String(value) : String(value) });
     return;
@@ -376,7 +381,8 @@ function leafValue(editor, leaf) {
       if (t === "unset") return { value: "unset" };
       const v = parseNumber(t);
       if (v === null) return { error: `"${leaf.text}" is not a number or "unset"` };
-      return { value: v };
+      const scale = scaleOf(editor, leaf.unitKind);   // 1 except feeds and lengths typed in inch
+      return { value: scale === 1 ? v : Number((v * scale).toFixed(9)) };
     }
     case "enum":
     case "bool": {

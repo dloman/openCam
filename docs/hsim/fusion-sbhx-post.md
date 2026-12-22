@@ -82,7 +82,7 @@ The status is what `tests/hsim/fusion_post_test.cc` and `engine/sim/interp/haas_
 | Block pattern | hsim today |
 | --- | --- |
 | Single-axis rapid `G0 Z..` | modelled |
-| Multi-axis rapid as `G1 X.. Y.. Z.. F300.` (with `G94` when the feed mode changed) | modelled as a **feed move**. Note: V4 treats a feed move as cutting, so such a positioning move through stock is not reported as `rapid_into_stock` (shank, holder, spindle and fixture contacts still are). See "Needed elsewhere" |
+| Multi-axis rapid as `G1 X.. Y.. Z.. F300.` (with `G94` when the feed mode changed) | modelled as a straight feed move, and **checked as a rapid against the stock** when its feed is at or above the machine file's `shop_rules.positioning_feed` (7620 mm/min = 300 in/min in the shop file, a placeholder until the post's high feed is confirmed, question 14): the cutter entering stock is `rapid_into_stock` on its line ("positioning feed"). With the key unset such a move is a cut and a positioning move through stock is not reported (shank, holder, spindle and fixture contacts still are) |
 | `G0 X.. Y.. Z..` (G0 option) | modelled (straight and dog-leg paths swept) |
 | `G1 X.. Y.. Z.. F..` | modelled |
 | Cutter comp: `G17` block, `G1 G41`/`G42 X.. Y.. D<n> F..`, contour, `G1 G40 X.. Y..` (comp in control only) | modelled (Setting 40 diameter, Setting 43 type A, Setting 58 Fanuc); shop rule D = T checked |
@@ -138,16 +138,18 @@ depth changes) blocks.
 - New optional machine-file key `g53_ignores_length_offset` (`docs/formats/hsim-setup.md`).
 - Clearer refusals: G65 macro calls, G47 engraving and macro variables (`#3006`, `#1xx`, `F#..`)
   now say what they are.
+- New optional machine-file key `shop_rules.positioning_feed` (V4, later the same day): `G1`/`G2`/
+  `G3` at or above it (not in canned cycles) are checked as rapids against the stock. Closes the
+  gap below ("Needed elsewhere", first item). V9 fault F36 is a `G1 F300.` link through the stock.
 - Checked and unchanged (already right): G53 with G0 in its own block, the lone T preselect,
   both block delete positions, M88/M89, `G4 P` in milliseconds (`dwell_p_without_decimal`),
   `G103 P`.
 
 ## Needed elsewhere
 
-- V4 (`engine/sim/machine`): the default output writes most rapids as `G1 F300.`, and V4 treats
-  every feed move's flutes in stock as cutting. A positioning move through stock is therefore
-  not found as `rapid_into_stock`. Proposal: treat feed moves at or above a machine-file
-  "positioning feed" (300 in/min for this post) like rapids for flutes against stock (without
-  the dog-leg path). Not done here: it changes V4's contact rules and its fast-path equality.
+- ~~V4 (`engine/sim/machine`): positioning moves written as `G1 F300.` through stock were not
+  found.~~ Done 2026-12-22: `shop_rules.positioning_feed` (above). Residual: a positioning move
+  below the positioning feed (if the shop lowers the post's high feed without changing the
+  machine file) is a cut again; the machine file must follow the post setting (question 14).
 - App (`app/web/setup_editor.js`): add `g53_ignores_length_offset` (`"unset"`, `true`, `false`)
   to its enums and the machine-behaviour group.
