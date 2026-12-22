@@ -89,3 +89,23 @@ dialog#about h2 { margin-top: 0; }
 .licenses { border-collapse: collapse; font-size: 12px; width: 100%; }
 .licenses th, .licenses td { border-bottom: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
 .muted { color: var(--muted); font-size: 12px; }
+.issue-info { border-left-color: #5d8bd6; }
+.pv-info .pv-num { background: #5d8bd6; color: #000; }
+.progress { height: 3px; background: #252a31; }
+.progress #progress-bar { height: 100%; width: 0; background: #4a90d9; transition: width .2s; }
+.progress.indeterminate #progress-bar { width: 30%; animation: slide 1.2s linear infinite; }
+@keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
+.banner .spacer { flex: 1; }
+.section { padding: 0; }
+.section > summary { padding: 6px 10px; cursor: pointer; color: var(--text); font-size: 12px; }
+.section-body { padding: 0 10px 8px; max-height: 40vh; overflow: auto; font-size: 12px; color: var(--muted); }
+.summary-value { color: var(--muted); margin-left: 6px; }
+.kv { border-collapse: collapse; width: 100%; margin: 4px 0; }
+.kv th, .kv td { text-align: left; padding: 1px 6px 1px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.kv td.num, .kv th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.kv tr.unused td { opacity: .55; }
+.stub { color: var(--warn); }
+.section-body h4 { margin: 8px 0 2px; font-size: 12px; color: var(--text); }
+.section-body ul { margin: 2px 0; padding-left: 18px; }
+.section-body code { color: var(--cv); }
+.tool-mismatch td { color: var(--warn); }

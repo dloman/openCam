@@ -8,14 +8,24 @@
  * main application and is frozen at version 1. hsim needs a stateless "check this NC file against
  * this setup" call that has no project, so it gets its own small, versioned header.
  *
- * Version 3 (this header). Inputs are unchanged from version 2: the V7 files of
- * docs/formats/hsim-setup.md (machine file "hsim.machine/1", job file "hsim.job/1"), the main
- * program, and the subprogram files the job lists. What changed:
+ * Version 3 (this header). Inputs: the V7 files of docs/formats/hsim-setup.md (machine file
+ * "hsim.machine/2", job file "hsim.job/2"), the main program, and the subprogram files the job
+ * lists. What changed from version 2:
  *   - the check is the V4 machine simulation (engine/sim/machine/machine_sim.h); version 2's V3
  *     stock-box check and its lexical tool-length scan are retired;
  *   - per-motion data and meshes come as a BINARY BLOB of named typed arrays
  *     (hsim_result_data / hsim_result_data_size) described by the JSON member "binary"; the JSON
  *     "motions" array of version 2 is gone.
+ *
+ * Revision 1 of version 3 (HSIM_API_REVISION, additive; readers of revision 0 keep working):
+ *   - the V8 cycle-time estimate: JSON "cycleTime", and the playback times (motion/t0, motion/t1,
+ *     timeline, tool changes, issue times) are the estimate's;
+ *   - hsim_retime(): the estimate again with operator overrides, without simulating again;
+ *   - interpreter notes (codes accepted on purpose without being modelled, e.g. G187 P1) are
+ *     issues with severity "info" and kind "interpreter_note"; they never change "status";
+ *   - "setup" carries the setup-panel data (units, tool length reference, placeholders of both
+ *     files, offsets, tool table);
+ *   - hsim_set_progress(): phase progress during hsim_run (for a long program's progress bar).
  *
  * Contract
  *   - All strings are UTF-8, NUL-terminated.
@@ -23,7 +33,8 @@
  *     valid until the next hsim_run() or hsim_release() call. Not thread safe: one caller (the Web
  *     Worker) at a time.
  *   - Fail closed. "status" is "verified" only when the files were read, the pre-run checks (V7
- *     prerunCheck) report nothing, the interpreter accepted every block without a warning, and the
+ *     prerunCheck) report nothing, the interpreter accepted every block without a warning (notes,
+ *     severity "info", are not warnings and are ignored by this rule), and the
  *     V4 machine simulation returned "verified" (every motion simulated, no error, nothing it could
  *     not model). Any input or pre-run issue gives "cannot verify"; otherwise V4's verdict is used
  *     ("issues found" when V4 found an error, "cannot verify" when it could not model something).
@@ -46,6 +57,7 @@
  * members they do not know.
  *   {
  *     "apiVersion": 3,
+ *     "apiRevision": 1,
  *     "status": "verified" | "issues found" | "cannot verify",
  *     "summary": "...",
  *     "engineStatus": "verified" | "issues_found" | "cannot_verify" | "not_run",   // V4's own
@@ -56,8 +68,10 @@
  *        "stage": "input" | "prerun" | "simulation",
  *        "kind": "...",                      // prerun: V7 issueKindName(); simulation: V4
  *                                            // issueKindName() ("fixture_contact", "near_miss", ...)
- *                                            // or "interpreter", "interpreter_warning"
- *        "severity": "error" | "cannot_verify" | "warning",
+ *                                            // or "interpreter", "interpreter_warning",
+ *                                            // "interpreter_note"
+ *        "severity": "error" | "cannot_verify" | "warning" | "info",   // info: interpreter notes
+ *                                            // only; never affects "status"
  *        "program": "", "line": 6,           // line 0 = not tied to a line
  *        "message": "...",
  *        // V4 issues only:
@@ -75,8 +89,21 @@
  *     "assumptions": ["..."],                // V4's assumptions for this run
  *     "stockChecks": [{index, throughMotion, reason, volume}],   // V4's stock meshes
  *     "toolChangeMoves": K,
- *     "setup": {machineId, machineName, jobDescription, setupWcs, workOffset, placeholders,
- *               fixtures, lengthOffsets},
+ *     "setup": {machineId, machineName, jobDescription, setupWcs, workOffset,
+ *               placeholders (machine file's; same as machinePlaceholders), fixtures,
+ *               lengthOffsets ({"1": total}),
+ *               controlUnits: "mm" | "inch" (Setting 9 of the machine profile),
+ *               lengthReference: {kind: "tool_length" | "table_setter", setterTopZ (table_setter),
+ *                                 offset (S)},
+ *               lengthCheckTolerance, machinePlaceholders: [{field, note}],
+ *               jobPlaceholders: [{field, note}], workOffsets: [{code, value}],
+ *               lengthRegisters / diameterRegisters: {"1": {geometry, wear, total}},
+ *               toolTable: [{number, description, hRegister, hFrom: "tool" | "number", hTotal,
+ *                            dRegister, dTotal, diameter, stickOut, gaugeLength,
+ *                            impliedLength (H - S), lengthDifference (H - S - gauge),
+ *                            lengthMismatch (|difference| > tolerance; display, the pre-run check
+ *                            tool_length_mismatch decides)}]},   // all lengths mm (job files in
+ *                                                                // inch are converted at load)
  *     "stock": {"min": [...], "max": [...]},  // setup work coordinates
  *     // Display (hsim_scene.h), present when the interpreter ran:
  *     "machine": {"drawn": bool, "links": [{name, parent, address, type, axis, min, max, rapidRate,
@@ -86,8 +113,13 @@
  *     "tools": [{number, description, lengthOffset, diameter, fluteLength, stickOut, gaugeLength,
  *                parts: [{part: "flutes"|"shank"|"holder", mesh}]}],
  *     "toolChanges": [{time, nextMotion, tool, previousTool, program, line}],
- *     "timing": {model, totalSeconds, toolChangeSeconds, toolChangeSecondsIsPlaceholder,
- *                fallbackRapid},
+ *     "cycleTime": {available, source, events: "interpreter", rapidOverride, feedOverride (1 =
+ *                   100 %), totalSeconds, breakdown: {cutting, rapid, toolChange, dwell, other},
+ *                   perTool: [{tool, totalSeconds, breakdown}], toolChanges, programStops,
+ *                   optionalStops, stubsUsed: [{field, value, unit, note}], notes: [...],
+ *                   error (when not available)},   // estimate only (engine/sim/cycle_time)
+ *     "timing": {model, v8 (times are the V8 estimate's), totalSeconds, toolChangeSeconds,
+ *                toolChangeSecondsIsPlaceholder, fallbackRapid},
  *     "stockResolution": 0.5,
  *     "stockSnapshots": [{throughMotion, time, reason, link, mesh}],
  *     "displayNotes": ["..."],
@@ -118,8 +150,10 @@ extern "C" {
 #endif
 
 #define HSIM_API_VERSION 3
+#define HSIM_API_REVISION 1
 
 int32_t hsim_api_version(void);
+int32_t hsim_api_revision(void);
 
 /* Checks `program` (NC text as the control reads it) against the machine and job files, with the
  * subprogram files the job lists. Returns result JSON. */
@@ -131,8 +165,31 @@ const char* hsim_run(const char* machine_json, const char* job_json, const char*
 const uint8_t* hsim_result_data(void);
 uint32_t hsim_result_data_size(void);
 
-/* Frees the last result early (optional). */
+/* Frees the last result early (optional). The motions kept for hsim_retime stay until the next
+ * hsim_run() or hsim_forget(). */
 void hsim_release(void);
+
+/* Revision 1. The V8 cycle-time estimate of the last hsim_run() again, with operator overrides
+ * (rapid 0 < r <= 100 %, feed 0 < f <= 200 %; the Haas offers rapid 5/25/50/100 % and feed
+ * 10..200 %), without simulating again. ESTIMATE ONLY: it changes no issue and no status. Returns
+ *   {"apiVersion": 3, "apiRevision": 1, "ok": bool, "error" (when not ok), "motionCount": n,
+ *    "cycleTime": {... as in hsim_run ...}, "binary": {...}}
+ * with blob arrays motion/t0 and motion/t1 (f64, seconds, n each) when ok. The result replaces the
+ * last result (hsim_result_data, hsim_release apply). Before any successful hsim_run, or after
+ * hsim_forget(), "ok" is false. */
+const char* hsim_retime(double rapid_override_percent, double feed_override_percent);
+
+/* Frees the motions kept for hsim_retime. */
+void hsim_forget(void);
+
+/* Revision 1. Progress during hsim_run(), for the UI only (it changes no result). `fn` is called on
+ * the caller's thread as the run moves through its stages:
+ *   1 setup files and pre-run checks, 2 interpreter, 3 cycle-time estimate,
+ *   4 machine simulation (V4), 5 display data (stock), 6 result written.
+ * `fraction` is the progress within the stage in [0, 1], or -1 when the stage cannot tell (V4
+ * reports no progress yet). `fn` must not call into hsim. NULL turns it off. */
+typedef void (*hsim_progress_fn)(int32_t stage, double fraction);
+void hsim_set_progress(hsim_progress_fn fn);
 
 #ifdef __cplusplus
 }

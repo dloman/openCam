@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 //
-// Native tests of the hsim C API version 3 (the same code the WebAssembly build runs), with the V7
+// Native tests of the hsim C API version 3 revision 1 (the same code the WebAssembly build runs), with the V7
 // fixture files (fixtures/hsim). The result JSON is checked by exact substrings (the writer is
 // deterministic); the binary blob through the "binary" array table.
 #include <cmath>
@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/core_api/web/hsim_api.h"
@@ -19,6 +20,13 @@
 namespace {
 
 std::string file(const std::string& path) { return cam::testing::readDataFile(path); }
+
+// The number after the first occurrence of `key` (e.g. "\"totalSeconds\":"), NaN if absent.
+double numberAfter(const std::string& out, const std::string& key, std::size_t from = 0) {
+  const auto at = out.find(key, from);
+  if (at == std::string::npos) return std::nan("");
+  return std::strtod(out.c_str() + at + key.size(), nullptr);
+}
 std::string testMachine() { return file("fixtures/hsim/machines/test_vmc.machine.json"); }
 std::string shopMachine() { return file("fixtures/hsim/machines/shop_haas_vmc.machine.json"); }
 std::string viseJob() { return file("fixtures/hsim/jobs/vise_basic.job.json"); }
@@ -95,7 +103,7 @@ CAM_TEST(HsimApi, Version) { CAM_EXPECT(hsim_api_version() == 3); }
 
 CAM_TEST(HsimApi, FixtureContourIsVerified) {
   const std::string out = run(file("fixtures/gcode/haas_simple_contour.nc"));
-  CAM_EXPECT(has(out, "\"apiVersion\":3,\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "\"apiVersion\":3,\"apiRevision\":1,\"status\":\"verified\""));
   CAM_EXPECT(has(out, "\"engineStatus\":\"verified\""));
   CAM_EXPECT(has(out, "\"issues\":[]"));
   // 17 motions: XY rapid, G43 Z25, Z5, plunge, 11 contour moves (lead-in line + arc, 4 sides,
@@ -125,8 +133,9 @@ CAM_TEST(HsimApi, CleanRunCarriesMotionsTimelineAndMeshes) {
   CAM_EXPECT(kind[3] == 1 && kind[5] == 2 && kind[16] == 3);   // plunge, first arc, G28
   CAM_EXPECT(to[3 * 3 + 2] == -2.0f);                          // G01 Z-2.
   for (std::size_t i = 0; i < 17; ++i) CAM_EXPECT(t1[i] >= t0[i] && (i == 0 || t0[i] >= t1[i - 1]));
-  // Plunge G01 Z-2. F300 from Z5: 7 mm at 300 mm/min = 1.4 s.
-  CAM_EXPECT_NEAR(t1[3] - t0[3], 1.4, 1e-9);
+  // Plunge G01 Z-2. F300 from Z5: 7 mm at 300 mm/min = 1.4 s, plus the V8 trapezoid (accel stub
+  // 2500 mm/s^2: at most v/a = 5/2500 = 0.002 s more, less with a corner speed into the lead-in).
+  CAM_EXPECT(t1[3] - t0[3] > 1.4 && t1[3] - t0[3] <= 1.402 + 1e-12);
   // Timeline: joint values. The plunge ends at machine Z = -2 + G54 Z -400 + H1 95 = -307;
   // X = -10 - 350 after the lead-in; the program ends with Z at machine home.
   const auto jto = readArray<float>(out, "timeline/to");
@@ -385,4 +394,194 @@ CAM_TEST(HsimApi, NullInputCannotVerify) {
   CAM_EXPECT(has(hsim_run(nullptr, "{}", "M30\n", 0, nullptr, nullptr), "\"status\":\"cannot verify\""));
   CAM_EXPECT(has(hsim_run("{}", "{}", "M30\n", 1, nullptr, nullptr), "\"status\":\"cannot verify\""));
   CAM_EXPECT(has(hsim_run("{}", "{}", "M30\n", -1, nullptr, nullptr), "bad subprogram file list"));
+}
+
+// ---- Revision 1: V8 cycle time, retime, setup panel, interpreter notes ----------------------
+
+CAM_TEST(HsimApi, CycleTimeOfTheContour) {
+  const std::string out = run(file("fixtures/gcode/haas_simple_contour.nc"));
+  CAM_ASSERT(has(out, "\"cycleTime\":{\"available\":true,\"source\":\"V8 cycle-time estimate"));
+  CAM_EXPECT(has(out, "\"events\":\"interpreter\",\"rapidOverride\":1,\"feedOverride\":1,"));
+  const auto ct = out.find("\"cycleTime\":");
+  const double total = numberAfter(out, "\"totalSeconds\":", ct);
+  const double cutting = numberAfter(out, "\"cutting\":", ct), rapid = numberAfter(out, "\"rapid\":", ct),
+               change = numberAfter(out, "\"toolChange\":", ct), dwell = numberAfter(out, "\"dwell\":", ct),
+               other = numberAfter(out, "\"other\":", ct);
+  CAM_EXPECT(total > 0);
+  CAM_EXPECT_NEAR(cutting + rapid + change + dwell + other, total, 1e-9);
+  // One tool change (T1 at program start) at the V8 default, and the spindle start/stop stubs.
+  CAM_EXPECT_NEAR(change, 4.2, 1e-12);
+  CAM_EXPECT(has(out, "\"perTool\":[{\"tool\":1,\"totalSeconds\":"));
+  CAM_EXPECT(has(out, "\"toolChanges\":1,\"programStops\":0,\"optionalStops\":0,\"stubsUsed\":["));
+  CAM_EXPECT(has(out, "{\"field\":\"tool_change_seconds\",\"value\":4.2,\"unit\":\"s\""));
+  CAM_EXPECT(has(out, "{\"field\":\"spindle_start_seconds\",\"value\":2,"));
+  // Playback times are V8's: the display total is the estimate, motions in order, the timeline
+  // covers the same span, and the tool change sits in V8's tool-change interval [0, 4.2].
+  CAM_EXPECT(has(out, "\"timing\":{\"model\":\"V8 cycle-time estimate"));
+  CAM_EXPECT(has(out, "\"v8\":true"));
+  CAM_EXPECT_NEAR(numberAfter(out, "\"totalSeconds\":", out.find("\"timing\":")), total, 1e-9);
+  CAM_EXPECT(has(out, "\"toolChangeSeconds\":4.2,\"toolChangeSecondsIsPlaceholder\":true"));
+  const auto t0 = readArray<double>(out, "motion/t0");
+  const auto t1 = readArray<double>(out, "motion/t1");
+  CAM_ASSERT(t0.size() == 17 && t1.size() == 17);
+  CAM_EXPECT(t0[0] >= 4.2 - 1e-9);   // the first motion starts after the tool change
+  for (std::size_t i = 1; i < 17; ++i) CAM_EXPECT(t0[i] >= t1[i - 1] - 1e-12);
+  CAM_EXPECT(t1[16] <= total + 1e-9);
+  const auto jt0 = readArray<double>(out, "timeline/t0");
+  const auto jt1 = readArray<double>(out, "timeline/t1");
+  const auto jkind = readArray<std::uint8_t>(out, "timeline/kind");
+  CAM_ASSERT(!jt0.empty() && jt0.size() == jt1.size());
+  for (std::size_t k = 0; k < jt0.size(); ++k) {
+    CAM_EXPECT(jt1[k] >= jt0[k]);
+    if (k) CAM_EXPECT(jt0[k] >= jt1[k - 1] - 1e-9);
+  }
+  CAM_EXPECT(jkind[0] == 5 && jt0[0] == 0.0 && std::fabs(jt1[0] - 4.2) < 1e-9);   // swap = V8 tool change
+  CAM_EXPECT(jt1.back() <= total + 1e-9);
+}
+
+CAM_TEST(HsimApi, RetimeWithOverridesDoesNotSimulateAgain) {
+  const std::string out = run(file("fixtures/gcode/haas_simple_contour.nc"));
+  const double total = numberAfter(out, "\"totalSeconds\":", out.find("\"cycleTime\":"));
+  const auto t1 = readArray<double>(out, "motion/t1");
+  hsim_release();   // the app releases after copying the result; retime still works
+  // 100 % gives the run's numbers exactly (same inputs, deterministic).
+  const std::string same = hsim_retime(100, 100);
+  CAM_EXPECT(has(same, "{\"apiVersion\":3,\"apiRevision\":1,\"ok\":true,\"motionCount\":17,\"cycleTime\":{\"available\":true"));
+  CAM_EXPECT(numberAfter(same, "\"totalSeconds\":") == total);
+  CAM_EXPECT(readArray<double>(same, "motion/t1") == t1);
+  CAM_EXPECT(!has(same, "\"status\""));   // an estimate never carries a verdict
+  // Rapid 25 %: rapids take longer, cutting the same.
+  const std::string slow = hsim_retime(25, 100);
+  CAM_EXPECT(has(slow, "\"rapidOverride\":0.25,\"feedOverride\":1,"));
+  CAM_EXPECT(numberAfter(slow, "\"rapid\":") > numberAfter(same, "\"rapid\":"));
+  CAM_EXPECT_NEAR(numberAfter(slow, "\"cutting\":"), numberAfter(same, "\"cutting\":"), 1e-9);
+  CAM_EXPECT(numberAfter(slow, "\"totalSeconds\":") > total);
+  // Feed 200 %: cutting is faster.
+  const std::string fast = hsim_retime(100, 200);
+  CAM_EXPECT(numberAfter(fast, "\"cutting\":") < numberAfter(same, "\"cutting\":"));
+  const auto ft0 = readArray<double>(fast, "motion/t0");
+  CAM_EXPECT(ft0.size() == 17);
+  // Out of range, and after hsim_forget: not ok, no arrays.
+  CAM_EXPECT(has(hsim_retime(0, 100), "\"ok\":false,\"error\":\"overrides out of range"));
+  CAM_EXPECT(has(hsim_retime(100, 201), "\"ok\":false"));
+  CAM_EXPECT(has(hsim_retime(std::nan(""), 100), "\"ok\":false"));
+  hsim_forget();
+  const std::string gone = hsim_retime(100, 100);
+  CAM_EXPECT(has(gone, "\"ok\":false,\"error\":\"no program has been simulated\""));
+  CAM_EXPECT(has(gone, "\"binary\":{\"byteLength\":0,\"arrays\":[]}"));
+  // A run that did not interpret (unknown code) leaves nothing to retime.
+  run("%\nO1\nT1 M06\nG150 X1.\nM30\n%\n");
+  CAM_EXPECT(has(hsim_retime(100, 100), "\"ok\":false"));
+}
+
+CAM_TEST(HsimApi, DwellAndStopsCountInTheCycleTime) {
+  const std::string base = "T1 M06\nG00 G90 G54 X50. Y30. S5000 M03\nG43 H01 Z25.\nG04 P2.5\nM00\nG00 Z30.\nG28 G91 Z0.\nM30\n";
+  const std::string out = run(base);
+  const auto ct = out.find("\"cycleTime\":");
+  CAM_EXPECT_NEAR(numberAfter(out, "\"dwell\":", ct), 2.5, 1e-12);
+  CAM_EXPECT(has(out, "\"programStops\":1,"));
+}
+
+CAM_TEST(HsimApi, SetupPanelDataForAMmJob) {
+  const std::string out = run(file("fixtures/gcode/haas_simple_contour.nc"));
+  CAM_EXPECT(has(out, "\"controlUnits\":\"mm\",\"lengthReference\":{\"kind\":\"tool_length\",\"offset\":0},"
+                      "\"lengthCheckTolerance\":0.05,\"machinePlaceholders\":[],\"jobPlaceholders\":[],"
+                      "\"workOffsets\":[{\"code\":\"G54\",\"value\":[-350,-200,-400]}"));
+  CAM_EXPECT(has(out, "\"lengthRegisters\":{\"1\":{\"geometry\":95,\"wear\":0,\"total\":95}"));
+  CAM_EXPECT(has(out, "\"diameterRegisters\":{\"1\":{\"geometry\":10,\"wear\":0,\"total\":10}"));
+  // T1: H1 = 95, gauge 95, S = 0: implied length 95, no mismatch.
+  CAM_EXPECT(has(out, "\"toolTable\":[{\"number\":1,"));
+  CAM_EXPECT(has(out, "\"hTotal\":95,\"dRegister\":1,\"dTotal\":10,\"diameter\":10,"));
+  CAM_EXPECT(has(out, "\"gaugeLength\":95,\"impliedLength\":95,\"lengthDifference\":0,\"lengthMismatch\":false}"));
+}
+
+CAM_TEST(HsimApi, SetupPanelDataForTheShopInchTemplate) {
+  // The shop template (inch job, table setter, every value a placeholder) on the shop machine.
+  const std::string out = run(shopMachine(), file("fixtures/hsim/jobs/shop_template.job.json"),
+                              file("fixtures/gcode/haas_simple_contour.nc"));
+  CAM_EXPECT(has(out, "\"status\":\"cannot verify\""));
+  CAM_EXPECT(has(out, "\"controlUnits\":\"inch\""));
+  // setter_top_z -21 in = -533.4 mm; tolerance 0.002 in = 0.0508 mm (converted at load).
+  CAM_EXPECT(has(out, "\"lengthReference\":{\"kind\":\"table_setter\",\"setterTopZ\":-533.4,\"offset\":-533.4}"));
+  CAM_EXPECT_NEAR(numberAfter(out, "\"lengthCheckTolerance\":"), 0.0508, 1e-12);
+  CAM_EXPECT(has(out, "\"jobPlaceholders\":[{\"field\":\"tool_length_reference.setter_top_z\",\"note\":\"machine Z of the tool setter top"));
+  CAM_EXPECT(has(out, "{\"field\":\"length_check_tolerance\",\"note\":"));
+  CAM_EXPECT(has(out, "\"machinePlaceholders\":[{\"field\":"));
+  // T1: H1 = -17 in = -431.8 mm; implied H - S = 101.6 mm = 4.0 in = the gauge length.
+  const auto t1 = out.find("\"toolTable\":[{\"number\":1,");
+  CAM_ASSERT(t1 != std::string::npos);
+  CAM_EXPECT_NEAR(numberAfter(out, "\"hTotal\":", t1), -431.8, 1e-9);
+  CAM_EXPECT_NEAR(numberAfter(out, "\"impliedLength\":", t1), 101.6, 1e-9);
+  CAM_EXPECT_NEAR(numberAfter(out, "\"gaugeLength\":", t1), 101.6, 1e-9);
+  CAM_EXPECT(has(out.substr(t1, out.find('}', t1) - t1 + 1), "\"lengthMismatch\":false}"));
+  const auto t2 = out.find("{\"number\":2,", t1);
+  CAM_ASSERT(t2 != std::string::npos);
+  CAM_EXPECT_NEAR(numberAfter(out, "\"impliedLength\":", t2), 114.3, 1e-9);
+}
+
+CAM_TEST(HsimApi, ToolTableFlagsALengthMismatch) {
+  const std::string job = edit(viseJob(), "\"1\": {\"geometry\": 95.0, \"wear\": 0.0}", "\"1\": {\"geometry\": 95.5, \"wear\": 0.0}");
+  const std::string out = run(testMachine(), job, file("fixtures/gcode/haas_simple_contour.nc"));
+  CAM_EXPECT(has(out, "\"impliedLength\":95.5,\"lengthDifference\":0.5,\"lengthMismatch\":true}"));
+  CAM_EXPECT(has(out, "\"status\":\"cannot verify\""));   // the pre-run check reports it
+  CAM_EXPECT(has(out, "\"kind\":\"tool_length_mismatch\""));
+}
+
+// Status rule: an interpreter note is info. It never makes "verified" into anything else, and it
+// never makes anything else into "verified".
+CAM_TEST(HsimApi, InterpreterNoteIsInfoAndKeepsVerified) {
+  const std::string prog =
+      edit(file("fixtures/gcode/haas_simple_contour.nc"), "G90 G17 G40 G49 G80 G21\n", "G90 G17 G40 G49 G80 G21\nG187 P1\n");
+  const std::string out = run(prog);
+  CAM_EXPECT(has(out, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "\"engineStatus\":\"verified\""));
+  CAM_EXPECT(has(out, "{\"stage\":\"simulation\",\"kind\":\"interpreter_note\",\"severity\":\"info\",\"program\":\"\",\"line\":6,"
+                      "\"message\":\"line 6: G187 P1 (smoothness) accepted"));
+  CAM_EXPECT(!has(out, "\"severity\":\"warning\""));
+  CAM_EXPECT(has(out, "; 1 note(s)\""));
+}
+
+CAM_TEST(HsimApi, InterpreterNoteDoesNotHideOtherProblems) {
+  // With a warning (no M30): still "issues found".
+  const std::string warn = run("G187 P1\nT1 M06\nG00 G90 G54 X150. Y30.\nG43 H01 Z25.\n");
+  CAM_EXPECT(has(warn, "\"status\":\"issues found\""));
+  CAM_EXPECT(has(warn, "\"severity\":\"info\""));
+  // With an unknown code later: still "cannot verify".
+  const std::string cv = run("%\nO1\nG187 P1\nT1 M06\nG150 X1.\nM30\n%\n");
+  CAM_EXPECT(has(cv, "\"status\":\"cannot verify\""));
+  // With a pre-run problem (H for another tool): still "cannot verify".
+  const std::string pre = run("G187 P1\nT1 M06\nG00 G90 G54 X50. Y30.\nG43 H02 Z5.\nG00 Z25.\nM30\n");
+  CAM_EXPECT(has(pre, "\"status\":\"cannot verify\""));
+  // With a contact: still "issues found".
+  const std::string crash = run(edit(kFixtureContact, "G90 G17 G40 G49 G80 G21\n", "G90 G17 G40 G49 G80 G21\nG187 P1\n"));
+  CAM_EXPECT(has(crash, "\"status\":\"issues found\""));
+}
+
+std::vector<std::pair<int, double>>& progressLog() {
+  static std::vector<std::pair<int, double>> log;
+  return log;
+}
+
+CAM_TEST(HsimApi, ProgressReportsStagesAndChangesNothing) {
+  const std::string prog = file("fixtures/gcode/haas_simple_contour.nc");
+  const std::string quiet = run(prog);
+  progressLog().clear();
+  hsim_set_progress([](int32_t stage, double fraction) { progressLog().push_back({stage, fraction}); });
+  const std::string loud = run(prog);
+  hsim_set_progress(nullptr);
+  CAM_EXPECT(loud == quiet);
+  const auto& log = progressLog();
+  CAM_ASSERT(!log.empty());
+  CAM_EXPECT(log.front().first == 1 && log.back().first == 6);
+  bool v4 = false;
+  for (std::size_t k = 0; k < log.size(); ++k) {
+    if (k) CAM_EXPECT(log[k].first >= log[k - 1].first);
+    CAM_EXPECT(log[k].second == -1.0 || (log[k].second >= 0.0 && log[k].second <= 1.0));
+    if (log[k].first == 4) v4 = log[k].second == -1.0;
+  }
+  CAM_EXPECT(v4);
+  // Off again: no more calls.
+  progressLog().clear();
+  run(prog);
+  CAM_EXPECT(progressLog().empty());
 }

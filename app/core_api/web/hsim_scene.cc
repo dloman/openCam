@@ -11,6 +11,9 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <map>
+#include <tuple>
+#include <utility>
 
 #include "app/core_api/web/json_write.h"
 #include "engine/adapters/fcl/fcl_collision_world.h"
@@ -234,7 +237,10 @@ Scene Scene::build(const SceneInput& in) {
                          " is not set: stock and fixtures are drawn at machine zero");
     }
   }
-  if (in.interp) s.buildTimeline();
+  if (in.interp) {
+    s.buildTimeline();
+    s.applyEstimate();
+  }
   if (s.kinematic_) {
     // The uncut stock is drawn even when nothing ran (interpreter stopped).
     su::Shape shape;
@@ -253,11 +259,12 @@ Scene Scene::build(const SceneInput& in) {
 void Scene::buildTimeline() {
   const auto& motions = in_->interp->motions;
   const std::size_t n = motions.size();
-  const TimingModel& tm = in_->timing;
+  const DisplayPacing& tm = in_->timing;
   double t = 0.0;
   auto rate = [&](int a) { return rapid_[a] > 0 ? rapid_[a] : tm.fallbackRapid; };
 
-  // V8 hook: duration of one display segment (see hsim_scene.h, "Timing hook").
+  // Paced duration of one display segment (see hsim_scene.h, "Timing"); mapped onto the V8
+  // estimate afterwards by applyEstimate().
   auto segmentSeconds = [&](const Q& from, const Q& to, SegmentKind k, double feed) {
     if (k == SegmentKind::kRapid || k == SegmentKind::kHome || k == SegmentKind::kToolChangeMove) {
       double s = 0.0;
@@ -366,10 +373,13 @@ void Scene::buildTimeline() {
     c.program = program;
     c.line = line;
     toolChanges_.push_back(c);
+    const auto change = static_cast<std::int32_t>(toolChanges_.size() - 1);
     if (md.toolChangePosition) {
       Q to = q;
       to[2] = md.toolChangePosition->z;   // X/Y: machine_sim treats them as unknown; shown in place
+      const std::size_t before = segments_.size();
       push(to, SegmentKind::kToolChangeMove, -1, 0.0);
+      if (segments_.size() > before) segments_.back().change = change;
     }
     tool = selected;
     Segment g;
@@ -377,6 +387,7 @@ void Scene::buildTimeline() {
     g.from = g.to = q;
     g.kind = SegmentKind::kToolSwap;
     g.tool = tool;
+    g.change = change;
     t += in_->timing.toolChangeSeconds;
     g.t1 = t;
     segments_.push_back(g);
@@ -430,6 +441,85 @@ void Scene::buildTimeline() {
   total_ = t;
 }
 
+// Maps the paced timeline onto the V8 estimate (hsim_scene.h, "Timing"). Display only.
+void Scene::applyEstimate() {
+  const CycleTimeRun* c = in_->cycle;
+  if (!c || !c->available) return;
+  const auto& em = c->estimate.motions;
+  const std::size_t n = t0_.size();
+  if (em.size() != n) {
+    notes_.push_back("the cycle-time estimate does not match the motions: playback uses display pacing");
+    return;
+  }
+  std::vector<double> nt0(n), nt1(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    nt0[i] = em[i].start;
+    nt1[i] = em[i].start + std::max(0.0, em[i].duration);
+  }
+  // V8's tool-change interval before each motion (the first one when there are several).
+  std::map<std::size_t, std::pair<double, double>> changeAt;
+  for (const auto& e : c->estimate.events)
+    if (e.kind == sim::cycle_time::EventKind::kToolChange)
+      changeAt.emplace(e.beforeMotion, std::make_pair(e.start, e.start + std::max(0.0, e.duration)));
+  const double v8Total = c->estimate.totalSeconds;
+  auto gapInterval = [&](std::size_t g) {
+    if (auto it = changeAt.find(g); it != changeAt.end()) return it->second;
+    const double a = g > 0 && g <= n ? nt1[g - 1] : 0.0;
+    const double b = g < n ? nt0[g] : std::max(v8Total, a);
+    return std::make_pair(a, std::max(a, b));
+  };
+  // Runs of consecutive segments with one owner: a motion, or the M06 segments before a motion.
+  auto gapOf = [&](const Segment& g) -> std::int64_t {
+    if (g.change < 0 || static_cast<std::size_t>(g.change) >= toolChanges_.size()) return -1;
+    return toolChanges_[static_cast<std::size_t>(g.change)].nextMotion;
+  };
+  double last = 0.0;
+  std::size_t k = 0;
+  while (k < segments_.size()) {
+    const Segment& first = segments_[k];
+    const std::int64_t gap = first.motion < 0 ? gapOf(first) : -1;
+    std::size_t e = k + 1;
+    while (e < segments_.size() &&
+           (first.motion >= 0 ? segments_[e].motion == first.motion
+                              : segments_[e].motion < 0 && gapOf(segments_[e]) == gap))
+      ++e;
+    double lo = last, hi = last;
+    if (first.motion >= 0 && static_cast<std::size_t>(first.motion) < n) {
+      lo = nt0[static_cast<std::size_t>(first.motion)];
+      hi = nt1[static_cast<std::size_t>(first.motion)];
+    } else if (gap >= 0) {
+      std::tie(lo, hi) = gapInterval(static_cast<std::size_t>(gap));
+    }
+    lo = std::max(lo, last);   // never run backwards (display)
+    hi = std::max(hi, lo);
+    const double a = segments_[k].t0, b = segments_[e - 1].t1;
+    const double count = static_cast<double>(e - k);
+    for (std::size_t j = k; j < e; ++j) {
+      Segment& g = segments_[j];
+      if (b > a) {
+        g.t0 = lo + (g.t0 - a) / (b - a) * (hi - lo);
+        g.t1 = lo + (g.t1 - a) / (b - a) * (hi - lo);
+      } else {
+        g.t0 = lo + static_cast<double>(j - k) / count * (hi - lo);
+        g.t1 = lo + static_cast<double>(j - k + 1) / count * (hi - lo);
+      }
+    }
+    last = hi;
+    k = e;
+  }
+  for (ToolChange& tc : toolChanges_) tc.time = std::numeric_limits<double>::infinity();
+  for (const Segment& g : segments_)
+    if (g.change >= 0 && static_cast<std::size_t>(g.change) < toolChanges_.size())
+      toolChanges_[static_cast<std::size_t>(g.change)].time =
+          std::min(toolChanges_[static_cast<std::size_t>(g.change)].time, g.t0);
+  for (ToolChange& tc : toolChanges_)
+    if (!std::isfinite(tc.time)) tc.time = gapInterval(static_cast<std::size_t>(std::max(0, tc.nextMotion))).first;
+  t0_ = std::move(nt0);
+  t1_ = std::move(nt1);
+  total_ = std::max({v8Total, last, n ? t1_[n - 1] : 0.0});
+  v8Timing_ = true;
+}
+
 void Scene::buildStock() {
   const Box3 box = in_->setup->job.stock;
   const double area = (box.max.x - box.min.x) * (box.max.y - box.min.y);
@@ -481,7 +571,11 @@ void Scene::buildStock() {
     removedSince = false;
   };
   const Vec3 origin = setupOrigin_;
+  const std::size_t reportEvery = std::max<std::size_t>(1, segments_.size() / 50);
+  std::size_t index = 0;
   for (const Segment& g : segments_) {
+    if (in_->progress && index++ % reportEvery == 0)
+      in_->progress(static_cast<double>(index) / static_cast<double>(segments_.size()));
     if (g.kind == SegmentKind::kToolSwap) {
       flush();
       if (swapIndex++ % stride == stride - 1 || stride == 1) snapshot(g.t0, "tool change");
@@ -811,12 +905,26 @@ std::string Scene::write(BlobWriter& blob) const {
   o += ']';
 
   // Timing.
-  o += ",\"timing\":{\"model\":\"display: feed moves at the programmed feed, rapids at each axis's rapid rate, "
-       "fixed tool-change time; not a cycle-time estimate (task V8)\",\"totalSeconds\":";
+  o += ",\"timing\":{\"model\":";
+  str(o, v8Timing_ ? "V8 cycle-time estimate (see cycleTime): motion start and duration; the machine timeline is "
+                     "spread within each motion and the M06 moves within V8's tool-change time"
+                   : "display pacing: feed moves at the programmed feed, rapids at each axis's rapid rate, a fixed "
+                     "tool-change time; the V8 cycle-time estimate is not available (see cycleTime)");
+  o += ",\"v8\":";
+  o += v8Timing_ ? "true" : "false";
+  o += ",\"totalSeconds\":";
   num(o, total_);
-  o += ",\"toolChangeSeconds\":";
-  num(o, in_->timing.toolChangeSeconds);
-  o += ",\"toolChangeSecondsIsPlaceholder\":true,\"fallbackRapid\":";
+  {
+    const auto* cs = in_->cycleSetup;
+    const bool stub = !(cs && cs->model.toolChangeSeconds);
+    const double tc = v8Timing_ ? (stub ? sim::cycle_time::kDefaultToolChangeSeconds : *cs->model.toolChangeSeconds)
+                                : in_->timing.toolChangeSeconds;
+    o += ",\"toolChangeSeconds\":";
+    num(o, tc);
+    o += ",\"toolChangeSecondsIsPlaceholder\":";
+    o += (stub || !v8Timing_) ? "true" : "false";
+  }
+  o += ",\"fallbackRapid\":";
   num(o, in_->timing.fallbackRapid);
   o += '}';
 

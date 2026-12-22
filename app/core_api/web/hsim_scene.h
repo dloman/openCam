@@ -22,10 +22,14 @@
 //   - tool parts (flutes, shank, holder): on the spindle link, hanging from the gauge point by the
 //     tool's gauge length (the REAL tool, not the H value).
 //
-// Timing hook (task V8): motion and segment durations come from TimingModel: feed moves at the
-// programmed feed, rapids with every axis at its own rapid rate (the slowest axis decides), a
-// fixed tool-change time. This is display pacing, not a cycle-time estimate; when the V8
-// cycle-time package lands, replace segmentSeconds() / TimingModel with it (one place).
+// Timing (V8). Motion start and duration ("motion/t0", "motion/t1") are the V8 cycle-time
+// estimate's (SceneInput::cycle, hsim_cycle_time.h). The machine timeline is first laid out with
+// DisplayPacing (feed moves at the programmed feed, rapids at each axis's rapid rate) and then
+// mapped onto the V8 times: the segments of a motion share its V8 interval in proportion to their
+// paced durations, and the M06 segments (Z move, swap) share the V8 tool-change event before the
+// next motion (or the gap between the two motions when V8 counts no change there, Setting 49).
+// Without a V8 estimate (it refused the program) DisplayPacing alone is used and the JSON
+// "timing.model" says so.
 //
 // Determinism: output depends only on the inputs; no unordered containers, no clocks.
 #pragma once
@@ -38,6 +42,7 @@
 #include <string_view>
 #include <vector>
 
+#include "app/core_api/web/hsim_cycle_time.h"
 #include "engine/sim/interp/gcode_interpreter.h"
 #include "engine/sim/machine/kinematics.h"
 #include "engine/sim/machine/machine_sim.h"
@@ -80,12 +85,13 @@ class BlobWriter {
   std::vector<Entry> entries_;
 };
 
-// ---- Timing hook (V8). Every value is display pacing; see the header comment.
-struct TimingModel {
+// ---- Display pacing: lays out the machine timeline before it is mapped onto the V8 times, and
+// is the whole timing only when there is no V8 estimate. See the header comment.
+struct DisplayPacing {
   double fallbackRapid = 15000.0;   // mm/min, an axis whose rapid rate the machine file omits
   double fallbackFeed = 1000.0;     // mm/min, a feed move with no feed (the interpreter rejects most)
-  // PLACEHOLDER: the shop's Haas tool-change time is not measured. Shown as such in the JSON.
-  double toolChangeSeconds = 3.0;
+  // Used only without a V8 estimate: V8's default (a stub, not the shop's measured time).
+  double toolChangeSeconds = sim::cycle_time::kDefaultToolChangeSeconds;
 };
 
 // Kinds of machine timeline segments ("timeline/kind").
@@ -105,7 +111,11 @@ struct SceneInput {
   const sim::InterpOptions* interpOptions = nullptr;
   std::string_view mainText;
   std::vector<std::string> programs;   // index list for "motion/program" ("" = main)
-  TimingModel timing;
+  DisplayPacing timing;
+  const CycleTimeSetup* cycleSetup = nullptr;   // may be null (no interpreter result)
+  const CycleTimeRun* cycle = nullptr;          // may be null or unavailable: display pacing only
+  // Progress of the stock display, fraction in [0, 1] (UI only; may be null).
+  void (*progress)(double fraction) = nullptr;
 };
 
 // Where to show an issue: playback time (seconds) and a 3D point (workpiece-link home frame).
@@ -136,6 +146,7 @@ class Scene {
     std::int32_t motion = -1;       // interpreted motion, -1 for M06 segments
     SegmentKind kind = SegmentKind::kRapid;
     std::int32_t tool = 0;          // tool in the spindle during the segment
+    std::int32_t change = -1;       // M06 segments: index into the tool changes
   };
   struct ToolChange {
     double time = 0.0;
@@ -180,7 +191,9 @@ class Scene {
   std::vector<Frame> poses(const std::array<double, 3>& q) const;
   double gaugeOf(int tool) const;
   void buildTimeline();
+  void applyEstimate();
   void buildStock();
+  bool v8Timing_ = false;           // times are the V8 estimate's
   std::optional<sim::machine::KinematicModel> kin_;
 };
 

@@ -24,9 +24,9 @@
 <body>
   <header class="toolbar">
     <strong class="brand">hsim</strong>
-    <label class="button" title="Machine file (hsim.machine/1)">Machine…<input id="open-machine" type="file" accept=".json,application/json" hidden></label>
+    <label class="button" title="Machine file (hsim.machine/2)">Machine…<input id="open-machine" type="file" accept=".json,application/json" hidden></label>
     <span id="machine-name" class="filename">no machine</span>
-    <label class="button" title="Job file (hsim.job/1): offsets, tools, stock, fixtures">Job…<input id="open-job" type="file" accept=".json,application/json" hidden></label>
+    <label class="button" title="Job file (hsim.job/2, mm or inch): offsets, tools, tool length reference, stock, fixtures">Job…<input id="open-job" type="file" accept=".json,application/json" hidden></label>
     <span id="job-name" class="filename">no job</span>
     <label class="button" title="Main NC program">Program…<input id="open-program" type="file" accept=".nc,.tap,.txt,.ngc,.cnc,text/plain" hidden></label>
     <span id="program-name" class="filename">no program</span>
@@ -40,16 +40,29 @@
       <option value="nolength">Missing G43 (tool length), test machine: holder crash</option>
       <option value="unknown">Unknown code, test machine: cannot verify</option>
       <option value="placeholder">Simple contour on the shop Haas (PLACEHOLDER machine)</option>
+      <option value="shop">Shop inch job template (table setter, placeholders) on the shop Haas</option>
+      <option value="note">Simple contour with G187 P1: note, still verified</option>
+      <option value="load100k">Load test: 100,000 motions (synthetic; about a minute)</option>
+      <option value="load1m">Load test: 1,000,000 motions (synthetic; many minutes, much memory)</option>
     </select>
     <span class="spacer"></span>
     <span class="hint">or drop files anywhere</span>
+    <label title="Units of every readout (the engine works in mm; the shop's control is in inch)">Units
+      <select id="units">
+        <option value="inch">in</option>
+        <option value="mm">mm</option>
+      </select>
+    </label>
     <button id="about-open" title="Licences, source code, and what hsim checks">About</button>
   </header>
 
   <div id="banner" class="banner banner-idle" role="status" aria-live="polite">
     <span id="banner-title">Open a machine file, a job file, and an NC program</span>
     <span id="banner-detail"></span>
+    <span class="spacer"></span>
+    <button id="cancel" title="Stop this check (the result is then not verified)" hidden>Cancel</button>
   </div>
+  <div id="progress" class="progress" hidden><div id="progress-bar"></div></div>
 
   <main class="layout">
     <section class="panel program-panel">
@@ -94,7 +107,26 @@
           </select>
         </label>
         <input id="scrub" type="range" min="0" max="10000" value="0" step="1" title="Scrub through the program">
-        <span id="clock" class="clock">0.0 / 0.0 s</span>
+        <span id="clock" class="clock">0.0 s / 0.0 s</span>
+        <label title="Rapid override for the cycle-time estimate and playback clock (Haas: 5, 25, 50, 100 %)">Rapid
+          <select id="rapid-override">
+            <option value="100" selected>100%</option>
+            <option value="50">50%</option>
+            <option value="25">25%</option>
+            <option value="5">5%</option>
+          </select>
+        </label>
+        <label title="Feed override for the cycle-time estimate and playback clock (Haas: 10..200 %)">Feed
+          <select id="feed-override">
+            <option value="10">10%</option><option value="20">20%</option><option value="30">30%</option>
+            <option value="40">40%</option><option value="50">50%</option><option value="60">60%</option>
+            <option value="70">70%</option><option value="80">80%</option><option value="90">90%</option>
+            <option value="100" selected>100%</option><option value="110">110%</option><option value="120">120%</option>
+            <option value="130">130%</option><option value="140">140%</option><option value="150">150%</option>
+            <option value="160">160%</option><option value="170">170%</option><option value="180">180%</option>
+            <option value="190">190%</option><option value="200">200%</option>
+          </select>
+        </label>
         <button id="prev-issue" title="Previous issue (P)">◀ Issue</button>
         <button id="next-issue" title="Next issue (N)">Issue ▶</button>
       </div>
@@ -103,13 +135,16 @@
     <section class="panel issues-panel">
       <h2>Issues <span id="issue-count" class="count">0</span> <span id="issue-breakdown" class="breakdown"></span></h2>
       <div id="setup-info" class="setup-info"></div>
-      <div id="tool-info" class="tool-info"></div>
-      <div id="placeholders" class="placeholders" hidden>
-        <strong>PLACEHOLDER machine file.</strong> These values are not measurements of the machine, so
-        hsim cannot verify any program with it until each is measured and the file is reviewed:
-        <ul id="placeholder-list"></ul>
-      </div>
+      <div id="placeholders" class="placeholders" hidden></div>
       <ol id="issues"></ol>
+      <details id="cycle-box" class="section" open>
+        <summary>Cycle time <span id="cycle-total" class="summary-value"></span></summary>
+        <div id="cycle-time" class="section-body"></div>
+      </details>
+      <details id="setup-box" class="section">
+        <summary>Setup: offsets, tools, placeholders</summary>
+        <div id="setup-panel" class="section-body"></div>
+      </details>
       <details>
         <summary>What the result depends on (assumptions)</summary>
         <ul id="assumptions"></ul>
@@ -119,8 +154,8 @@
         <ul id="display-notes"></ul>
       </details>
       <p class="caution">hsim narrows risk; it does not replace care. Prove out first runs with single
-        block and feed and rapid override (decision 0009). Times are display pacing, not a cycle-time
-        estimate.</p>
+        block and feed and rapid override (decision 0009). Times are the V8 cycle-time estimate; it
+        uses placeholder values until the shop measures them (listed under Cycle time).</p>
     </section>
   </main>
 
