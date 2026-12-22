@@ -341,7 +341,8 @@ CAM_TEST(PrerunCheck, ShopTemplateIsCannotVerifyOnly) {
   Setup s{machine.value(), job.value()};
   const char* program =
       "%\nO1000\nG20 G90 G17 G40 G49 G80\nT2 M06\nG00 G54 X0. Y0. S5000 M03\nG43 H02 Z1.\nG01 Z-0.1 F10.\n"
-      "G41 D02 X1. F20.\nG40 X0.\nG00 Z1.\nT3 M06\nG43 H03 Z1.\nG81 Z-0.5 R0.1 F5.\nG80\nM30\n%\n";
+      "G41 D02 X1. F20.\nG40 X0.\nG00 Z1.\nT3 M06\nG43 H03 Z1.\nG81 Z-0.5 R0.1 F5.\nG80\n"
+      "T4 M06\nS800 M03\nG43 H04 Z1.\nG85 Z-0.5 R0.1 F3.\nG80\nM30\n%\n";
   const auto issues = check(s, program);
   std::size_t jobPlaceholders = 0;
   for (const Issue& i : issues) {
@@ -351,6 +352,7 @@ CAM_TEST(PrerunCheck, ShopTemplateIsCannotVerifyOnly) {
   }
   CAM_EXPECT(jobPlaceholders == s.job.placeholders.size());
   CAM_EXPECT(jobPlaceholders >= 10);
+  CAM_EXPECT(s.job.boringBars.size() == 1 && s.job.boringBars[0].tool == 4);  // T4, a placeholder
 }
 
 CAM_TEST(PrerunCheck, ToolGeometry) {

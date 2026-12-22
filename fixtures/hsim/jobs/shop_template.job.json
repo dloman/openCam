@@ -1,7 +1,7 @@
 {
   "schema": "hsim.job/3",
   "units": "inch",
-  "description": "TEMPLATE for a job on the shop's Haas (classic control in INCH). Every number is a PLACEHOLDER to be replaced with the values on the control's screens, in inch, exactly as shown: work offsets from the WORK ZERO OFFSET page (G54 found on the stock with the Haimer), H values from the TOOL OFFSET page (T1, the Haimer at zero-zero, is the reference tool with H1 = 0; every other tool is touched off on the table tool setter by the macro, so its H is its length minus the Haimer's and may be positive or negative), D values from the same page (Setting 40: diameter), the Haimer's length at zero-zero, and each tool's real gauge length (gauge line to tip) and holder. Copy this file per job, fill it in, delete each value's entry from placeholders, and hsim stops reporting 'cannot verify' for it. Until then every run is 'cannot verify'. See docs/formats/hsim-setup.md.",
+  "description": "TEMPLATE for a job on the shop's Haas (classic control in INCH). Every number is a PLACEHOLDER to be replaced with the values on the control's screens, in inch, exactly as shown: work offsets from the WORK ZERO OFFSET page (G54 found on the stock with the Haimer), H values from the TOOL OFFSET page (T1, the Haimer at zero-zero, is the reference tool with H1 = 0; every other tool is touched off on the table tool setter by the macro, so its H is its length minus the Haimer's and may be positive or negative), D values from the same page (Setting 40: diameter), the boring bar (T4, job key boring_bars) measured on the bar with its oriented insert direction left \"unset\" until it is read off the machine, the Haimer's length at zero-zero, and each tool's real gauge length (gauge line to tip) and holder. Copy this file per job, fill it in, delete each value's entry from placeholders, and hsim stops reporting 'cannot verify' for it. Until then every run is 'cannot verify'. See docs/formats/hsim-setup.md.",
   "machine_id": "shop-haas-vmc",
   "work_offsets": {
     "G54": [-15.0, -8.0, -12.0]
@@ -9,7 +9,8 @@
   "length_offsets": {
     "1": {"geometry": 0.0, "wear": 0.0},
     "2": {"geometry": -2.0, "wear": 0.0},
-    "3": {"geometry": -1.5, "wear": 0.0}
+    "3": {"geometry": -1.5, "wear": 0.0},
+    "4": {"geometry": -1.0, "wear": 0.0}
   },
   "diameter_offsets": {
     "2": {"geometry": 0.5, "wear": 0.0},
@@ -28,7 +29,12 @@
        "description": "PLACEHOLDER: 3/8 in 118 deg jobber drill",
        "cutter": {"shape": "drill", "diameter": 0.375, "tip_angle_deg": 118.0, "flute_length": 2.0, "shank_diameter": 0.375, "overall_length": 4.0},
        "holder": {"name": "PLACEHOLDER: CT40 ER32 collet chuck", "profile": [[0.875, 0.0], [1.25, 0.6], [1.25, 1.4], [0.8, 2.5]]},
-       "stick_out": 2.0, "gauge_length": 4.5}
+       "stick_out": 2.0, "gauge_length": 4.5},
+      {"id": "t4", "number": 4, "length_offset": 4, "diameter_offset": 4,
+       "description": "PLACEHOLDER: boring bar, 1/2 in bar, insert cutting a 3/4 in bore (cutter diameter = 2 x insert_reach)",
+       "cutter": {"shape": "flat", "diameter": 0.75, "flute_length": 2.0, "shank_diameter": 0.75, "overall_length": 5.0},
+       "holder": {"name": "PLACEHOLDER: CT40 boring bar holder", "profile": [[0.875, 0.0], [1.25, 0.6], [1.25, 1.4], [0.8, 2.5]]},
+       "stick_out": 2.5, "gauge_length": 5.0}
     ]
   },
   "setup_wcs": "G54",
@@ -44,6 +50,9 @@
   "tool_length_reference": {"kind": "reference_tool", "tool": 1, "gauge_length": 6.0},
   "length_check_tolerance": 0.002,
   "g52_at_start": "unset",
+  "boring_bars": [
+    {"tool": 4, "bar_diameter": 0.5, "insert_reach": 0.375, "insert_width": 0.15, "insert_height": 0.15, "insert_direction_deg": "unset"}
+  ],
   "placeholders": [
     {"field": "g52_at_start", "note": "G52 shift on the control's work offset page (kept through power-up, RESET and M30 with Setting 33 HAAS); enter [x, y, z] in inch, usually [0, 0, 0]"},
     {"field": "tool_length_reference.gauge_length", "note": "T1 Haimer length, gauge line to ball tip with the dial at zero-zero (compressed), in inch. Measure one tool's real gauge length (presetter or height gauge from the holder's gauge line) and subtract its H: Haimer length = L - H"},
@@ -55,6 +64,9 @@
     {"field": "diameter_offsets.3", "note": "D3 geometry and wear from the TOOL OFFSET page (diameter, Setting 40)"},
     {"field": "tool_library.tools[0]", "note": "T2: cutter, holder profile, stick-out, and real gauge length (gauge line to tip; = H2 + Haimer length)"},
     {"field": "tool_library.tools[1]", "note": "T3: cutter, holder profile, stick-out, and real gauge length (gauge line to tip; = H3 + Haimer length)"},
+    {"field": "length_offsets.4", "note": "H4 (boring bar) geometry and wear from the TOOL OFFSET page"},
+    {"field": "tool_library.tools[2]", "note": "T4 boring bar: cutter (diameter = the bore the insert cuts = 2 x insert_reach), holder profile, stick-out, and real gauge length (= H4 + Haimer length)"},
+    {"field": "boring_bars[0]", "note": "T4 boring bar: bar diameter, insert reach (spindle axis to cutting edge), insert width and height, measured on the bar. Leave insert_direction_deg \"unset\" until the machinist has looked at the oriented bar (M19) on the machine; it is not listed here because \"unset\" only makes the motions that need it cannot verify"},
     {"field": "stock", "note": "stock box in G54 coordinates (part zero on the top-left corner of the stock as the Haimer found it)"},
     {"field": "fixtures", "note": "vise jaws, parallels, and vise body measured, in G54 coordinates"},
     {"field": "length_check_tolerance", "note": "how far H plus the Haimer length may differ from each tool's gauge length (0.002 in proposed)"}
