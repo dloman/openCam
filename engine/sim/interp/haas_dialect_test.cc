@@ -393,7 +393,7 @@ CAM_TEST(Subprograms, ExternalNestedTwoDeep) {
   CAM_EXPECT(r.value().programNumber == "1");  // subprogram O headers do not replace it
 
   // An error inside the inner program names it and the call chain.
-  opt.subprograms[2000] = "O2000\nG91 G1 Z-1.\nG187\nM99\n";
+  opt.subprograms[2000] = "O2000\nG91 G1 Z-1.\nG150\nM99\n";
   auto bad = interpret("O1\nG90 G0 X0 Y0 Z5\nM98 P1000\nM30\n", opt);
   CAM_ASSERT(!bad.ok());
   CAM_EXPECT(contains(bad.error().message, "O2000 line 3: unsupported G code"));
@@ -493,4 +493,814 @@ CAM_TEST(HaasCorpus, ProfileInSubprogramAtTwoDepths) {
   // Without the subprogram the job cannot be verified.
   auto missing = interpret(main, compOptions(CompStartup::kTypeA));
   CAM_EXPECT(!missing.ok() && contains(missing.error().message, "line 11: M98: program O1000"));
+}
+
+// ================================================================ V6 Haas dialect: codes, cycles,
+// offsets. Expected motions are computed by hand in the comments; tolerance 1e-9 mm unless stated.
+// [WB p.N] = Haas Mill Programming Workbook (January 2005), the source for the behaviour tested.
+
+namespace {
+
+bool isNaN(double v) { return std::isnan(v); }
+
+// Component-wise comparison where NaN (position unknown) equals NaN.
+bool sameVec(Vec3 a, Vec3 b, double tol) {
+  auto same = [tol](double x, double y) { return (isNaN(x) && isNaN(y)) || std::fabs(x - y) <= tol; };
+  return same(a.x, b.x) && same(a.y, b.y) && same(a.z, b.z);
+}
+
+// Runs and expects a refusal of `kind` whose message contains `part` (and "line N:" when given).
+void expectRefused(const std::string& prog, const InterpOptions& opt, RefusalKind kind, const std::string& part,
+                   int line = 0, int srcLine = __builtin_LINE()) {
+  InterpFailure f;
+  auto r = interpret(prog, opt, &f);
+  if (r.ok()) {
+    ::cam::testing::reportFailure(__FILE__, srcLine, "expected a refusal containing '" + part + "'");
+    return;
+  }
+  if (f.kind != kind)
+    ::cam::testing::reportFailure(__FILE__, srcLine, std::string("refusal kind ") + refusalKindName(f.kind) +
+                                                         ", wanted " + refusalKindName(kind) + ": " + f.message);
+  if (f.message != r.error().message) ::cam::testing::reportFailure(__FILE__, srcLine, "failure message differs");
+  if (!contains(r.error().message, part))
+    ::cam::testing::reportFailure(__FILE__, srcLine, "message '" + r.error().message + "' lacks '" + part + "'");
+  if (line > 0 && !contains(r.error().message, "line " + std::to_string(line) + ":"))
+    ::cam::testing::reportFailure(__FILE__, srcLine, "message '" + r.error().message + "' not on line " + std::to_string(line));
+}
+
+struct Mv {
+  MotionKind kind;
+  Vec3 to;
+  double feed = -1;  // < 0: not checked
+};
+
+// Checks kinds, end points and continuity of motions[first..] against `want`.
+void expectMotions(const std::vector<Motion>& got, std::size_t first, const std::vector<Mv>& want,
+                   int srcLine = __builtin_LINE()) {
+  if (got.size() != first + want.size()) {
+    ::cam::testing::reportFailure(__FILE__, srcLine, "motion count " + std::to_string(got.size() - first) + ", wanted " +
+                                                         std::to_string(want.size()));
+    return;
+  }
+  for (std::size_t i = 0; i < want.size(); ++i) {
+    const Motion& m = got[first + i];
+    if (m.kind != want[i].kind || !sameVec(m.to, want[i].to, 1e-9) ||
+        (want[i].feed >= 0 && std::fabs(m.feed - want[i].feed) > 1e-9))
+      ::cam::testing::reportFailure(__FILE__, srcLine, "motion " + std::to_string(i) + " differs: to (" +
+                                                           std::to_string(m.to.x) + ", " + std::to_string(m.to.y) + ", " +
+                                                           std::to_string(m.to.z) + ")");
+    if (i + first > 0 && !sameVec(m.from, got[first + i - 1].to, 1e-9))
+      ::cam::testing::reportFailure(__FILE__, srcLine, "motion " + std::to_string(i) + " does not start where the last ended");
+  }
+}
+
+std::vector<Vec3> cycleBottoms(const InterpResult& r, double z) {
+  std::vector<Vec3> out;
+  for (const auto& m : r.motions)
+    if (m.fromCycle && m.kind == MotionKind::kLinear && std::fabs(m.to.z - z) < 1e-9) out.push_back(m.to);
+  return out;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- M codes
+
+// M codes run after the block's motion [WB p.19-20]: the rapid on line 1 runs with the spindle
+// still stopped; M04 / M05 / M03 change the direction recorded on later motions.
+CAM_TEST(HaasMCodes, SpindleStateAfterTheBlocksMotion) {
+  auto r = interpret("G90 G0 X0 Y0 Z10 S1000 M03\nG1 Z0 F100\nM04\nG1 Z-1\nM05\nG0 Z10\nM30\n");
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 4);
+  CAM_EXPECT(!m[0].spindleOn && m[0].spindleDirection == 0);
+  CAM_EXPECT(m[1].spindleOn && m[1].spindleDirection == 1);
+  CAM_EXPECT(m[2].spindleOn && m[2].spindleDirection == -1);
+  CAM_EXPECT(!m[3].spindleOn && m[3].spindleDirection == 0);
+  CAM_EXPECT(m[1].spindleRpm == 1000.0);
+}
+
+// M06 loads the selected tool and stops spindle and coolant [WB p.19]; the tool change is an event.
+CAM_TEST(HaasMCodes, ToolChangeStopsSpindleAndCoolant) {
+  auto r = interpret("T3 M06\nG90 G0 X0 Y0 Z10 S900 M03\nM08\nT4\nG0 Z20\nM06\nG0 Z30\nM30\n");
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 3);
+  CAM_EXPECT(m[0].tool == 3 && m[0].requestedTool == 3 && !m[0].floodCoolant);
+  CAM_EXPECT(m[1].tool == 3 && m[1].requestedTool == 4 && m[1].floodCoolant && m[1].spindleOn);
+  CAM_EXPECT(m[2].tool == 4 && !m[2].floodCoolant && !m[2].spindleOn);
+  int changes = 0;
+  for (const auto& e : r.value().events)
+    if (e.kind == EventKind::kToolChange) {
+      ++changes;
+      CAM_EXPECT((changes == 1 && e.tool == 3 && e.line == 1 && e.motionIndex == 0) ||
+                 (changes == 2 && e.tool == 4 && e.line == 6 && e.motionIndex == 2));
+    }
+  CAM_EXPECT(changes == 2);
+  // M06 with motion in the block: the order is not modelled.
+  expectRefused("T1 M06 G0 X1\n", {}, RefusalKind::kCannotVerify, "M06 in a block with motion", 1);
+}
+
+CAM_TEST(HaasMCodes, OneMCodePerBlock) {
+  expectRefused("G0 X0 Y0 Z1\nM03 M08\n", {}, RefusalKind::kControlAlarm, "more than one M code", 2);
+}
+
+// M00 stops spindle and coolant [WB p.19]. M01 does the same with OPT STOP on, nothing with it
+// off, and (switch unknown) is taken as stopping, the worst case for the checks that follow.
+CAM_TEST(HaasMCodes, ProgramStopAndOptionalStop) {
+  const std::string prog = "G90 G0 X0 Y0 Z10 S500 M03\nM08\nM01\nG0 Z20\nM00\nG0 Z30\nM30\n";
+  InterpOptions off;
+  off.optionalStop = OptionalStopSwitch::kOff;
+  auto a = interpret(prog, off);
+  CAM_ASSERT(a.ok());
+  CAM_EXPECT(a.value().motions[1].spindleOn && a.value().motions[1].floodCoolant);
+  CAM_EXPECT(!a.value().motions[2].spindleOn && !a.value().motions[2].floodCoolant);
+  auto b = interpret(prog);
+  CAM_ASSERT(b.ok());
+  CAM_EXPECT(!b.value().motions[1].spindleOn);
+  bool sawOptional = false, sawStop = false;
+  for (const auto& e : b.value().events) {
+    if (e.kind == EventKind::kOptionalStop) {
+      sawOptional = true;
+      CAM_EXPECT(!e.switchKnown && e.stops && e.line == 3);
+    }
+    if (e.kind == EventKind::kProgramStop) sawStop = e.line == 5;
+  }
+  CAM_EXPECT(sawOptional && sawStop);
+}
+
+CAM_TEST(HaasMCodes, CoolantOrientAndRefusedCodes) {
+  auto r = interpret("G90 G0 X0 Y0 Z10 S500 M03\nM88\nG0 Z11\nM08\nG0 Z12\nM89\nG0 Z13\nM09\nG0 Z14\nM19\nG0 Z15\nM30\n");
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 6);
+  CAM_EXPECT(m[1].throughSpindleCoolant && !m[1].floodCoolant);
+  CAM_EXPECT(m[2].throughSpindleCoolant && m[2].floodCoolant);
+  CAM_EXPECT(!m[3].throughSpindleCoolant && m[3].floodCoolant);
+  CAM_EXPECT(!m[4].throughSpindleCoolant && !m[4].floodCoolant && m[4].spindleOn);
+  CAM_EXPECT(!m[5].spindleOn);  // M19 orients (stops) the spindle
+  int coolant = 0, orient = 0;
+  for (const auto& e : r.value().events) {
+    coolant += e.kind == EventKind::kCoolant;
+    orient += e.kind == EventKind::kSpindleOrient;
+  }
+  CAM_EXPECT(coolant == 4 && orient == 1);
+  expectRefused("M19 P90.\n", {}, RefusalKind::kUnusedWord, "word 'P' has no meaning", 1);
+  expectRefused("M16\n", {}, RefusalKind::kUnsupportedCode, "unsupported M code M16", 1);
+  expectRefused("M07\n", {}, RefusalKind::kUnsupportedCode, "unsupported M code M7", 1);
+}
+
+// ---------------------------------------------------------------- G04, G103, G187, refused codes
+
+// G04 P: no fraction = ms, fraction = s [WB p.46]; seconds only when dwellPUnits says so.
+CAM_TEST(HaasMisc, DwellRecordsP) {
+  const std::string prog = "G4 P250\nG04 P1.5\nM30\n";
+  auto raw = interpret(prog);
+  CAM_ASSERT(raw.ok());
+  const auto& e = raw.value().events;
+  CAM_ASSERT(e.size() == 2);
+  CAM_EXPECT(e[0].kind == EventKind::kDwell && e[0].dwellP == 250 && !e[0].dwellPHasDecimal && isNaN(e[0].dwellSeconds));
+  CAM_EXPECT(e[1].dwellP == 1.5 && e[1].dwellPHasDecimal && isNaN(e[1].dwellSeconds));
+  InterpOptions haas;
+  haas.dwellPUnits = DwellPUnits::kDecimalSecondsIntegerMilliseconds;
+  auto h = interpret(prog, haas);
+  CAM_ASSERT(h.ok());
+  CAM_EXPECT_NEAR(h.value().events[0].dwellSeconds, 0.25, 1e-12);
+  CAM_EXPECT_NEAR(h.value().events[1].dwellSeconds, 1.5, 1e-12);
+  InterpOptions secs;
+  secs.dwellPUnits = DwellPUnits::kSeconds;
+  auto s = interpret(prog, secs);
+  CAM_ASSERT(s.ok());
+  CAM_EXPECT_NEAR(s.value().events[0].dwellSeconds, 250.0, 1e-12);
+  expectRefused("G4 X1.\n", {}, RefusalKind::kCannotVerify, "G04 with axis words", 1);
+  expectRefused("G4\n", {}, RefusalKind::kControlAlarm, "G04 needs P", 1);
+  expectRefused("G0 X0 Y0 Z1\nG4 P1. G1 X1 F10\n", {}, RefusalKind::kCannotVerify, "motion G code in the same block", 2);
+}
+
+CAM_TEST(HaasMisc, LookAheadAndSmoothnessAccepted) {
+  auto r = interpret("G103 P5\nG187 P2\nG0 X0 Y0 Z1\nM30\n");
+  CAM_ASSERT(r.ok());
+  CAM_EXPECT(r.value().motions.size() == 1);
+  CAM_EXPECT(r.value().warnings.size() >= 2 && contains(r.value().warnings[0], "line 1: G103"));
+  CAM_EXPECT(contains(r.value().warnings[1], "Setting 85"));
+  expectRefused("G103 P20\n", {}, RefusalKind::kControlAlarm, "G103 needs P0..P15", 1);
+  expectRefused("G187\n", {}, RefusalKind::kCannotVerify, "G187 is modelled only with P1", 1);
+  expectRefused("G187 X1.\n", {}, RefusalKind::kCannotVerify, "G187", 1);
+  expectRefused("G187 P1 E0.01\n", {}, RefusalKind::kUnsupportedWord, "unsupported word 'E'", 1);
+}
+
+CAM_TEST(HaasMisc, RefusedGCodes) {
+  for (const char* code : {"G60 X1.", "G51 P2.", "G68 R30.", "G44 H1 Z1.", "G50", "G69", "G150", "G05.1"})
+    expectRefused(std::string("G0 X0 Y0 Z10\n") + code + "\n", {}, RefusalKind::kUnsupportedCode, "unsupported G code", 2);
+  for (const char* code : {"G87", "G88"})
+    expectRefused(std::string("G0 X0 Y0 Z10\n") + code + " Z-5. R1. F100.\n", {}, RefusalKind::kUnsupportedCode,
+                  "manual retract", 2);
+}
+
+// Every I/J/K/R/Q/P/L/H word must be read by something in the block.
+CAM_TEST(HaasMisc, UnusedWordsAreRefused) {
+  expectRefused("G0 X0 Y0 Z1\nG1 X2 Q1 F100\n", {}, RefusalKind::kUnusedWord, "word 'Q'", 2);
+  expectRefused("G0 X1 R5\n", {}, RefusalKind::kUnusedWord, "word 'R'", 1);
+  expectRefused("G0 X1 L2\n", {}, RefusalKind::kUnusedWord, "word 'L'", 1);
+  expectRefused("G0 X0 Y0 Z10\nG81 X1 Y1 Z-1 R1 Q1 F100\n", {}, RefusalKind::kUnusedWord, "word 'Q'", 2);
+  expectRefused("G0 X0 Y0 Z10\nG81 X1 Y1 Z-1 R1 P1. F100\n", {}, RefusalKind::kUnusedWord, "word 'P'", 2);
+  expectRefused("G0 X1 H1\n", {}, RefusalKind::kCannotVerify, "H word without G43", 1);
+  expectRefused("G0 X0 Y0 Z1\nG43 Z1\n", {}, RefusalKind::kCannotVerify, "G43 without an H word", 2);
+}
+
+// ---------------------------------------------------------------- per-motion state
+
+CAM_TEST(HaasState, LengthCompDRegisterIncrementalAndWorkOffsets) {
+  auto r = interpret(
+      "T2 M06\n"                      // 1
+      "G90 G55 G0 X0 Y0 Z50 S100 M03\n" // 2
+      "G43 H02 Z25. D7\n"            // 3
+      "G91 G0 X1.\n"                 // 4
+      "G90 G49 G0 Z30.\n"            // 5
+      "G110 G0 X2.\n"                // 6
+      "G129 G0 X3.\n"                // 7
+      "M30\n");
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 6);
+  CAM_EXPECT(!m[0].lengthComp && m[0].hRegister == -1 && m[0].wcs == "G55" && !m[0].incremental);
+  CAM_EXPECT(m[1].lengthComp && m[1].hRegister == 2 && m[1].dRegister == 7);
+  CAM_EXPECT(m[2].incremental && m[2].lengthComp && nearlyEqual(m[2].to, Vec3{1, 0, 25}, 1e-12));
+  CAM_EXPECT(!m[3].lengthComp && m[3].hRegister == -1 && !m[3].incremental);
+  CAM_EXPECT(m[4].wcs == "G154 P1");   // G110-G129 = G154 P1-P20 [WB p.43]
+  CAM_EXPECT(m[5].wcs == "G154 P20");
+  for (const auto& x : m) CAM_EXPECT(!x.g28Block && !x.g53Block && !x.machineCoords && x.offsetChanges == 0);
+}
+
+// G154 was a five-axis tapping cycle before software 12.02 [WB p.43]: only with the option.
+CAM_TEST(HaasState, G154NeedsTheSoftwareVersion) {
+  expectRefused("G154 P7 G0 X0 Y0 Z1\n", {}, RefusalKind::kNeedsMachineSetting, "software 12.02", 1);
+  InterpOptions opt;
+  opt.g154SelectsWorkOffset = true;
+  auto r = interpret("G154 P7 G0 X0 Y0 Z1\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  CAM_EXPECT(r.value().motions[0].wcs == "G154 P7");
+  expectRefused("G154 P100 G0 X0\n", opt, RefusalKind::kControlAlarm, "G154 needs P1..P99", 1);
+  expectRefused("G154 G0 X0\n", opt, RefusalKind::kControlAlarm, "G154 needs P1..P99", 1);
+}
+
+// ---------------------------------------------------------------- G28 and G53
+
+// "G28 G91 Z0." and "G91 G28 Z0." both go straight up to Z home (intermediate point = the
+// current point) [WB p.47]; G91 stays active afterwards.
+CAM_TEST(HaasHome, G28IncrementalBothOrders) {
+  for (const char* g28 : {"G28 G91 Z0.", "G91 G28 Z0."}) {
+    auto r = interpret(std::string("G90 G0 X10 Y20 Z5\n") + g28 + "\nG90\nM30\n");
+    CAM_ASSERT(r.ok());
+    const auto& m = r.value().motions;
+    CAM_ASSERT(m.size() == 2);
+    CAM_EXPECT(m[1].kind == MotionKind::kHome && m[1].line == 2 && m[1].g28Block && m[1].incremental);
+    CAM_EXPECT(nearlyEqual(m[1].from, Vec3{10, 20, 5}, 1e-12));
+    CAM_EXPECT(m[1].to.x == 10 && m[1].to.y == 20 && isNaN(m[1].to.z));
+  }
+  // G90: through the absolute intermediate point Z20, then home.
+  auto a = interpret("G90 G0 X10 Y20 Z5\nG28 Z20.\nM30\n");
+  CAM_ASSERT(a.ok());
+  const double nan = std::nan("");
+  expectMotions(a.value().motions, 1, {{MotionKind::kRapid, {10, 20, 20}}, {MotionKind::kHome, {10, 20, nan}}});
+  CAM_EXPECT(a.value().motions[1].g28Block && a.value().motions[2].g28Block);
+  // No axis words: every axis straight home.
+  auto all = interpret("G90 G0 X10 Y20 Z5\nG28\nM30\n");
+  CAM_ASSERT(all.ok());
+  const auto& h = all.value().motions.back();
+  CAM_EXPECT(h.kind == MotionKind::kHome && isNaN(h.to.x) && isNaN(h.to.y) && isNaN(h.to.z));
+  expectRefused("G90 G0 X0 Y0 Z10\nG81 Z-1 R1 F100\nG28 G91 Z0\n", {}, RefusalKind::kCannotVerify,
+                "G28 while a canned cycle is active", 3);
+}
+
+// G53: non-modal machine-coordinate rapid [WB p.48], reported with machineCoords; refused
+// until the caller says the machine simulator places it.
+CAM_TEST(HaasHome, G53MachineCoordinates) {
+  const std::string prog = "G90 G0 X10 Y20 Z5\nG53 G49 Z0.\nG53 X-100. Y-50.\nG0 X1 Y2 Z3\nM30\n";
+  expectRefused(prog, {}, RefusalKind::kNotEnabled, "G53 machine-coordinate move", 2);
+  InterpOptions opt;
+  opt.allowMachineCoordinateMoves = true;
+  auto r = interpret(prog, opt);
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 4);
+  CAM_EXPECT(m[1].kind == MotionKind::kRapid && m[1].machineCoords && m[1].g53Block);
+  CAM_EXPECT(nearlyEqual(m[1].from, Vec3{10, 20, 5}, 1e-12));
+  CAM_EXPECT(m[1].to.x == 10 && m[1].to.y == 20 && isNaN(m[1].to.z));
+  CAM_EXPECT(isNaN(m[1].machineTo.x) && isNaN(m[1].machineTo.y) && m[1].machineTo.z == 0.0);
+  CAM_EXPECT(isNaN(m[2].to.x) && isNaN(m[2].to.y) && isNaN(m[2].to.z));
+  CAM_EXPECT(m[2].machineTo.x == -100.0 && m[2].machineTo.y == -50.0 && isNaN(m[2].machineTo.z));
+  CAM_EXPECT(!m[3].machineCoords && !m[3].g53Block && nearlyEqual(m[3].to, Vec3{1, 2, 3}, 1e-12));
+  // Inch program: machine coordinates scale too.
+  InterpOptions inch = opt;
+  inch.controlInInch = true;
+  auto in = interpret("G20 G90 G0 X1. Y1. Z1.\nG53 Z-1.\nM30\n", inch);
+  CAM_ASSERT(in.ok());
+  CAM_EXPECT_NEAR(in.value().motions[1].machineTo.z, -25.4, 1e-12);
+  // Refusals.
+  expectRefused("G0 X0 Y0 Z5\nG43 H1 Z5\nG53 Z0\n", opt, RefusalKind::kCannotVerify, "tool length compensation active", 3);
+  expectRefused("G0 X0 Y0 Z5\nG91 G53 Z0\n", opt, RefusalKind::kCannotVerify, "G53 in G91", 2);
+  expectRefused("G0 X0 Y0 Z5\nG53 G1 Z0 F100\n", opt, RefusalKind::kCannotVerify, "only as a rapid", 2);
+  expectRefused("G0 X0 Y0 Z5\nG53\n", opt, RefusalKind::kControlAlarm, "G53 without axis words", 2);
+  expectRefused("G0 X0 Y0 Z5\nG53 G28 Z0\n", opt, RefusalKind::kCannotVerify, "more than one of", 2);
+}
+
+// ---------------------------------------------------------------- canned cycles
+
+CAM_TEST(HaasCycles, G85G86G89Boring) {
+  // G85: feed in, feed out to R, rapid to the initial level (G98).
+  auto g85 = interpret("G90 G0 X0 Y0 Z10 S500 M03\nG98 G85 X5 Y5 Z-4 R2 F100\nG80\nM30\n");
+  CAM_ASSERT(g85.ok());
+  expectMotions(g85.value().motions, 1,
+                {{MotionKind::kRapid, {5, 5, 10}}, {MotionKind::kRapid, {5, 5, 2}}, {MotionKind::kLinear, {5, 5, -4}, 100},
+                 {MotionKind::kLinear, {5, 5, 2}, 100}, {MotionKind::kRapid, {5, 5, 10}}});
+  CAM_EXPECT(g85.value().motions[3].cycleCode == 85);
+  // G86: feed in, spindle stop, rapid out; the spindle is running again after the cycle.
+  auto g86 = interpret("G90 G0 X0 Y0 Z10 S500 M03\nG0 Z11\nG98 G86 X5 Y5 Z-4 R2 F100\nG0 Z12\nM30\n");
+  CAM_ASSERT(g86.ok());
+  const auto& m86 = g86.value().motions;
+  expectMotions(m86, 2,
+                {{MotionKind::kRapid, {5, 5, 11}}, {MotionKind::kRapid, {5, 5, 2}}, {MotionKind::kLinear, {5, 5, -4}, 100},
+                 {MotionKind::kRapid, {5, 5, 11}}, {MotionKind::kRapid, {5, 5, 12}}});
+  CAM_EXPECT(m86[4].spindleOn && !m86[5].spindleOn && m86[6].spindleOn);
+  // G89 G99: feed in, dwell P, feed out to R (the retract level, so no rapid after).
+  auto g89 = interpret("G90 G0 X0 Y0 Z10\nG99 G89 X5 Y5 Z-4 R2 P0.5 F100\nG80\nM30\n");
+  CAM_ASSERT(g89.ok());
+  expectMotions(g89.value().motions, 1,
+                {{MotionKind::kRapid, {5, 5, 10}}, {MotionKind::kRapid, {5, 5, 2}}, {MotionKind::kLinear, {5, 5, -4}, 100},
+                 {MotionKind::kLinear, {5, 5, 2}, 100}});
+  CAM_ASSERT(g89.value().events.size() == 1);
+  CAM_EXPECT(g89.value().events[0].kind == EventKind::kDwell && g89.value().events[0].dwellP == 0.5 &&
+             g89.value().events[0].motionIndex == 4);
+}
+
+// G74: the cycle starts the spindle itself, CCW in and CW out [WB p.92].
+CAM_TEST(HaasCycles, G74LeftHandTap) {
+  auto r = interpret("G90 G0 X0 Y0 Z10 S300\nG99 G74 X5 Y5 Z-6 R2 F300\nG80\nM30\n");
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  expectMotions(m, 1, {{MotionKind::kRapid, {5, 5, 10}}, {MotionKind::kRapid, {5, 5, 2}},
+                       {MotionKind::kLinear, {5, 5, -6}, 300}, {MotionKind::kLinear, {5, 5, 2}, 300}});
+  CAM_EXPECT(m[3].spindleOn && m[3].spindleDirection == -1);
+  CAM_EXPECT(m[4].spindleOn && m[4].spindleDirection == 1);
+  expectRefused("G0 X0 Y0 Z10\nG74 X5 Y5 Z-6 R2 J5 F300\n", {}, RefusalKind::kUnusedWord, "word 'J'", 2);
+}
+
+// G76 [WB p.93]: bore in, dwell, stop, shift Q in the Setting 27 direction (X- on the shop's
+// control), rapid out, shift back, spindle on.
+CAM_TEST(HaasCycles, G76FineBore) {
+  const std::string prog = "G90 G0 X0 Y0 Z10 S800 M03\nG98 G76 X5 Y5 Z-4 R2 P0.2 Q0.5 F50\nG80\nM30\n";
+  expectRefused(prog, {}, RefusalKind::kNeedsMachineSetting, "Setting 27", 2);
+  InterpOptions opt;
+  opt.boringShift = BoringShift::kXMinus;
+  auto r = interpret(prog, opt);
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  expectMotions(m, 1,
+                {{MotionKind::kRapid, {5, 5, 10}}, {MotionKind::kRapid, {5, 5, 2}}, {MotionKind::kLinear, {5, 5, -4}, 50},
+                 {MotionKind::kRapid, {4.5, 5, -4}}, {MotionKind::kRapid, {4.5, 5, 10}}, {MotionKind::kRapid, {5, 5, 10}}});
+  CAM_EXPECT(m[3].spindleOn && !m[4].spindleOn && !m[5].spindleOn && !m[6].spindleOn);
+  CAM_ASSERT(r.value().events.size() == 1 && r.value().events[0].motionIndex == 4);
+  // Y+ direction.
+  opt.boringShift = BoringShift::kYPlus;
+  auto y = interpret(prog, opt);
+  CAM_ASSERT(y.ok());
+  CAM_EXPECT(nearlyEqual(y.value().motions[4].to, Vec3{5, 5.5, -4}, 1e-12));
+  // I/J give the shift directly (no Setting 27 needed) [WB p.93].
+  auto ij = interpret("G90 G0 X0 Y0 Z10 S800 M03\nG99 G76 X5 Y5 Z-4 R2 I-0.25 F50\nG80\nM30\n");
+  CAM_ASSERT(ij.ok());
+  expectMotions(ij.value().motions, 1,
+                {{MotionKind::kRapid, {5, 5, 10}}, {MotionKind::kRapid, {5, 5, 2}}, {MotionKind::kLinear, {5, 5, -4}, 50},
+                 {MotionKind::kRapid, {4.75, 5, -4}}, {MotionKind::kRapid, {4.75, 5, 2}}, {MotionKind::kRapid, {5, 5, 2}}});
+  expectRefused("G0 X0 Y0 Z10\nG76 X5 Y5 Z-4 R2 F50\n", opt, RefusalKind::kControlAlarm, "needs a shift", 2);
+  expectRefused("G0 X0 Y0 Z10\nG76 X5 Y5 Z-4 R2 Q1 I1 F50\n", opt, RefusalKind::kCannotVerify, "both as Q and as I/J", 2);
+}
+
+// G77 [WB p.94]: stop, shift, rapid in to R (below the part), shift back, spindle on, bore up
+// to Z, stop, shift, rapid out to the initial level, shift back.
+CAM_TEST(HaasCycles, G77BackBore) {
+  InterpOptions opt;
+  opt.boringShift = BoringShift::kXMinus;
+  auto r = interpret("G90 G0 X0 Y0 Z10 S800 M03\nG98 G77 X5 Y5 Z-3 R-8 Q0.6 F50\nG80\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  expectMotions(m, 1,
+                {{MotionKind::kRapid, {5, 5, 10}}, {MotionKind::kRapid, {4.4, 5, 10}}, {MotionKind::kRapid, {4.4, 5, -8}},
+                 {MotionKind::kRapid, {5, 5, -8}}, {MotionKind::kLinear, {5, 5, -3}, 50}, {MotionKind::kRapid, {4.4, 5, -3}},
+                 {MotionKind::kRapid, {4.4, 5, 10}}, {MotionKind::kRapid, {5, 5, 10}}});
+  CAM_EXPECT(m[1].spindleOn && !m[2].spindleOn && !m[3].spindleOn && !m[4].spindleOn);
+  CAM_EXPECT(m[5].spindleOn && !m[6].spindleOn && !m[8].spindleOn);
+  expectRefused("G0 X0 Y0 Z10\nG99 G77 X5 Y5 Z-3 R-8 Q0.6 F50\n", opt, RefusalKind::kCannotVerify, "G77 with G99", 2);
+  expectRefused("G0 X0 Y0 Z10\nG98 G77 X5 Y5 Z-8 R-3 Q0.6 F50\n", opt, RefusalKind::kControlAlarm, "Z must be above R", 2);
+  expectRefused("G0 X0 Y0 Z10\nG98 G77 X5 Y5 Z-3 R-8 Q0.6 F50\n", {}, RefusalKind::kNeedsMachineSetting, "Setting 27", 2);
+}
+
+// G83 with I/J/K [WB p.75]: first peck I, each next one J less, never less than K. Setting 22
+// (0.254) re-approach clearance, Setting 52 = 0. Pecks from R2: 4 -> -2, 3 -> -5, 2 -> -7,
+// 1.5 -> -8.5, 1.5 -> -10.
+CAM_TEST(HaasCycles, PeckIJK) {
+  InterpOptions opt;
+  opt.peckClearance = 0.254;
+  auto r = interpret("G90 G0 X0 Y0 Z10\nG99 G83 X0 Y0 Z-10 R2 I4 J1 K1.5 P0.3 F100\nG80\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  std::vector<double> feeds;
+  for (const auto& m : r.value().motions)
+    if (m.kind == MotionKind::kLinear) feeds.push_back(m.to.z);
+  const std::vector<double> want{-2, -5, -7, -8.5, -10};
+  CAM_ASSERT(feeds.size() == want.size());
+  for (std::size_t i = 0; i < want.size(); ++i) CAM_EXPECT_NEAR(feeds[i], want[i], 1e-12);
+  expectMotions(r.value().motions, 1,
+                {{MotionKind::kRapid, {0, 0, 2}},      {MotionKind::kLinear, {0, 0, -2}},     {MotionKind::kRapid, {0, 0, 2}},
+                 {MotionKind::kRapid, {0, 0, -1.746}}, {MotionKind::kLinear, {0, 0, -5}},     {MotionKind::kRapid, {0, 0, 2}},
+                 {MotionKind::kRapid, {0, 0, -4.746}}, {MotionKind::kLinear, {0, 0, -7}},     {MotionKind::kRapid, {0, 0, 2}},
+                 {MotionKind::kRapid, {0, 0, -6.746}}, {MotionKind::kLinear, {0, 0, -8.5}},   {MotionKind::kRapid, {0, 0, 2}},
+                 {MotionKind::kRapid, {0, 0, -8.246}}, {MotionKind::kLinear, {0, 0, -10}},    {MotionKind::kRapid, {0, 0, 2}}});
+  CAM_ASSERT(r.value().events.size() == 1);  // P dwell at the bottom
+  CAM_EXPECT(r.value().events[0].motionIndex == 15);
+  // G73 with I/J/K and the Setting 22 chip-break retract: 3 -> -1, 2 -> -3, 1.5 -> -4.5, 1.5 -> -6.
+  InterpOptions g73;
+  g73.chipBreakRetract = 0.254;
+  auto c = interpret("G90 G0 X0 Y0 Z10\nG99 G73 X0 Y0 Z-6 R2 I3 J1 K1.5 F100\nG80\nM30\n", g73);
+  CAM_ASSERT(c.ok());
+  expectMotions(c.value().motions, 1,
+                {{MotionKind::kRapid, {0, 0, 2}}, {MotionKind::kLinear, {0, 0, -1}}, {MotionKind::kRapid, {0, 0, -0.746}},
+                 {MotionKind::kLinear, {0, 0, -3}}, {MotionKind::kRapid, {0, 0, -2.746}}, {MotionKind::kLinear, {0, 0, -4.5}},
+                 {MotionKind::kRapid, {0, 0, -4.246}}, {MotionKind::kLinear, {0, 0, -6}}, {MotionKind::kRapid, {0, 0, 2}}});
+  expectRefused("G0 X0 Y0 Z10\nG83 X0 Y0 Z-10 R2 I4 J1 F100\n", {}, RefusalKind::kCannotVerify, "given together", 2);
+  expectRefused("G0 X0 Y0 Z10\nG83 X0 Y0 Z-10 R2 I4 J1 K1 Q2 F100\n", {}, RefusalKind::kCannotVerify, "Q together with I/J/K", 2);
+  expectRefused("G0 X0 Y0 Z10\nG83 X0 Y0 Z-10 R2 I0 J1 K1 F100\n", {}, RefusalKind::kControlAlarm, "I > 0", 2);
+}
+
+CAM_TEST(HaasCycles, CycleBlockRules) {
+  // L0: defined, no hole [WB p.70]; then a hole at the next position.
+  auto l0 = interpret("G90 G0 X0 Y0 Z10\nG99 G81 Z-3 R2 F100 L0\nX5 Y5\nG80\nM30\n");
+  CAM_ASSERT(l0.ok());
+  const auto bottoms = cycleBottoms(l0.value(), -3);
+  CAM_ASSERT(bottoms.size() == 1);
+  CAM_EXPECT(nearlyEqual(bottoms[0], Vec3{5, 5, -3}, 1e-12));
+  expectRefused("G0 X0 Y0 Z10\nG81 X5 Y5 Z-3 R2 F100 L0\n", {}, RefusalKind::kCannotVerify, "L0 with X/Y", 2);
+  expectRefused("G0 X0 Y0 Z10\nG81 X5 Y5 Z-3 R2 F100 L3\n", {}, RefusalKind::kCannotVerify, "L0/L1", 2);
+  // A Z-only block in an active cycle: whether the control drills again is not documented.
+  expectRefused("G0 X0 Y0 Z10\nG81 X5 Y5 Z-3 R2 F100\nZ-4\n", {}, RefusalKind::kCannotVerify, "Z/R-only block", 3);
+  // Cycles outside G17, and cycle words reset by G80 (Z and R must be given again).
+  expectRefused("G0 X0 Y0 Z10\nG18 G81 X5 Y5 Z-3 R2 F100\n", {}, RefusalKind::kCannotVerify, "outside G17", 2);
+  expectRefused("G0 X0 Y0 Z10\nG81 X5 Y5 Z-3 R2 F100\nG80\nG81 X6 Y6\n", {}, RefusalKind::kControlAlarm, "needs Z and R", 4);
+  // G00 cancels the cycle [WB p.17]: the X move after it is a plain rapid.
+  auto g0 = interpret("G90 G0 X0 Y0 Z10\nG81 X5 Y5 Z-3 R2 F100\nG0 X20\nM30\n");
+  CAM_ASSERT(g0.ok());
+  CAM_EXPECT(!g0.value().motions.back().fromCycle && g0.value().motions.back().to.x == 20);
+}
+
+// ---------------------------------------------------------------- bolt-hole patterns
+
+// G70 [WB p.95-96]: L holes evenly on a circle of radius I about the current point, the first at
+// J degrees from 3 o'clock, CCW. Centre (10,20), I5, J0, L4: (15,20) (10,25) (5,20) (10,15).
+CAM_TEST(HaasPatterns, BoltHoleCircleAfterL0) {
+  auto r = interpret("G90 G0 X10 Y20 Z10\nG99 G81 Z-3 R2 F100 L0\nG70 I5 J0 L4\nG80\nM30\n");
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  expectMotions(m, 1,
+                {{MotionKind::kRapid, {15, 20, 10}}, {MotionKind::kRapid, {15, 20, 2}}, {MotionKind::kLinear, {15, 20, -3}},
+                 {MotionKind::kRapid, {15, 20, 2}},  {MotionKind::kRapid, {10, 25, 2}}, {MotionKind::kLinear, {10, 25, -3}},
+                 {MotionKind::kRapid, {10, 25, 2}},  {MotionKind::kRapid, {5, 20, 2}},  {MotionKind::kLinear, {5, 20, -3}},
+                 {MotionKind::kRapid, {5, 20, 2}},   {MotionKind::kRapid, {10, 15, 2}}, {MotionKind::kLinear, {10, 15, -3}},
+                 {MotionKind::kRapid, {10, 15, 2}}});
+  for (std::size_t i = 1; i < m.size(); ++i) CAM_EXPECT(m[i].patternCode == 70 && m[i].cycleCode == 81 && m[i].line == 3);
+  // The cycle and the pattern in one block: no hole at the centre [WB p.96]; L is the pattern's.
+  auto one = interpret("G90 G0 X10 Y20 Z10\nG99 G81 Z-3 R2 F100 G70 I5 J0 L4\nG80\nM30\n");
+  CAM_ASSERT(one.ok());
+  CAM_EXPECT(cycleBottoms(one.value(), -3).size() == 4);
+  // A negative J turns the start clockwise: J-90 starts at 6 o'clock.
+  auto neg = interpret("G90 G0 X10 Y20 Z10\nG99 G81 Z-3 R2 F100 L0\nG70 I5 J-90. L2\nG80\nM30\n");
+  CAM_ASSERT(neg.ok());
+  const auto nb = cycleBottoms(neg.value(), -3);
+  CAM_ASSERT(nb.size() == 2);
+  CAM_EXPECT(nearlyEqual(nb[0], Vec3{10, 15, -3}, 1e-9) && nearlyEqual(nb[1], Vec3{10, 25, -3}, 1e-9));
+}
+
+// G71 [WB p.97]: radius I, first hole at J, K degrees between holes. I10 J15 K30 L3 about the
+// origin: angles 15, 45, 75 degrees.
+CAM_TEST(HaasPatterns, BoltHoleArc) {
+  auto r = interpret("G90 G0 X0 Y0 Z10\nG98 G81 Z-3 R2 F100 L0\nG71 I10. J15. K30. L3\nG80\nM30\n");
+  CAM_ASSERT(r.ok());
+  const auto b = cycleBottoms(r.value(), -3);
+  CAM_ASSERT(b.size() == 3);
+  for (int i = 0; i < 3; ++i) {
+    const double a = (15.0 + 30.0 * i) * std::acos(-1.0) / 180.0;
+    CAM_EXPECT(nearlyEqual(b[i], Vec3{10 * std::cos(a), 10 * std::sin(a), -3}, 1e-9));
+  }
+  // G98: back to the initial level (10) between holes.
+  CAM_EXPECT(r.value().motions.back().to.z == 10.0);
+}
+
+// G72 [WB p.98]: L holes I apart along J degrees. Where the first hole is needs the option.
+CAM_TEST(HaasPatterns, BoltHolesAlongAnAngle) {
+  const std::string prog = "G90 G0 X0 Y0 Z10\nG99 G81 Z-3 R2 F100 L0\nG72 I10. J30. L3\nG80\nM30\n";
+  expectRefused(prog, {}, RefusalKind::kNeedsMachineSetting, "G72", 3);
+  const double c = std::cos(std::acos(-1.0) / 6), s = 0.5;
+  for (auto first : {BoltLineFirstHole::kAtStartPoint, BoltLineFirstHole::kOneSpacingFromStart}) {
+    InterpOptions opt;
+    opt.boltLineFirstHole = first;
+    auto r = interpret(prog, opt);
+    CAM_ASSERT(r.ok());
+    const auto b = cycleBottoms(r.value(), -3);
+    CAM_ASSERT(b.size() == 3);
+    const int k0 = first == BoltLineFirstHole::kAtStartPoint ? 0 : 1;
+    for (int i = 0; i < 3; ++i) CAM_EXPECT(nearlyEqual(b[i], Vec3{10.0 * (i + k0) * c, 10.0 * (i + k0) * s, -3}, 1e-9));
+  }
+}
+
+CAM_TEST(HaasPatterns, Refusals) {
+  expectRefused("G0 X0 Y0 Z10\nG70 I5 J0 L4\n", {}, RefusalKind::kControlAlarm, "needs an active canned cycle", 2);
+  const std::string cyc = "G90 G0 X0 Y0 Z10\nG99 G81 Z-3 R2 F100 L0\n";
+  expectRefused(cyc + "G70 X5 Y5 I5 J0 L4\n", {}, RefusalKind::kCannotVerify, "with X/Y", 3);
+  expectRefused(cyc + "G70 I-5 J0 L4\n", {}, RefusalKind::kCannotVerify, "I <= 0", 3);
+  expectRefused(cyc + "G70 I5 L4\n", {}, RefusalKind::kCannotVerify, "needs I, J and L", 3);
+  expectRefused(cyc + "G71 I5 J0 L4\n", {}, RefusalKind::kCannotVerify, "G71 needs K", 3);
+  expectRefused(cyc + "G70 I5 J0 L0\n", {}, RefusalKind::kControlAlarm, "positive integer", 3);
+  expectRefused(cyc + "G70 I5 J0 K3 L4\n", {}, RefusalKind::kUnusedWord, "word 'K'", 3);
+  expectRefused(cyc + "G91 G70 I5 J0 L4\n", {}, RefusalKind::kCannotVerify, "G70 in G91", 3);
+}
+
+// ---------------------------------------------------------------- G12 / G13
+
+// G13 (CCW) one pass, I only [WB p.49-50]: D1 = 10 diameter, so the tool centre runs on radius
+// 15 - 5 = 10 about the centre (50,50). Assumed path: Z at F at the centre, half-circle lead-in
+// about (55,50) to (60,50), the full circle as two halves via (40,50), half-circle back to the
+// centre about (55,50).
+CAM_TEST(HaasPocket, G13OnePass) {
+  const std::string prog = "G90 G0 X50 Y50 Z2\nG13 Z-5 I15 D1 F200\nG0 Z10\nM30\n";
+  InterpOptions opt;
+  expectRefused(prog, opt, RefusalKind::kNeedsMachineSetting, "circularPocketPath", 2);
+  opt.circularPocketPath = CircularPocketPath::kAssumedSemicircleLeadIn;
+  expectRefused(prog, opt, RefusalKind::kNeedsMachineSetting, "Setting 40", 2);
+  opt.dOffsetMeasure = DOffsetMeasure::kDiameter;
+  opt.dOffsets = {{1, 10.0}};
+  auto r = interpret(prog, opt);
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  expectMotions(m, 1,
+                {{MotionKind::kLinear, {50, 50, -5}, 200}, {MotionKind::kArc, {60, 50, -5}, 200}, {MotionKind::kArc, {40, 50, -5}, 200},
+                 {MotionKind::kArc, {60, 50, -5}, 200},    {MotionKind::kArc, {50, 50, -5}, 200}, {MotionKind::kRapid, {50, 50, 10}}});
+  CAM_EXPECT(nearlyEqual(m[2].center, Vec3{55, 50, -5}, 1e-12) && m[2].ccw);
+  CAM_EXPECT(nearlyEqual(m[3].center, Vec3{50, 50, -5}, 1e-12) && m[3].ccw);
+  CAM_EXPECT(nearlyEqual(m[4].center, Vec3{50, 50, -5}, 1e-12));
+  CAM_EXPECT(nearlyEqual(m[5].center, Vec3{55, 50, -5}, 1e-12));
+  for (int i = 1; i <= 5; ++i) CAM_EXPECT(m[i].fromCycle && m[i].cycleCode == 13);
+  // G12 is the same path clockwise.
+  auto cw = interpret("G90 G0 X50 Y50 Z2\nG12 Z-5 I15 D1 F200\nM30\n", opt);
+  CAM_ASSERT(cw.ok());
+  for (std::size_t i = 2; i < cw.value().motions.size(); ++i) CAM_EXPECT(!cw.value().motions[i].ccw);
+}
+
+// G91 Z with L: the Z step is repeated L times at F [WB p.52]. D0: no compensation, radius = I.
+CAM_TEST(HaasPocket, G12IncrementalLoops) {
+  InterpOptions opt;
+  opt.circularPocketPath = CircularPocketPath::kAssumedSemicircleLeadIn;
+  auto r = interpret("G90 G0 X0 Y0 Z0\nG91 G12 Z-2. I8. D0 L3 F100\nG90\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 1 + 3 * 5);
+  for (int loop = 0; loop < 3; ++loop) {
+    const double z = -2.0 * (loop + 1);
+    const std::size_t k = 1 + 5 * loop;
+    CAM_EXPECT(m[k].kind == MotionKind::kLinear && nearlyEqual(m[k].to, Vec3{0, 0, z}, 1e-12));
+    CAM_EXPECT(nearlyEqual(m[k + 1].to, Vec3{8, 0, z}, 1e-12) && !m[k + 1].ccw);
+    CAM_EXPECT(nearlyEqual(m[k + 2].to, Vec3{-8, 0, z}, 1e-12));
+    CAM_EXPECT(nearlyEqual(m[k + 4].to, Vec3{0, 0, z}, 1e-12));
+  }
+  expectRefused("G0 X0 Y0 Z0\nG13 I8 K20 Q5 D0 F100\n", opt, RefusalKind::kCannotVerify, "K/Q", 2);
+  expectRefused("G0 X0 Y0 Z0\nG13 X5 Y5 I8 D0 F100\n", opt, RefusalKind::kCannotVerify, "with X/Y", 2);
+  expectRefused("G0 X0 Y0 Z0\nG13 I8 F100\n", opt, RefusalKind::kCannotVerify, "without D", 2);
+  expectRefused("G0 X0 Y0 Z0\nG13 Z-1 I8 D0 L2 F100\n", opt, RefusalKind::kCannotVerify, "L > 1 needs G91", 2);
+  InterpOptions big = opt;
+  big.dOffsetMeasure = DOffsetMeasure::kDiameter;
+  big.dOffsets = {{1, 16.0}};
+  expectRefused("G0 X0 Y0 Z0\nG13 I8 D1 F100\n", big, RefusalKind::kControlAlarm, "not larger than the tool radius", 2);
+}
+
+// ---------------------------------------------------------------- offsets: G10, G52, G92
+
+CAM_TEST(HaasOffsets, RefusedUnlessEnabled) {
+  expectRefused("G10 L2 P1 X10.\n", {}, RefusalKind::kNotEnabled, "G10 changes offsets", 1);
+  expectRefused("G52 X10. Y0 Z0\n", {}, RefusalKind::kNotEnabled, "G52 changes offsets", 1);
+  expectRefused("G0 X0 Y0 Z0\nG92 X10.\n", {}, RefusalKind::kNotEnabled, "G92 changes offsets", 2);
+  InterpOptions allow;
+  allow.allowOffsetChanges = true;
+  expectRefused("G52 X10. Y0 Z0\n", allow, RefusalKind::kNeedsMachineSetting, "Setting 33", 1);
+  allow.coordinateSystem = CoordinateSystemStyle::kFanuc;
+  expectRefused("G52 X10. Y0 Z0\n", allow, RefusalKind::kNeedsMachineSetting, "Setting 33", 1);
+}
+
+CAM_TEST(HaasOffsets, G10Bookkeeping) {
+  InterpOptions opt;
+  opt.allowOffsetChanges = true;
+  auto r = interpret(
+      "G90 G0 X1 Y2 Z3\n"       // 1
+      "G10 L2 P2 Y7.\n"         // 2  G55, not active: position unchanged
+      "G0 X4\n"                 // 3
+      "G10 L2 P1 X10.\n"        // 4  G54, active: X no longer known
+      "G0 Y5\n"                 // 5
+      "G91 G10 L10 P3 R-0.5\n"  // 6  H3 incremental
+      "G90 G10 L20 P12 Z-1.\n"  // 7  G154 P12
+      "G10 L13 P4 R0.1\n"       // 8  D4 wear
+      "M30\n",
+      opt);
+  CAM_ASSERT(r.ok());
+  const auto& c = r.value().offsetChanges;
+  CAM_ASSERT(c.size() == 5);
+  CAM_EXPECT(c[0].kind == OffsetChangeKind::kWorkOffset && c[0].target == "G55" && c[0].line == 2 && c[0].motionIndex == 1);
+  CAM_EXPECT(isNaN(c[0].xyz.x) && c[0].xyz.y == 7.0 && isNaN(c[0].xyz.z) && !c[0].incremental);
+  CAM_EXPECT(c[1].target == "G54" && c[1].xyz.x == 10.0 && c[1].motionIndex == 2);
+  CAM_EXPECT(c[2].kind == OffsetChangeKind::kToolLength && c[2].target == "H3" && c[2].value == -0.5 && c[2].incremental);
+  CAM_EXPECT(c[3].target == "G154 P12" && c[3].xyz.z == -1.0);
+  CAM_EXPECT(c[4].kind == OffsetChangeKind::kDiameterWear && c[4].target == "D4");
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 3);
+  CAM_EXPECT(nearlyEqual(m[1].to, Vec3{4, 2, 3}, 1e-12) && m[1].offsetChanges == 1);
+  CAM_EXPECT(isNaN(m[2].from.x) && isNaN(m[2].to.x) && m[2].to.y == 5.0 && m[2].offsetChanges == 2);
+  // A D changed by G10 is not used for compensation; an H in use by G43 cannot be changed.
+  InterpOptions comp = compOptions(CompStartup::kTypeA);
+  comp.allowOffsetChanges = true;
+  expectRefused("G10 L12 P1 R8.\nG0 X0 Y-5 Z0\nG41 D1 G1 X0 Y0 F100\n", comp, RefusalKind::kCannotVerify,
+                "D1 was changed by G10", 3);
+  expectRefused("G0 X0 Y0 Z5\nG43 H2 Z5\nG10 L10 P2 R100.\n", opt, RefusalKind::kCannotVerify, "while G43 uses it", 3);
+  expectRefused("G10 L1 P1 R1.\n", opt, RefusalKind::kCannotVerify, "G10 L1 is not modelled", 1);
+  expectRefused("G10 L2 P0 X0\n", opt, RefusalKind::kCannotVerify, "P1..P6", 1);
+  expectRefused("G10 L2 P1\n", opt, RefusalKind::kControlAlarm, "without X, Y or Z", 1);
+  expectRefused("G10 L10 P1\n", opt, RefusalKind::kControlAlarm, "needs R", 1);
+}
+
+// G52 (Setting 33 HAAS) shifts every work system by the given values [WB p.44]; the tool does not
+// move, so its program coordinates change by the difference.
+CAM_TEST(HaasOffsets, G52LocalShift) {
+  InterpOptions opt;
+  opt.allowOffsetChanges = true;
+  opt.coordinateSystem = CoordinateSystemStyle::kHaas;
+  auto r = interpret("G90 G0 X10 Y10 Z5\nG52 X5. Y2. Z0\nG0 X0 Y0\nG52 X0\nG0 Z6\nG55 G0 X1\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 4);
+  CAM_EXPECT(nearlyEqual(m[1].from, Vec3{5, 8, 5}, 1e-12) && nearlyEqual(m[1].to, Vec3{0, 0, 5}, 1e-12));
+  CAM_EXPECT(nearlyEqual(m[1].localShift, Vec3{5, 2, 0}, 1e-12) && m[1].offsetChanges == 1);
+  // G52 X0 cancels X only: the program X moves back by 5, Y keeps its shift.
+  CAM_EXPECT(nearlyEqual(m[2].from, Vec3{5, 0, 5}, 1e-12) && nearlyEqual(m[2].localShift, Vec3{0, 2, 0}, 1e-12));
+  CAM_EXPECT(m[3].wcs == "G55" && nearlyEqual(m[3].localShift, Vec3{0, 2, 0}, 1e-12));  // applies to all systems
+  const auto& c = r.value().offsetChanges;
+  CAM_ASSERT(c.size() == 2);
+  CAM_EXPECT(c[0].kind == OffsetChangeKind::kLocalShift && nearlyEqual(c[0].xyz, Vec3{5, 2, 0}, 1e-12));
+  expectRefused("G0 X0 Y0 Z1\nG91 G52 X1\n", opt, RefusalKind::kCannotVerify, "G52 in G91", 2);
+  expectRefused("G52\n", opt, RefusalKind::kControlAlarm, "G52 without X, Y or Z", 1);
+}
+
+// G92 (HAAS): the current position reads as the given values; G92 cancels G52 [WB p.44].
+CAM_TEST(HaasOffsets, G92Shift) {
+  InterpOptions opt;
+  opt.allowOffsetChanges = true;
+  opt.coordinateSystem = CoordinateSystemStyle::kHaas;
+  auto r = interpret("G90 G0 X10 Y10 Z5\nG92 X0 Y0\nG0 X1\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 2);
+  CAM_EXPECT(nearlyEqual(m[1].from, Vec3{0, 0, 5}, 1e-12) && nearlyEqual(m[1].to, Vec3{1, 0, 5}, 1e-12));
+  CAM_EXPECT(nearlyEqual(m[1].localShift, Vec3{10, 10, 0}, 1e-12));
+  // After G52 X5 the tool at work X10 reads X5; G92 X0 makes the whole shift 10 and clears G52.
+  auto s = interpret("G90 G0 X10 Y10 Z5\nG52 X5. Y0 Z0\nG92 X0\nG0 X1\nM30\n", opt);
+  CAM_ASSERT(s.ok());
+  CAM_EXPECT(nearlyEqual(s.value().motions.back().localShift, Vec3{10, 0, 0}, 1e-12));
+  CAM_EXPECT(nearlyEqual(s.value().motions.back().from, Vec3{0, 10, 5}, 1e-12));
+  expectRefused("G90 G0 X10 Y10 Z5\nG52 X0 Y0 Z1.\nG92 X0\n", opt, RefusalKind::kCannotVerify, "while G52 shifts Z", 3);
+  expectRefused("G92 X0\n", opt, RefusalKind::kUnknownPosition, "unknown position", 1);
+  expectRefused("G0 X0 Y0 Z0\nG92 X1\nG55\n", opt, RefusalKind::kCannotVerify, "G92 shift is active", 3);
+}
+
+// ---------------------------------------------------------------- refusal kinds
+
+CAM_TEST(HaasErrors, StableRefusalKinds) {
+  expectRefused("G90 G17\nG20\n", {}, RefusalKind::kUnitsMismatch, "G20 (inch) on a control set up in mm", 2);
+  expectRefused("G90 G18 G0 X10 Y0 Z0\nG2 X0 Z10 I-10 J5 F100\n", {}, RefusalKind::kArcPlaneWords,
+                " is not a centre word for an arc in G1", 2);
+  expectRefused("G0 X0 Y0 Z5\nM98 P9999\n", {}, RefusalKind::kSubprogramNotFound, ": M98: program O9999 was not supplied with the job", 2);
+  expectRefused("G0 X0 Y0 Z5\nM99\n", {}, RefusalKind::kSubprogramFlow, "M99 in the main program", 2);
+  expectRefused("G0 X1 X2\n", {}, RefusalKind::kSyntax, "given twice", 1);
+  expectRefused("G0 A1\n", {}, RefusalKind::kUnsupportedWord, "unsupported word 'A'", 1);
+  expectRefused("G0 X0 Y0 Z0\nG1 X5\n", {}, RefusalKind::kControlAlarm, "without feed rate", 2);
+  expectRefused("G0 X0 Y0 Z0\nG2 X10 Y0 I3 J0 F100\n", {}, RefusalKind::kArcGeometry, "radius mismatch", 2);
+  expectRefused("G41 D1 G1 X1 F100\n", {}, RefusalKind::kNeedsMachineSetting, "Setting 40", 1);
+  expectRefused("G0 X0 Y-5 Z0\nG41 D7 G1 X0 Y0 F100\n", compOptions(CompStartup::kTypeA), RefusalKind::kCutterComp, "no value for D7", 2);
+  InterpOptions limit;
+  limit.maxBlocks = 100;
+  expectRefused("M97 P5 L999\nM30\nN5 G0 X1\nM99\n", limit, RefusalKind::kRunawayProgram, "blocks executed");
+  // A refusal inside a subprogram carries the kind through the call chain.
+  InterpOptions sub;
+  sub.subprograms[10] = "O10\nG0 X1 Y1 Z1\nG68 R10.\nM99\n";
+  expectRefused("M98 P10\nM30\n", sub, RefusalKind::kUnsupportedCode, "O10 line 3: unsupported G code G68");
+  // Success leaves the failure empty.
+  InterpFailure f;
+  f.kind = RefusalKind::kSyntax;
+  CAM_EXPECT(interpret("G0 X1\nM30\n", {}, &f).ok() && f.kind == RefusalKind::kNone && f.message.empty());
+}
+
+// Integer F words are read as written, with a warning naming Setting 77.
+CAM_TEST(HaasErrors, IntegerFeedWarns) {
+  auto r = interpret("G0 X0 Y0 Z0\nG1 X5 F100\nG1 X6 F120.\nM30\n");
+  CAM_ASSERT(r.ok());
+  CAM_EXPECT(r.value().motions[1].feed == 100.0);
+  bool warned = false;
+  for (const auto& w : r.value().warnings) warned = warned || (contains(w, "line 2:") && contains(w, "Setting 77"));
+  CAM_EXPECT(warned);
+}
+
+// ---------------------------------------------------------------- V6 corpus
+
+CAM_TEST(HaasCorpus, BoltPatterns) {
+  const std::string prog = ::cam::testing::readDataFile("fixtures/gcode/haas_corpus/O00105_bolt_patterns.nc");
+  CAM_ASSERT(!prog.empty());
+  auto r = interpret(prog);
+  CAM_ASSERT(r.ok());
+  CAM_EXPECT(r.value().reachedEnd);
+  const auto circle = cycleBottoms(r.value(), -5);
+  CAM_ASSERT(circle.size() == 6);
+  const double pi = std::acos(-1.0);
+  for (int i = 0; i < 6; ++i)
+    CAM_EXPECT(nearlyEqual(circle[i], Vec3{50 + 20 * std::cos(i * pi / 3), 40 + 20 * std::sin(i * pi / 3), -5}, 1e-9));
+  const auto arc = cycleBottoms(r.value(), -12);
+  CAM_ASSERT(arc.size() == 3);
+  for (int i = 0; i < 3; ++i) {
+    const double a = (15.0 + 30.0 * i) * pi / 180.0;
+    CAM_EXPECT(nearlyEqual(arc[i], Vec3{50 + 30 * std::cos(a), 40 + 30 * std::sin(a), -12}, 1e-9));
+  }
+  for (const auto& m : r.value().motions)
+    if (m.fromCycle) CAM_EXPECT(m.patternCode == 70 || m.patternCode == 71);
+}
+
+CAM_TEST(HaasCorpus, BoringG76G77) {
+  const std::string prog = ::cam::testing::readDataFile("fixtures/gcode/haas_corpus/O00106_boring_g76_g77.nc");
+  CAM_ASSERT(!prog.empty());
+  InterpOptions opt;
+  opt.boringShift = BoringShift::kXMinus;  // Setting 27 = X- on the shop's control
+  auto r = interpret(prog, opt);
+  CAM_ASSERT(r.ok());
+  // G76 at two holes: bore to -15, shift 0.3 toward X-, out to the initial level 25.
+  const auto g76 = cycleBottoms(r.value(), -15);
+  CAM_ASSERT(g76.size() == 2);
+  CAM_EXPECT(nearlyEqual(g76[0], Vec3{20, 20, -15}, 1e-12) && nearlyEqual(g76[1], Vec3{60, 20, -15}, 1e-12));
+  int shiftedOut = 0, dwells = 0;
+  for (const auto& m : r.value().motions)
+    if (m.cycleCode == 76 && m.kind == MotionKind::kRapid && std::fabs(m.to.z - 25) < 1e-12 &&
+        (std::fabs(m.to.x - 19.7) < 1e-12 || std::fabs(m.to.x - 59.7) < 1e-12))
+      ++shiftedOut;
+  for (const auto& e : r.value().events) dwells += e.kind == EventKind::kDwell;
+  CAM_EXPECT(shiftedOut == 2 && dwells == 2);
+  // G77: rapid in shifted to R-24, bore up to -18 on centre, the bore move with the spindle on.
+  const auto g77 = cycleBottoms(r.value(), -18);
+  CAM_ASSERT(g77.size() == 1);
+  CAM_EXPECT(nearlyEqual(g77[0], Vec3{20, 20, -18}, 1e-12));
+  for (const auto& m : r.value().motions)
+    if (m.cycleCode == 77 && m.kind == MotionKind::kLinear) CAM_EXPECT(m.spindleOn && nearlyEqual(m.from, Vec3{20, 20, -24}, 1e-12));
+}
+
+CAM_TEST(HaasCorpus, CircularPocketG13) {
+  const std::string prog = ::cam::testing::readDataFile("fixtures/gcode/haas_corpus/O00107_circular_pocket_g13.nc");
+  CAM_ASSERT(!prog.empty());
+  InterpOptions opt;
+  opt.circularPocketPath = CircularPocketPath::kAssumedSemicircleLeadIn;
+  opt.dOffsetMeasure = DOffsetMeasure::kDiameter;
+  opt.dOffsets = {{1, 10.0}};
+  opt.allowMachineCoordinateMoves = true;
+  auto r = interpret(prog, opt);
+  CAM_ASSERT(r.ok());
+  int arcs = 0;
+  double minZ = 0;
+  for (const auto& m : r.value().motions) {
+    if (m.kind == MotionKind::kArc) {
+      ++arcs;
+      CAM_EXPECT(m.ccw && m.cycleCode == 13 && m.feed == 400.0);
+      CAM_EXPECT(std::fabs(m.to.x - 50) <= 10 + 1e-9);  // tool centre within radius 15 - 5
+    }
+    if (!std::isnan(m.to.z)) minZ = std::min(minZ, m.to.z);
+  }
+  CAM_EXPECT(arcs == 12);
+  CAM_EXPECT_NEAR(minZ, -6.0, 1e-12);
+  CAM_EXPECT(r.value().motions.back().machineCoords && r.value().motions.back().machineTo.z == 0.0);
+}
+
+CAM_TEST(HaasCorpus, PeckIJKAndDwells) {
+  const std::string prog = ::cam::testing::readDataFile("fixtures/gcode/haas_corpus/O00108_peck_ijk_dwell.nc");
+  CAM_ASSERT(!prog.empty());
+  InterpOptions opt;
+  opt.dwellPUnits = DwellPUnits::kDecimalSecondsIntegerMilliseconds;  // [WB p.46]
+  opt.peckClearance = 0.254;
+  auto r = interpret(prog, opt);
+  CAM_ASSERT(r.ok());
+  std::vector<double> secs;
+  for (const auto& e : r.value().events)
+    if (e.kind == EventKind::kDwell) secs.push_back(e.dwellSeconds);
+  CAM_ASSERT(secs.size() == 3);
+  CAM_EXPECT_NEAR(secs[0], 0.5, 1e-12);
+  CAM_EXPECT_NEAR(secs[1], 0.5, 1e-12);
+  CAM_EXPECT_NEAR(secs[2], 1.5, 1e-12);
+  // Five pecks per hole (4, 3, 2, 1.5, 1.5 from R2 to -10), two holes.
+  int pecks = 0;
+  for (const auto& m : r.value().motions) pecks += m.cycleCode == 83 && m.kind == MotionKind::kLinear;
+  CAM_EXPECT(pecks == 10);
 }
