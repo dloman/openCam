@@ -24,8 +24,10 @@ cc_binary(
         "-sSTACK_SIZE=1048576",
         "-sFILESYSTEM=0",
         "-sINCOMING_MODULE_JS_API=wasmBinary",
-        "-sEXPORTED_FUNCTIONS=_hsim_run,_hsim_api_version,_hsim_result_data,_hsim_result_data_size,_hsim_release,_malloc,_free",
-        "-sEXPORTED_RUNTIME_METHODS=stringToNewUTF8,UTF8ToString,setValue,HEAPU8",
+        "-sEXPORTED_FUNCTIONS=_hsim_run,_hsim_api_version,_hsim_api_revision,_hsim_retime,_hsim_forget,_hsim_set_progress,_hsim_result_data,_hsim_result_data_size,_hsim_release,_malloc,_free",
+        "-sEXPORTED_RUNTIME_METHODS=stringToNewUTF8,UTF8ToString,setValue,HEAPU8,addFunction,removeFunction",
+        # addFunction (progress callback, hsim_set_progress) needs a growable function table.
+        "-sALLOW_TABLE_GROWTH=1",
     ],
     tags = ["wasm"],
     target_compatible_with = ["@platforms//cpu:wasm32"],
@@ -71,9 +73,34 @@ node_test(
         "//app/web:path_model.js",
         "//app/web:playback.js",
         "//app/web:result_model.js",
+        "//app/web:units.js",
         "//fixtures:gcode",
         "//fixtures/hsim:files",
     ],
     entry = "hsim_wasm_test.js",
     tags = ["wasm"],
+)
+
+# Load test (manual; measures, does not gate): a synthetic 100k-motion program through the engine
+# and the app's modules, with timings. Run with -c opt:
+#   bazel test --config=wasm -c opt //tools/wasm:hsim_bench --test_output=streamed
+node_test(
+    name = "hsim_bench",
+    size = "large",
+    data = [
+        ":hsim_wasm",
+        "//app/web:hsim_call.js",
+        "//app/web:load_test.js",
+        "//app/web:machine_model.js",
+        "//app/web:path_model.js",
+        "//app/web:playback.js",
+        "//app/web:result_model.js",
+        "//app/web:units.js",
+        "//fixtures/hsim:files",
+    ],
+    entry = "hsim_bench.js",
+    tags = [
+        "manual",
+        "wasm",
+    ],
 )

@@ -31,17 +31,19 @@ async function main() {
   const { default: createHsimEngine } = await importAsModule("tools/wasm/hsim_engine.js");
   const mod = await createHsimEngine({ wasmBinary: fs.readFileSync("tools/wasm/hsim_engine.wasm") });
   // Sibling imports: copy every module first, then import.
-  for (const f of ["result_model.js", "path_model.js", "machine_model.js", "playback.js", "hsim_call.js"]) {
+  for (const f of ["result_model.js", "path_model.js", "machine_model.js", "playback.js", "hsim_call.js", "units.js"]) {
     fs.copyFileSync(path.join("app/web", f), path.join(modDir, f));
   }
   const imp = (f) => import(pathToFileURL(path.join(modDir, f)).href);
-  const { decodeResult, meshOf, arrayOf, headerProblem, failureResult } = await imp("result_model.js");
+  const { decodeResult, meshOf, arrayOf, headerProblem, failureResult, applyRetime, timeMap, severityOf } =
+    await imp("result_model.js");
+  const units = await imp("units.js");
   const { buildPath, stateAt } = await imp("path_model.js");
   const { createTimeline, sampleTimeline, linkOffsets, jointMap } = await imp("machine_model.js");
   const { createPlayback } = await imp("playback.js");
   // The exact call sequence of app/web/worker.js (C API version 3, pointer arrays for subprograms,
   // blob copied out of the wasm heap).
-  const { callHsimRun } = await imp("hsim_call.js");
+  const { callHsimRun, callHsimRetime } = await imp("hsim_call.js");
 
   const testMachine = read("fixtures/hsim/machines/test_vmc.machine.json");
   const shopMachine = read("fixtures/hsim/machines/shop_haas_vmc.machine.json");
@@ -69,6 +71,7 @@ async function main() {
   const contour = read("fixtures/gcode/haas_simple_contour.nc");
 
   test("api version", () => assert.equal(mod._hsim_api_version(), 3));
+
 
   test("clean run: fixture contour is verified with motions, timeline and meshes", () => {
     const r = run(contour);
@@ -264,6 +267,150 @@ async function main() {
     const b = runRaw(contour);
     assert.equal(a.json, b.json);
     assert.deepEqual(new Uint8Array(a.data), new Uint8Array(b.data));
+  });
+
+  // ---- Revision 1: cycle time, retime, setup panel, notes, progress, units ----
+
+  test("api revision 1 and the V8 cycle time drive the playback clock", () => {
+    assert.equal(mod._hsim_api_revision(), 1);
+    const r = run(contour);
+    const h = r.header;
+    assert.equal(h.apiRevision, 1);
+    assert.equal(h.cycleTime.available, true);
+    assert.equal(h.timing.v8, true);
+    const b = h.cycleTime.breakdown;
+    assert.ok(Math.abs(b.cutting + b.rapid + b.toolChange + b.dwell + b.other - h.cycleTime.totalSeconds) < 1e-9);
+    assert.ok(h.cycleTime.stubsUsed.some((x) => x.field === "tool_change_seconds" && x.value === 4.2));
+    assert.deepEqual(h.cycleTime.perTool.map((t) => t.tool), [1]);
+    const p = buildPath(r);
+    assert.ok(Math.abs(p.total - h.cycleTime.totalSeconds) < 1e-9);
+  });
+
+  test("retime: overrides re-estimate without a new run and remap every time", () => {
+    const r = run(contour);
+    const same = callHsimRetime(mod, 100, 100);
+    const sr = decodeResult(JSON.parse(same.json), same.data);
+    assert.equal(sr.header.ok, true);
+    const identity = applyRetime(r, sr);
+    assert.deepEqual(Array.from(arrayOf(identity, "timeline/t0", Float64Array)), Array.from(arrayOf(r, "timeline/t0", Float64Array)));
+    const slow = callHsimRetime(mod, 25, 50);
+    const rr = decodeResult(JSON.parse(slow.json), slow.data);
+    assert.equal(rr.header.cycleTime.rapidOverride, 0.25);
+    assert.equal(rr.header.cycleTime.feedOverride, 0.5);
+    const next = applyRetime(r, rr);
+    assert.ok(next.header.cycleTime.totalSeconds > r.header.cycleTime.totalSeconds);
+    assert.equal(next.header.status, r.header.status); // an estimate never changes the verdict
+    assert.deepEqual(next.header.issues.length, r.header.issues.length);
+    // Timeline stays ordered and inside the new total; tool change stays at 0 (before motion 0).
+    const t0 = arrayOf(next, "timeline/t0", Float64Array);
+    const t1 = arrayOf(next, "timeline/t1", Float64Array);
+    for (let k = 0; k < t0.length; ++k) {
+      assert.ok(t1[k] >= t0[k] - 1e-12);
+      if (k) assert.ok(t0[k] >= t1[k - 1] - 1e-9);
+    }
+    assert.ok(t1[t1.length - 1] <= next.header.cycleTime.totalSeconds + 1e-9);
+    assert.equal(next.header.toolChanges[0].time, 0);
+    const p = buildPath(next);
+    assert.ok(Math.abs(p.total - next.header.cycleTime.totalSeconds) < 1e-9);
+    // The machine still reaches the plunge point at the plunge's (new) end.
+    assert.deepEqual(round3(sampleTimeline(createTimeline(next), p.motionEnd[3]).joints), [-365, -205, -307]);
+    // Refused overrides and a mismatched retime are refused by the decoder side too.
+    const bad = callHsimRetime(mod, 0, 100);
+    const br = decodeResult(JSON.parse(bad.json), bad.data);
+    assert.equal(br.header.ok, false);
+    assert.throws(() => applyRetime(r, br), /retime/);
+    const other = run("T1 M06\nG00 G90 G54 X50. Y30. S5000 M03\nG43 H01 Z25.\nG00 Z30.\nG28 G91 Z0.\nM30\n");
+    assert.throws(() => applyRetime(other, rr), /motion counts/);
+  });
+
+  test("issue times follow a retime", () => {
+    const r = run(read("app/web/examples/hsim_fixture_crash.nc"));
+    const c0 = r.header.issues.find((i) => i.kind === "fixture_contact");
+    const x = callHsimRetime(mod, 5, 100);
+    const next = applyRetime(r, decodeResult(JSON.parse(x.json), x.data));
+    const c1 = next.header.issues.find((i) => i.kind === "fixture_contact");
+    const p = buildPath(next);
+    assert.ok(c1.time > c0.time); // rapids at 5 %: later
+    assert.ok(c1.time >= p.motionStart[c1.motion] - 1e-9 && c1.time <= p.motionEnd[c1.motion] + 1e-9);
+  });
+
+  test("timeMap: linear inside motions, shifted across gaps, monotone", () => {
+    const f = timeMap([0, 10], [5, 12], [0, 20], [10, 24], 15, 27);
+    assert.equal(f(0), 0);
+    assert.equal(f(2.5), 5);
+    assert.equal(f(5), 10);
+    assert.equal(f(7.5), 15); // gap 5..10 -> 10..20
+    assert.equal(f(11), 22);
+    assert.equal(f(13.5), 25.5); // tail gap 12..15 -> 24..27
+    let prev = -1;
+    for (let t = 0; t <= 15; t += 0.25) {
+      assert.ok(f(t) >= prev);
+      prev = f(t);
+    }
+    assert.throws(() => timeMap([0], [1, 2], [0], [1], 1, 1));
+  });
+
+  test("interpreter note is info and keeps verified; severityOf fails closed", () => {
+    const prog = edit(contour, "G90 G17 G40 G49 G80 G21\n", "G90 G17 G40 G49 G80 G21\nG187 P1\n");
+    const r = run(prog);
+    assert.equal(r.header.status, "verified", JSON.stringify(r.header.issues));
+    assert.equal(r.header.issues.length, 1);
+    assert.equal(r.header.issues[0].severity, "info");
+    assert.equal(r.header.issues[0].kind, "interpreter_note");
+    assert.equal(severityOf(r.header.issues[0]), "info");
+    assert.equal(severityOf({ severity: "bogus" }), "cannot_verify");
+    assert.equal(severityOf({}), "cannot_verify");
+    const cv = run("%\nO1\nG187 P1\nT1 M06\nG150 X1.\nM30\n%\n");
+    assert.equal(cv.header.status, "cannot verify");
+  });
+
+  test("setup panel data: inch template on the shop machine", () => {
+    const r = run(contour, { machine: shopMachine, job: read("fixtures/hsim/jobs/shop_template.job.json") });
+    const s = r.header.setup;
+    assert.equal(r.header.status, "cannot verify");
+    assert.equal(s.controlUnits, "inch");
+    assert.equal(s.lengthReference.kind, "table_setter");
+    assert.ok(Math.abs(s.lengthReference.setterTopZ + 533.4) < 1e-9);
+    assert.ok(s.jobPlaceholders.length >= 10);
+    assert.ok(s.machinePlaceholders.length > 0);
+    const t1 = s.toolTable.find((t) => t.number === 1);
+    assert.equal(t1.lengthMismatch, false);
+    // Shown in inch as the control shows them.
+    assert.equal(units.lengthText(s.lengthReference.setterTopZ, "inch"), "-21.0000");
+    assert.equal(units.lengthText(t1.impliedLength, "inch"), "4.0000");
+    assert.equal(units.lengthText(s.lengthCheckTolerance, "inch"), "0.0020");
+    assert.equal(units.jobUnitsOf(read("fixtures/hsim/jobs/shop_template.job.json")), "inch");
+    assert.equal(units.defaultSystem(units.jobUnitsOf(viseJob), "mm"), "mm");
+    assert.equal(units.defaultSystem("mm", "inch"), "inch");
+  });
+
+  test("units: conversions and formats at the UI boundary", () => {
+    assert.equal(units.lengthText(25.4, "inch"), "1.0000");
+    assert.equal(units.lengthText(-0.00001, "inch"), "0.0000");
+    assert.equal(units.lengthText(12.3456, "mm"), "12.346");
+    assert.equal(units.lengthText(NaN, "mm"), "—");
+    assert.equal(units.lengthWithUnit(50.8, "inch"), "2.0000 in");
+    assert.equal(units.pointText([25.4, -50.8, 0], "inch"), "X1.0000 Y-2.0000 Z0.0000");
+    assert.equal(units.feedText(254, "inch"), "10.0 in/min");
+    assert.equal(units.feedText(1200, "mm"), "1200 mm/min");
+    assert.equal(units.feedText(0, "mm"), "rapid");
+    assert.equal(units.durationText(12.34), "12.3 s");
+    assert.equal(units.durationText(125), "2:05");
+    assert.equal(units.durationText(3725), "1:02:05");
+  });
+
+  test("progress callback reports the stages (UI only)", () => {
+    const stages = [];
+    const fn = mod.addFunction((stage, fraction) => stages.push([stage, fraction]), "vid");
+    mod._hsim_set_progress(fn);
+    const loud = runRaw(contour);
+    mod._hsim_set_progress(0);
+    mod.removeFunction(fn);
+    const quiet = runRaw(contour);
+    assert.equal(loud.json, quiet.json);
+    assert.equal(stages[0][0], 1);
+    assert.equal(stages[stages.length - 1][0], 6);
+    assert.ok(stages.some(([s, f]) => s === 4 && f === -1));
   });
 
   let failed = 0;

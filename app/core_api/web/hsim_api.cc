@@ -13,8 +13,12 @@
 //      contacts of tool / holder / shank / spindle / machine bodies / fixtures / stock, near
 //      misses, V2 height-map second checks. Its verdict is the simulation verdict.
 //   6. status: any input or pre-run problem -> "cannot verify"; otherwise the V4 verdict, and an
-//      interpreter or input warning turns "verified" into "issues found".
-//   7. display data (hsim_scene.h, display only): machine timeline, meshes, stock snapshots.
+//      interpreter or input warning turns "verified" into "issues found". An interpreter NOTE (a
+//      code the interpreter accepted on purpose without modelling it, such as G187 P1) is listed
+//      with severity "info" and changes nothing: it can neither turn a result into "verified" nor
+//      away from it.
+//   7. V8 cycle-time estimate (hsim_cycle_time.h, estimate only) and display data (hsim_scene.h,
+//      display only): machine timeline on the V8 times, meshes, stock snapshots.
 #include "app/core_api/web/hsim_api.h"
 
 #include <algorithm>
@@ -29,6 +33,7 @@
 #include <string_view>
 #include <vector>
 
+#include "app/core_api/web/hsim_cycle_time.h"
 #include "app/core_api/web/hsim_scene.h"
 #include "app/core_api/web/json_write.h"
 #include "engine/adapters/fcl/fcl_collision_world.h"
@@ -50,7 +55,7 @@ enum class Stage { kInput, kPrerun, kSimulation };
 struct Issue {
   Stage stage = Stage::kSimulation;
   std::string kind;
-  std::string severity = "cannot_verify";  // "error" | "cannot_verify" | "warning"
+  std::string severity = "cannot_verify";  // "error" | "cannot_verify" | "warning" | "info"
   std::string program;                     // "" = main program (or not tied to a program)
   int line = 0;
   std::string message;
@@ -88,6 +93,16 @@ using json::num;
 using json::str;
 using json::vec;
 
+// Progress callback (hsim_set_progress); UI only, never part of a result.
+hsim_progress_fn& progressFn() {
+  static hsim_progress_fn fn = nullptr;
+  return fn;
+}
+void progress(int stage, double fraction) {
+  if (hsim_progress_fn fn = progressFn()) fn(stage, fraction);
+}
+void stockProgress(double fraction) { progress(5, fraction); }
+
 const char* stageName(Stage s) {
   switch (s) {
     case Stage::kInput: return "input";
@@ -104,6 +119,7 @@ struct RunContext {
   const sm::MachineSimResult* sim = nullptr;  // V4 ran
   std::size_t interpretedMotions = 0;
   const Scene* scene = nullptr;
+  const CycleTimeRun* cycle = nullptr;        // the interpreter ran
 };
 
 struct Output {
@@ -166,13 +182,133 @@ void writeIssue(std::string& o, const Issue& i) {
   o += '}';
 }
 
+// Only an interpreter note in the simulation stage is information. Any other "info" would be a
+// programming error and is counted as cannot verify (fail closed).
+bool isInfo(const Issue& i) {
+  return i.severity == "info" && i.stage == Stage::kSimulation && i.kind == "interpreter_note" && !i.sim;
+}
+
+void writePlaceholders(std::string& o, const std::vector<su::Placeholder>& list) {
+  o += '[';
+  for (std::size_t k = 0; k < list.size(); ++k) {
+    if (k) o += ',';
+    o += "{\"field\":";
+    str(o, list[k].field);
+    o += ",\"note\":";
+    str(o, list[k].note);
+    o += '}';
+  }
+  o += ']';
+}
+
+void writeRegisters(std::string& o, const std::map<int, su::OffsetRegister>& regs) {
+  o += '{';
+  bool first = true;
+  for (const auto& [reg, v] : regs) {
+    if (!first) o += ',';
+    first = false;
+    o += "\"" + std::to_string(reg) + "\":{\"geometry\":";
+    num(o, v.geometry);
+    o += ",\"wear\":";
+    num(o, v.wear);
+    o += ",\"total\":";
+    num(o, v.total());
+    o += '}';
+  }
+  o += '}';
+}
+
+// Setup panel data (display): units, how H was measured, every placeholder, offsets, and the tool
+// table with the length each H implies. The pre-run check tool_length_mismatch is the check; the
+// "lengthMismatch" flag here repeats its rule for the table (H register of the tool entry, or
+// H = T when the entry names none).
+void writeSetupPanel(std::string& o, const su::Setup& setup) {
+  const su::MachineFile& mf = setup.machine;
+  const su::JobFile& job = setup.job;
+  o += ",\"controlUnits\":";
+  str(o, mf.profile.powerUpUnits == su::Units::kInch ? "inch" : "mm");
+  const double s = job.toolLengthReference.offset();
+  o += ",\"lengthReference\":{\"kind\":";
+  if (job.toolLengthReference.kind == su::ToolLengthReferenceKind::kTableSetter) {
+    str(o, "table_setter");
+    o += ",\"setterTopZ\":";
+    num(o, job.toolLengthReference.setterTopZ);
+  } else {
+    str(o, "tool_length");
+  }
+  o += ",\"offset\":";
+  num(o, s);
+  o += "},\"lengthCheckTolerance\":";
+  num(o, job.lengthCheckTolerance);
+  o += ",\"machinePlaceholders\":";
+  writePlaceholders(o, mf.placeholders);
+  o += ",\"jobPlaceholders\":";
+  writePlaceholders(o, job.placeholders);
+  o += ",\"workOffsets\":[";
+  for (std::size_t k = 0; k < job.workOffsets.size(); ++k) {
+    if (k) o += ',';
+    o += "{\"code\":";
+    str(o, job.workOffsets[k].code);
+    o += ",\"value\":";
+    vec(o, job.workOffsets[k].value);
+    o += '}';
+  }
+  o += "],\"lengthRegisters\":";
+  writeRegisters(o, job.lengthOffsets);
+  o += ",\"diameterRegisters\":";
+  writeRegisters(o, job.diameterOffsets);
+  o += ",\"toolTable\":[";
+  for (std::size_t k = 0; k < job.tools.size(); ++k) {
+    const Tool& t = job.tools[k];
+    if (k) o += ',';
+    const int h = t.lengthOffset > 0 ? t.lengthOffset : t.number;
+    const int d = t.diameterOffset > 0 ? t.diameterOffset : t.number;
+    o += "{\"number\":" + std::to_string(t.number) + ",\"description\":";
+    str(o, t.description);
+    o += ",\"hRegister\":" + std::to_string(h) + ",\"hFrom\":";
+    str(o, t.lengthOffset > 0 ? "tool" : "number");
+    o += ",\"hTotal\":";
+    const auto hi = job.lengthOffsets.find(h);
+    if (hi != job.lengthOffsets.end()) num(o, hi->second.total()); else o += "null";
+    o += ",\"dRegister\":" + std::to_string(d) + ",\"dTotal\":";
+    const auto di = job.diameterOffsets.find(d);
+    if (di != job.diameterOffsets.end()) num(o, di->second.total()); else o += "null";
+    o += ",\"diameter\":";
+    num(o, t.assembly.cutter.diameter);
+    o += ",\"stickOut\":";
+    num(o, t.assembly.stickOut);
+    o += ",\"gaugeLength\":";
+    num(o, t.assembly.gaugeLength);
+    o += ",\"impliedLength\":";
+    if (hi != job.lengthOffsets.end()) {
+      const double implied = hi->second.total() - s;
+      const double diff = implied - t.assembly.gaugeLength;
+      num(o, implied);
+      o += ",\"lengthDifference\":";
+      num(o, diff);
+      o += ",\"lengthMismatch\":";
+      o += std::fabs(diff) > job.lengthCheckTolerance ? "true" : "false";
+    } else {
+      o += "null,\"lengthDifference\":null,\"lengthMismatch\":null";
+    }
+    o += '}';
+  }
+  o += ']';
+}
+
 std::string render(std::vector<Issue> issues, const RunContext& ctx, BlobWriter& blob) {
   std::stable_sort(issues.begin(), issues.end(), [](const Issue& a, const Issue& b) { return a.stage < b.stage; });
   // Status (fail closed). An input or pre-run problem means the files or the program's offsets are
   // wrong, so the simulation did not run on a trustworthy setup.
   bool setupProblem = false, apiWarning = false;
-  std::size_t nErr = 0, nCv = 0, nWarn = 0, nPre = 0, nNear = 0;
+  std::size_t nErr = 0, nCv = 0, nWarn = 0, nPre = 0, nNear = 0, nInfo = 0;
   for (const Issue& i : issues) {
+    // An interpreter note is information only: it is skipped here, so it adds nothing to any
+    // count that decides the status. "info" on anything else counts as cannot verify (below).
+    if (isInfo(i)) {
+      ++nInfo;
+      continue;
+    }
     if (i.stage == Stage::kPrerun) ++nPre;
     if (i.stage != Stage::kSimulation && i.severity != "warning") setupProblem = true;
     if (i.stage == Stage::kPrerun) setupProblem = true;
@@ -210,11 +346,14 @@ std::string render(std::vector<Issue> issues, const RunContext& ctx, BlobWriter&
     if (nWarn) summary += "; " + std::to_string(nWarn) + " warning(s)" + (nNear ? " (near misses)" : "");
     summary += " (see assumptions)";
   }
+  if (nInfo) summary += "; " + std::to_string(nInfo) + " note(s)";
 
   std::string o;
   o.reserve(4096 + issues.size() * 400);
   o += "{\"apiVersion\":";
   o += std::to_string(HSIM_API_VERSION);
+  o += ",\"apiRevision\":";
+  o += std::to_string(HSIM_API_REVISION);
   o += ",\"status\":";
   str(o, status);
   o += ",\"summary\":";
@@ -311,12 +450,15 @@ std::string render(std::vector<Issue> issues, const RunContext& ctx, BlobWriter&
       o += "\"" + std::to_string(reg) + "\":";
       num(o, v.total());
     }
-    o += "}},\"stock\":{\"min\":";
+    o += '}';
+    writeSetupPanel(o, *ctx.setup);
+    o += "},\"stock\":{\"min\":";
     vec(o, job.stock.min);
     o += ",\"max\":";
     vec(o, job.stock.max);
     o += '}';
   }
+  if (ctx.cycle) o += writeCycleTime(*ctx.cycle);
   if (ctx.scene) o += ctx.scene->write(blob);
   o += ",\"binary\":";
   o += blob.json();
@@ -329,8 +471,15 @@ struct SubprogramFile {
   std::string_view text;
 };
 
+// What hsim_retime needs from the last hsim_run: the motions and the V8 inputs.
+struct RetimeState {
+  bool valid = false;
+  std::vector<sim::Motion> motions;
+  CycleTimeSetup setup;
+};
+
 std::string runImpl(std::string_view machineJson, std::string_view jobJson, std::string_view program,
-                    const std::vector<SubprogramFile>& files, BlobWriter& blob) {
+                    const std::vector<SubprogramFile>& files, BlobWriter& blob, RetimeState& keep) {
   std::vector<Issue> issues;
   RunContext ctx;
   // Display data is built from whatever the run got to (machine and fixtures even when the
@@ -365,6 +514,7 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
   };
 
   // 1. Setup files.
+  progress(1, 0.0);
   auto machine = su::parseMachineFile(machineJson);
   auto job = su::parseJobFile(jobJson);
   if (!machine.ok()) addInput("machine_file", "cannot_verify", machine.error().message);
@@ -439,6 +589,7 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
   const std::map<int, ToolAssembly>& assemblies = inputs.value().assemblies;
   sceneIn.assemblies = &assemblies;
   sceneIn.interpOptions = &options;
+  progress(2, 0.0);
   auto interp = sim::interpret(program, options);
   if (!interp.ok()) {
     const Located at = locate(interp.error().message);
@@ -448,10 +599,27 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
   sceneIn.interp = &interp.value();
   ctx.programNumber = interp.value().programNumber;
   ctx.interpretedMotions = interp.value().motions.size();
+  // Interpreter notes (InterpEvent kNote) are also in the warnings, as "<where>: <text>": list
+  // those as info. Matched on program, line and text; anything else stays a warning.
   for (const std::string& w : interp.value().warnings) {
     const Located at = locate(w);
-    addSim("interpreter_warning", "warning", at.program, at.line, w);
+    const bool isNote = std::any_of(
+        interp.value().events.begin(), interp.value().events.end(), [&](const sim::InterpEvent& e) {
+          return e.kind == sim::EventKind::kNote && !e.text.empty() && e.program == at.program &&
+                 e.line == at.line && at.line > 0 && w.size() >= e.text.size() + 2 &&
+                 w.compare(w.size() - e.text.size() - 2, std::string::npos, ": " + e.text) == 0;
+        });
+    if (isNote) addSim("interpreter_note", "info", at.program, at.line, w);
+    else addSim("interpreter_warning", "warning", at.program, at.line, w);
   }
+
+  // V8 cycle-time estimate (estimate only; playback times).
+  progress(3, 0.0);
+  CycleTimeSetup cycleSetup = prepareCycleTime(setup, interp.value());
+  const CycleTimeRun cycle = runCycleTime(interp.value().motions, cycleSetup);
+  ctx.cycle = &cycle;
+  sceneIn.cycleSetup = &cycleSetup;
+  sceneIn.cycle = &cycle;
 
   // 5. V4 machine simulation.
   sm::MachineSimInput in;
@@ -461,6 +629,7 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
   in.interpOptions = &options;
   in.mainText = program;
   const sm::CollisionWorldFactory factory = [] { return adapters::makeFclCollisionWorld(); };
+  progress(4, -1.0);
   auto simResult = sm::simulateOnMachine(in, factory, sm::SimOptions{});
   std::optional<sm::MachineSimResult> simValue;
   if (!simResult.ok()) {
@@ -471,6 +640,8 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
   }
 
   // 7. Display data, then the issues placed in it.
+  progress(5, 0.0);
+  sceneIn.progress = &stockProgress;
   sceneIn.setup = &setup;
   sceneIn.programs = ctx.programs;
   scene.emplace(Scene::build(sceneIn));
@@ -489,12 +660,51 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
       issues.push_back(std::move(i));
     }
   }
-  return render(issues, ctx, blob);
+  progress(6, 0.0);
+  std::string out = render(issues, ctx, blob);
+  // Kept for hsim_retime (after render: the scene points into the interpreter result).
+  keep.motions = std::move(interp.value().motions);
+  keep.setup = std::move(cycleSetup);
+  keep.valid = true;
+  return out;
+}
+
+std::string retimeImpl(const RetimeState& keep, double rapidPercent, double feedPercent, BlobWriter& blob) {
+  std::string o = "{\"apiVersion\":" + std::to_string(HSIM_API_VERSION) +
+                  ",\"apiRevision\":" + std::to_string(HSIM_API_REVISION);
+  auto fail = [&](const std::string& message) {
+    o += ",\"ok\":false,\"error\":";
+    str(o, message);
+    o += ",\"binary\":{\"byteLength\":0,\"arrays\":[]}}";
+    return o;
+  };
+  if (!keep.valid) return fail("no program has been simulated");
+  // Haas: rapid override 5..100 %, feed override 10..200 % (V8 accepts (0, 100] and (0, 200]).
+  if (!(rapidPercent > 0 && rapidPercent <= 100) || !(feedPercent > 0 && feedPercent <= 200))
+    return fail("overrides out of range: rapid (0, 100] %, feed (0, 200] %");
+  const CycleTimeRun run = runCycleTime(keep.motions, keep.setup, rapidPercent / 100.0, feedPercent / 100.0);
+  o += ",\"ok\":";
+  o += run.available ? "true" : "false";
+  o += ",\"motionCount\":" + std::to_string(keep.motions.size());
+  o += writeCycleTime(run);
+  if (run.available) {
+    const std::size_t n = run.estimate.motions.size();
+    std::vector<double> t0(n), t1(n);
+    for (std::size_t i = 0; i < n; ++i) {
+      t0[i] = run.estimate.motions[i].start;
+      t1[i] = run.estimate.motions[i].start + std::max(0.0, run.estimate.motions[i].duration);
+    }
+    blob.addF64("motion/t0", t0);
+    blob.addF64("motion/t1", t1);
+  }
+  o += ",\"binary\":" + blob.json() + '}';
+  return o;
 }
 
 struct Store {
   std::string json;
   BlobWriter blob;
+  RetimeState retime;   // from the last hsim_run; kept across hsim_release
 };
 
 Store& resultStore() {
@@ -527,6 +737,7 @@ const char* hsim_run(const char* machine_json, const char* job_json, const char*
                      const char* const* subprogram_texts) {
   cam::hsim::Store& store = cam::hsim::resultStore();
   store.blob.clear();
+  store.retime = cam::hsim::RetimeState();
   if (!machine_json || !job_json || !program) {
     store.json = cam::hsim::failure("input", "missing machine file, job file, or program");
     return store.json.c_str();
@@ -545,17 +756,43 @@ const char* hsim_run(const char* machine_json, const char* job_json, const char*
   }
 #if defined(__cpp_exceptions)
   try {
-    store.json = cam::hsim::runImpl(machine_json, job_json, program, files, store.blob);
+    store.json = cam::hsim::runImpl(machine_json, job_json, program, files, store.blob, store.retime);
   } catch (...) {
     store.blob.clear();
+    store.retime = cam::hsim::RetimeState();
     store.json = cam::hsim::failure("internal", "internal error");
   }
 #else
   // Built without exceptions (a WebAssembly build without the wasm_exceptions feature): a failure
   // such as out-of-memory aborts the module, and the worker reports the abort as "cannot verify".
-  store.json = cam::hsim::runImpl(machine_json, job_json, program, files, store.blob);
+  store.json = cam::hsim::runImpl(machine_json, job_json, program, files, store.blob, store.retime);
 #endif
   return store.json.c_str();
+}
+
+int32_t hsim_api_revision(void) { return HSIM_API_REVISION; }
+
+const char* hsim_retime(double rapid_override_percent, double feed_override_percent) {
+  cam::hsim::Store& store = cam::hsim::resultStore();
+  store.blob.clear();
+#if defined(__cpp_exceptions)
+  try {
+    store.json = cam::hsim::retimeImpl(store.retime, rapid_override_percent, feed_override_percent, store.blob);
+  } catch (...) {
+    store.blob.clear();
+    store.json = "{\"apiVersion\":" + std::to_string(HSIM_API_VERSION) +
+                 ",\"ok\":false,\"error\":\"internal error\",\"binary\":{\"byteLength\":0,\"arrays\":[]}}";
+  }
+#else
+  store.json = cam::hsim::retimeImpl(store.retime, rapid_override_percent, feed_override_percent, store.blob);
+#endif
+  return store.json.c_str();
+}
+
+void hsim_set_progress(hsim_progress_fn fn) { cam::hsim::progressFn() = fn; }
+
+void hsim_forget(void) {
+  cam::hsim::resultStore().retime = cam::hsim::RetimeState();
 }
 
 const uint8_t* hsim_result_data(void) {

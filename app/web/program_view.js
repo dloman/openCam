@@ -64,11 +64,13 @@ export function createProgramView(container, { onLineClick }) {
     },
     setMarks(issues) {
       marks = new Map();
-      const rank = { error: 3, cannot_verify: 2, warning: 1 };
+      // info: interpreter notes; an unknown severity is marked as cannot verify (fail closed).
+      const rank = { error: 3, cannot_verify: 2, warning: 1, info: 0 };
       for (const i of issues) {
         if (!(i.line > 0)) continue;
+        const sev = i.severity in rank ? i.severity : "cannot_verify";
         const prev = marks.get(i.line);
-        if (!prev || rank[i.severity] > rank[prev]) marks.set(i.line, i.severity);
+        if (!prev || rank[sev] > rank[prev]) marks.set(i.line, sev);
       }
       render();
     },

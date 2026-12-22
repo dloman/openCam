@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 //
-// The one place JavaScript calls the engine's C API (app/core_api/web/hsim_api.h, version 3).
+// The one place JavaScript calls the engine's C API (app/core_api/web/hsim_api.h, version 3,
+// revision 1).
 // Used by worker.js in the browser and by tools/wasm/hsim_wasm_test.js under Node.js, so the test
 // exercises the exact call sequence the app uses. No DOM.
 
@@ -42,5 +43,21 @@ export function callHsimRun(mod, machine, job, program, subprograms) {
   } finally {
     mod._hsim_release();
     for (const p of owned) mod._free(p);
+  }
+}
+
+// Calls hsim_retime (revision 1): the V8 cycle-time estimate of the last run again with operator
+// overrides in percent (rapid 0 < r <= 100, feed 0 < f <= 200), without simulating again.
+// Returns {json, data} like callHsimRun. Throws if the engine is older than revision 1.
+export function callHsimRetime(mod, rapidPercent, feedPercent) {
+  if (typeof mod._hsim_retime !== "function") throw new Error("engine has no hsim_retime (API revision 0)");
+  try {
+    const json = mod.UTF8ToString(mod._hsim_retime(rapidPercent, feedPercent));
+    const ptr = mod._hsim_result_data() >>> 0;
+    const size = mod._hsim_result_data_size() >>> 0;
+    const data = size > 0 ? mod.HEAPU8.slice(ptr, ptr + size).buffer : new ArrayBuffer(0);
+    return { json, data };
+  } finally {
+    mod._hsim_release();
   }
 }

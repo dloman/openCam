@@ -10,6 +10,7 @@ filegroup(
         "app.js",
         "hsim_call.js",
         "index.html",
+        "load_test.js",
         "machine_model.js",
         "path_model.js",
         "playback.js",
@@ -17,6 +18,7 @@ filegroup(
         "renderer.js",
         "result_model.js",
         "style.css",
+        "units.js",
         "worker.js",
     ],
 )
@@ -38,8 +40,10 @@ filegroup(
 
 exports_files([
     "hsim_call.js",
+    "load_test.js",
     "machine_model.js",
     "path_model.js",
     "playback.js",
     "result_model.js",
+    "units.js",
 ])

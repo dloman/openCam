@@ -7,16 +7,34 @@
 //
 // Fail closed in the UI too: the banner says "Verified" only when the engine returned exactly
 // "verified" in a result the app could fully decode. A worker failure, an unreadable result, a
-// blob that does not match its table, or an unknown status shows "cannot verify".
+// blob that does not match its table, an unknown status, or a cancelled check shows "cannot
+// verify". Interpreter notes (severity "info") are listed and never change the banner.
+//
+// Units: the engine works in mm; every readout is converted here (units.js), in inch or mm as the
+// Units menu says (default: inch when the job file or the control is in inch).
+//
+// Cycle time: the V8 estimate from the engine; the rapid and feed override menus re-estimate it
+// in the worker (hsim_retime) without simulating again, and the playback clock follows.
 import { createTimeline, jointMap, linkOffsets, sampleTimeline, TimelineKind } from "./machine_model.js";
 import { buildPath, stateAt } from "./path_model.js";
 import { createPlayback } from "./playback.js";
 import { createProgramView } from "./program_view.js";
+import { largeProgram } from "./load_test.js";
 import { loadRenderer } from "./renderer.js";
-import { arrayOf, decodeResult, failureResult, headerProblem, meshOf } from "./result_model.js";
+import { applyRetime, arrayOf, decodeResult, failureResult, headerProblem, meshOf, severityOf } from "./result_model.js";
+import { defaultSystem, durationText, feedText, jobUnitsOf, lengthText, pointText, unitSystem } from "./units.js";
 
 const $ = (id) => document.getElementById(id);
-const kSeverityLabel = { error: "Error", cannot_verify: "Cannot verify", warning: "Warning" };
+const kSeverityLabel = { error: "Error", cannot_verify: "Cannot verify", warning: "Warning", info: "Note" };
+const kStageName = {
+  0: "loading the engine",
+  1: "reading the setup files and pre-run checks",
+  2: "interpreting the program",
+  3: "estimating the cycle time",
+  4: "simulating every motion on the machine model",
+  5: "building the stock display",
+  6: "writing the result",
+};
 const kMotionName = ["rapid", "feed", "arc", "G28 home"];
 const kSegmentName = { 4: "M06: Z to tool change", 5: "M06: tool change" };
 const kStageLabel = { input: "files", prerun: "pre-run", simulation: "simulation" };
@@ -27,6 +45,7 @@ const kKindLabel = {
   shank_contact: "shank contact",
   spindle_contact: "spindle contact",
   rapid_into_stock: "rapid into stock",
+  interpreter_note: "accepted, not modelled",
   near_miss: "near miss",
   axis_overtravel: "axis over travel",
   feed_over_limit: "feed over limit",
@@ -47,32 +66,86 @@ const state = {
   selectedIssue: -1,
   shownProgram: 0, // index into header.programs; 0 = main program
   runId: 0,
+  retimeId: 0,
   scrubbing: false,
+  units: "inch", // display units: "inch" | "mm"
+  unitsChosen: false, // the user picked units: keep them across runs
+  runStart: 0,
+  runTimer: 0,
+  lastProgress: null,
 };
 
 const programView = createProgramView($("program"), { onLineClick: (line) => jumpToLine(line) });
 let renderer = null;
 const playback = createPlayback({ onFrame: showFrame });
 
-const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
-worker.onmessage = (e) => {
-  const { id, ok, header, data, error } = e.data;
-  if (id !== state.runId) return; // superseded
-  if (!ok) return showResult(failureResult("engine failed: " + error));
-  const problem = headerProblem(header);
-  if (problem) return showResult(failureResult(problem));
-  let decoded;
-  try {
-    decoded = decodeResult(header, data);
-  } catch (err) {
-    return showResult(failureResult("engine result could not be decoded: " + err.message));
-  }
-  showResult(decoded);
-};
-worker.onerror = (e) => {
-  e.preventDefault();
-  showResult(failureResult("engine could not start: " + (e.message || "worker error")));
-};
+let worker = null;
+
+function startWorker() {
+  worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  worker.onmessage = (e) => {
+    const msg = e.data;
+    if (msg.kind === "progress") return msg.id === state.runId && showProgress(msg.stage, msg.fraction);
+    if (msg.kind === "retime") return onRetime(msg);
+    const { id, ok, header, data, error } = msg;
+    if (id !== state.runId) return; // superseded
+    stopRunning();
+    if (!ok) return showResult(failureResult("engine failed: " + error));
+    const problem = headerProblem(header);
+    if (problem) return showResult(failureResult(problem));
+    let decoded;
+    try {
+      decoded = decodeResult(header, data);
+    } catch (err) {
+      return showResult(failureResult("engine result could not be decoded: " + err.message));
+    }
+    state.engineMs = msg.engineMs;
+    showResult(decoded);
+  };
+  worker.onerror = (e) => {
+    e.preventDefault();
+    stopRunning();
+    showResult(failureResult("engine could not start: " + (e.message || "worker error")));
+  };
+}
+startWorker();
+
+// Cancel: hsim_run cannot be interrupted, so the worker is replaced. Fail closed: not verified.
+function cancelRun() {
+  if (!state.runTimer) return;
+  worker.terminate();
+  startWorker();
+  state.runId += 1; // anything still in flight belongs to the old worker
+  stopRunning();
+  showResult(failureResult("check cancelled: the program was not verified"));
+}
+$("cancel").addEventListener("click", cancelRun);
+
+function stopRunning() {
+  clearInterval(state.runTimer);
+  state.runTimer = 0;
+  $("cancel").hidden = true;
+  $("progress").hidden = true;
+}
+
+function showProgress(stage, fraction) {
+  state.lastProgress = { stage, fraction };
+  const bar = $("progress");
+  bar.hidden = false;
+  const known = fraction >= 0 && fraction <= 1;
+  bar.classList.toggle("indeterminate", !known);
+  // Overall bar: stages 1..6 share the width; within a stage the fraction when known.
+  $("progress-bar").style.width = known ? `${Math.round(((Math.max(0, stage - 1) + fraction) / 6) * 100)}%` : "";
+  updateRunningBanner();
+}
+
+function updateRunningBanner() {
+  const p = state.lastProgress;
+  const secs = (performance.now() - state.runStart) / 1000;
+  const stage = p ? kStageName[p.stage] || "working" : "starting";
+  const pct = p && p.fraction > 0 && p.fraction < 1 ? ` ${Math.round(p.fraction * 100)}%` : "";
+  setBanner("running", "Checking…", `${stage}${pct} · ${secs.toFixed(0)} s`);
+}
 
 // ---- Inputs ----
 
@@ -138,6 +211,14 @@ const kExamples = {
   // The shop's machine file is a placeholder: every run must say "cannot verify". The job is the
   // test machine's, so a machine mismatch is reported as well.
   placeholder: { machine: "shop_haas_vmc.machine.json", job: "vise_basic.job.json", program: "haas_simple_contour.nc" },
+  // The shop's inch job template (table tool setter, every value a placeholder) on the shop machine.
+  shop: { machine: "shop_haas_vmc.machine.json", job: "shop_template.job.json", program: "haas_simple_contour.nc" },
+  // G187 P1 is accepted and not modelled: a note (info), still verified.
+  note: { machine: "test_vmc.machine.json", job: "vise_basic.job.json", program: "haas_simple_contour.nc",
+    edit: (t) => t.replace("G90 G17 G40 G49 G80 G21\n", "G90 G17 G40 G49 G80 G21\nG187 P1\n") },
+  // Load tests: synthetic programs generated here (app/web/load_test.js), test data only.
+  load100k: { machine: "test_vmc.machine.json", job: "vise_basic.job.json", generate: 100000 },
+  load1m: { machine: "test_vmc.machine.json", job: "vise_basic.job.json", generate: 1000000 },
 };
 
 async function loadExample(name, { quiet = false } = {}) {
@@ -149,7 +230,14 @@ async function loadExample(name, { quiet = false } = {}) {
       if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
       return { name: `${file} (example)`, text: await r.text() };
     };
-    const [machine, job, program] = await Promise.all([get(ex.machine), get(ex.job), get(ex.program)]);
+    const [machine, job, fetched] = await Promise.all([
+      get(ex.machine),
+      get(ex.job),
+      ex.generate ? Promise.resolve(null) : get(ex.program),
+    ]);
+    let program = fetched;
+    if (ex.generate) program = { name: `load test, ${ex.generate} motions (generated)`, text: largeProgram(ex.generate).text };
+    else if (ex.edit) program = { name: program.name.replace(" (example)", " + edit (example)"), text: ex.edit(program.text) };
     setMachine(machine, false);
     setJob(job, false);
     setSubprograms([], false);
@@ -217,8 +305,14 @@ function run() {
     return;
   }
   state.runId += 1;
-  setBanner("running", "Checking…", "simulating the program on the machine model");
+  state.runStart = performance.now();
+  state.lastProgress = null;
+  clearInterval(state.runTimer);
+  state.runTimer = setInterval(updateRunningBanner, 500);
+  $("cancel").hidden = false;
+  updateRunningBanner();
   worker.postMessage({
+    type: "run",
     id: state.runId,
     machine: state.machine.text,
     job: state.job.text,
@@ -296,7 +390,10 @@ function issueWhere(i) {
   return i.program ? i.program : i.stage === "prerun" || i.stage === "input" ? "setup" : "program";
 }
 
-const fmt = (v, d = 3) => (Number.isFinite(v) ? v.toFixed(d) : "—");
+// Lengths (mm from the engine) in the display units.
+const len = (v) => lengthText(v, state.units);
+const lenU = (v) => (Number.isFinite(v) ? `${len(v)} ${unitSystem(state.units).length}` : "—");
+const pt = (p) => pointText(p, state.units);
 
 function textEl(tag, cls, text) {
   const e = document.createElement(tag);
@@ -305,44 +402,177 @@ function textEl(tag, cls, text) {
   return e;
 }
 
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else e.setAttribute(k, v);
+  }
+  for (const c of children) if (c !== null && c !== undefined) e.append(c instanceof Node ? c : String(c));
+  return e;
+}
+
+function table(headers, rows, numeric = []) {
+  const t = el("table", { class: "kv" });
+  t.append(el("tr", {}, ...headers.map((h, k) => el("th", numeric.includes(k) ? { class: "num" } : {}, h))));
+  for (const r of rows) {
+    const tr = el("tr", r.cls ? { class: r.cls } : {});
+    r.cells.forEach((c, k) => tr.append(el("td", numeric.includes(k) ? { class: "num" } : {}, c)));
+    t.append(tr);
+  }
+  return t;
+}
+
+function placeholderList(list) {
+  return el("ul", {}, ...list.map((p) => el("li", {}, el("code", {}, p.field), p.note ? " · " + p.note : "")));
+}
+
+// Compact setup line and the placeholder alert above the issue list.
 function showSetup(h) {
   const s = h.setup;
+  const ph = (s && (s.machinePlaceholders || s.placeholders)) || [];
+  const jph = (s && s.jobPlaceholders) || [];
   $("setup-info").textContent = s
-    ? `Machine: ${s.machineName} (${s.machineId}) · setup ${s.setupWcs} = ${(s.workOffset || []).join(", ")} · ` +
-      `${(s.fixtures || []).length} fixture(s) checked for contact`
+    ? `Machine: ${s.machineName} (${s.machineId}) · setup ${s.setupWcs} = ${pt(s.workOffset)} · ` +
+      `${(s.fixtures || []).length} fixture(s) checked for contact · units ${unitSystem(state.units).length}`
     : "";
-  const ph = (s && s.placeholders) || [];
-  $("placeholders").hidden = ph.length === 0;
-  $("placeholder-list").replaceChildren(
-    ...ph.map((p) => {
-      const li = document.createElement("li");
-      const code = document.createElement("code");
-      code.textContent = p.field;
-      li.append(code, document.createTextNode(p.note ? " · " + p.note : ""));
-      return li;
-    }),
-  );
-  // Tool and offset sanity (display): the H register the tool uses next to its real gauge length.
-  // The simulation hangs the real tool by its gauge length, so a wrong H shows up as contacts.
-  const box = $("tool-info");
+  const box = $("placeholders");
+  box.hidden = ph.length + jph.length === 0;
   box.replaceChildren();
-  const tools = h.tools || [];
-  const lengths = (s && s.lengthOffsets) || {};
-  const used = new Set();
-  const tl = arrayOf(state.result, "motion/tool", Int32Array);
-  for (let i = 0; i < tl.length; ++i) used.add(tl[i]);
-  for (const t of tools) {
-    if (!used.has(t.number)) continue;
-    const hv = lengths[String(t.lengthOffset)];
-    const diff = Number.isFinite(hv) ? hv - t.gaugeLength : NaN;
-    const row = textEl(
-      "div",
-      Math.abs(diff) > 0.01 ? "tool-row tool-mismatch" : "tool-row",
-      `T${t.number} ${t.description || ""} · Ø${fmt(t.diameter, 2)} · H${t.lengthOffset} = ${fmt(hv, 3)} · gauge ${fmt(t.gaugeLength, 3)}` +
-        (Math.abs(diff) > 0.01 ? ` · H differs from the gauge length by ${fmt(diff, 3)} mm` : ""),
+  if (ph.length + jph.length) {
+    box.append(
+      el("strong", {}, "PLACEHOLDER values. "),
+      `${ph.length} in the machine file, ${jph.length} in the job file are not measurements yet, so ` +
+        "hsim cannot verify any program with them (listed under Setup).",
     );
-    box.append(row);
   }
+  showSetupPanel(h);
+}
+
+// Setup panel: units, tool length reference, tolerance, work offsets, tool table, placeholders.
+function showSetupPanel(h) {
+  const s = h.setup;
+  const panel = $("setup-panel");
+  panel.replaceChildren();
+  if (!s) {
+    panel.append("The setup files could not be read (see the issues).");
+    return;
+  }
+  const sys = unitSystem(state.units);
+  const jobUnits = state.job ? jobUnitsOf(state.job.text) : "";
+  panel.append(
+    el("div", {}, `Machine ${s.machineName} (${s.machineId}); control in ${s.controlUnits || "?"} (Setting 9).`),
+    el("div", {}, `Job file in ${jobUnits || "?"}` + (jobUnits === "inch" ? " (converted to mm at load by the engine)" : "") +
+      `; shown in ${sys.length}.` + (s.jobDescription ? " " + s.jobDescription : "")),
+  );
+  // Tool length reference.
+  const ref = s.lengthReference;
+  if (ref) {
+    panel.append(el("h4", {}, "Tool length reference"));
+    panel.append(
+      el("div", {}, ref.kind === "table_setter"
+        ? `Table tool setter: setter top at machine Z ${lenU(ref.setterTopZ)}. Each H is the machine Z reading on the setter, ` +
+          `so H = setter Z + gauge length; G54 Z is measured from the setter top.`
+        : "Tool length: each H is the tool's gauge-line-to-tip length (presetter or typed in)."),
+      el("div", {}, `Length check tolerance ±${lenU(s.lengthCheckTolerance)} (H − S against each tool's gauge length).`),
+    );
+  }
+  // Work offsets.
+  const wo = s.workOffsets || [];
+  if (wo.length) {
+    panel.append(el("h4", {}, `Work offsets (machine coordinates, ${sys.length})`));
+    panel.append(table(["", "X", "Y", "Z"], wo.map((w) => ({ cells: [w.code, len(w.value[0]), len(w.value[1]), len(w.value[2])] })), [1, 2, 3]));
+  }
+  // Tool table.
+  const tt = s.toolTable || [];
+  if (tt.length) {
+    const used = new Set();
+    const tl = arrayOf(state.result, "motion/tool", Int32Array);
+    for (let i = 0; i < tl.length; ++i) used.add(tl[i]);
+    const S = ref ? ref.offset || 0 : 0;
+    panel.append(el("h4", {}, `Tools (${sys.length}; S = ${len(S)}; greyed: not used by this program)`));
+    panel.append(
+      table(
+        ["T", "H", "H value", "D", "D value", "gauge L", "H − S", "H − S − L", ""],
+        tt.map((t) => ({
+          cls: (t.lengthMismatch ? "tool-mismatch" : "") + (used.has(t.number) ? "" : " unused"),
+          cells: [
+            `T${t.number}`,
+            `H${t.hRegister}`,
+            len(t.hTotal),
+            `D${t.dRegister}`,
+            len(t.dTotal),
+            len(t.gaugeLength),
+            len(t.impliedLength),
+            len(t.lengthDifference),
+            t.lengthMismatch === true ? "MISMATCH" : t.lengthMismatch === null || t.lengthMismatch === undefined ? "H not set" : "ok",
+          ],
+        })),
+        [2, 4, 5, 6, 7],
+      ),
+    );
+    panel.append(el("div", {}, "H register: the tool entry's, else H = T. The pre-run check (tool length mismatch) decides; this table repeats it for reading."));
+    for (const t of tt) if (t.description) panel.append(el("div", {}, `T${t.number}: ${t.description} · Ø${lenU(t.diameter)} · stick-out ${lenU(t.stickOut)}`));
+  }
+  // Placeholders.
+  const ph = s.machinePlaceholders || s.placeholders || [];
+  const jph = s.jobPlaceholders || [];
+  panel.append(el("h4", {}, `Placeholders: machine file (${ph.length})`));
+  panel.append(ph.length ? placeholderList(ph) : el("div", {}, "none"));
+  panel.append(el("h4", {}, `Placeholders: job file (${jph.length})`));
+  panel.append(jph.length ? placeholderList(jph) : el("div", {}, "none"));
+}
+
+const kBreakdown = [
+  ["cutting", "Cutting (G01/G02/G03)"],
+  ["rapid", "Rapid (G00, G28)"],
+  ["toolChange", "Tool change"],
+  ["dwell", "Dwell (G04)"],
+  ["other", "Other (spindle, coolant, stops)"],
+];
+
+// Cycle time panel (V8 estimate).
+function showCycleTime(h) {
+  const box = $("cycle-time");
+  box.replaceChildren();
+  const c = h.cycleTime;
+  const overrides = (h.apiRevision || 0) >= 1 && c && c.available;
+  $("rapid-override").disabled = !overrides;
+  $("feed-override").disabled = !overrides;
+  if (!c) {
+    $("cycle-total").textContent = "";
+    box.append(h.motionCount ? "This engine gives no cycle-time estimate." : "No motions: nothing to estimate.");
+    return;
+  }
+  if (!c.available) {
+    $("cycle-total").textContent = "not available";
+    box.append(el("div", {}, "Cycle time not available: " + (c.error || "unknown reason")));
+  } else {
+    const ovr = c.rapidOverride !== 1 || c.feedOverride !== 1 ? ` (rapid ${Math.round(c.rapidOverride * 100)}%, feed ${Math.round(c.feedOverride * 100)}%)` : "";
+    $("cycle-total").textContent = durationText(c.totalSeconds) + ovr;
+    box.append(
+      table(["", "time", "share"], kBreakdown.map(([k, label]) => ({
+        cells: [label, durationText(c.breakdown[k]), c.totalSeconds > 0 ? `${Math.round((c.breakdown[k] / c.totalSeconds) * 100)}%` : ""],
+      })).concat([{ cells: ["Total", durationText(c.totalSeconds), ""] }]), [1, 2]),
+    );
+    if ((c.perTool || []).length) {
+      box.append(el("h4", {}, "Per tool (a tool change counts toward the incoming tool)"));
+      box.append(table(["Tool", "total", "cutting", "rapid", "change"], c.perTool.map((t) => ({
+        cells: [`T${t.tool}`, durationText(t.totalSeconds), durationText(t.breakdown.cutting), durationText(t.breakdown.rapid), durationText(t.breakdown.toolChange)],
+      })), [1, 2, 3, 4]));
+    }
+    box.append(el("div", {}, `${c.toolChanges} tool change(s), ${c.programStops} M00, ${c.optionalStops} M01 (counted as zero unless set).`));
+    const stubs = c.stubsUsed || [];
+    if (stubs.length) {
+      box.append(el("h4", { class: "stub" }, `Estimate uses ${stubs.length} placeholder value(s) (not measured on the shop's machine)`));
+      box.append(el("ul", {}, ...stubs.map((x) => el("li", { class: "stub" }, `estimate uses placeholder ${x.field} = ${x.value} ${x.unit}`, x.note ? ` · ${x.note}` : ""))));
+    }
+  }
+  if ((c.notes || []).length) {
+    box.append(el("h4", {}, "Notes"));
+    box.append(el("ul", {}, ...c.notes.map((n) => el("li", {}, n))));
+  }
+  box.append(el("div", {}, "Estimate only: it does not decide whether a program is safe. " + (state.engineMs ? `Check took ${(state.engineMs / 1000).toFixed(2)} s.` : "")));
 }
 
 function showList(id, items) {
@@ -353,56 +583,27 @@ async function showResult(result) {
   state.result = result;
   state.selectedIssue = -1;
   const h = result.header;
+  if (!state.unitsChosen) {
+    state.units = defaultSystem(state.job ? jobUnitsOf(state.job.text) : "", h.setup && h.setup.controlUnits);
+    $("units").value = state.units;
+  }
   // Only the exact engine status "verified" is shown as verified.
   const cls = h.status === "verified" ? "verified" : h.status === "issues found" ? "issues" : "cannot";
   const title = h.status === "verified" ? "Verified" : h.status === "issues found" ? "Problems found" : "Cannot verify";
-  const firstCv = h.issues.find((i) => i.severity === "cannot_verify" && i.line > 0);
+  const firstCv = h.issues.find((i) => severityOf(i) === "cannot_verify" && i.line > 0);
   const detail = (h.summary || "") + (cls === "cannot" && firstCv ? ` · first at ${issueWhere(firstCv)}` : "");
   setBanner(cls, title, detail);
   showSetup(h);
+  showCycleTime(h);
   showList("assumptions", h.assumptions || []);
   showList("display-notes", h.displayNotes || []);
   $("display-notes-box").hidden = !(h.displayNotes || []).length;
 
-  const issues = h.issues;
-  const counts = { error: 0, warning: 0, cannot_verify: 0 };
-  for (const i of issues) counts[i.severity] = (counts[i.severity] || 0) + 1;
-  $("issue-count").textContent = String(issues.length);
-  $("issue-breakdown").textContent = issues.length
-    ? `${counts.error} error · ${counts.warning} warning · ${counts.cannot_verify} cannot verify`
-    : "";
-  $("issues").replaceChildren(
-    ...issues.map((i, k) => {
-      const li = document.createElement("li");
-      li.className = "issue issue-" + i.severity + (i.kind === "near_miss" ? " issue-near" : "");
-      li.dataset.index = String(k);
-      li.append(
-        textEl(
-          "div",
-          "issue-head",
-          `${kSeverityLabel[i.severity] || i.severity} · ${kKindLabel[i.kind] || i.kind} · ${issueWhere(i)} · ${kStageLabel[i.stage] || i.stage || ""}`,
-        ),
-        textEl("div", "", i.message),
-      );
-      const facts = [];
-      if (i.bodies && i.bodies.length) facts.push("bodies: " + i.bodies.join(" / "));
-      if (i.axes && Object.keys(i.axes).length)
-        facts.push("machine " + Object.entries(i.axes).map(([a, v]) => `${a}${fmt(v)}`).join(" "));
-      if (i.workOffset) facts.push(`${i.workOffset} ${(i.workOffsetValue || []).map((v) => fmt(v)).join(", ")}`);
-      if (i.tool) facts.push(`T${i.tool}` + (i.lengthOffset >= 0 ? ` H${i.lengthOffset}=${fmt(i.lengthOffsetValue)}` : " no H"));
-      if (i.kind === "near_miss" && Number.isFinite(i.distance)) facts.push(`clearance ${fmt(i.distance)} mm`);
-      if (facts.length) li.append(textEl("div", "issue-offset", facts.join(" · ")));
-      li.addEventListener("click", () => selectIssue(k));
-      return li;
-    }),
-  );
+  showIssues(h);
   updateProgramSelect(h.programs || [""]);
   showProgramText(0);
 
-  state.path = buildPath(result);
-  state.timeline = createTimeline(result);
-  state.stockTimes = (h.stockSnapshots || []).map((s) => (Number.isFinite(s.time) ? s.time : 0));
-  state.toolDiameters = new Map((h.tools || []).map((t) => [t.number, t.diameter]));
+  loadPlayback(result);
   if (!renderer) {
     try {
       renderer = await loadRenderer($("viewport"));
@@ -416,13 +617,112 @@ async function showResult(result) {
     showMarkers();
     renderer.setHighlight([]);
   }
-  playback.load(result, state.path);
   // Show the whole run after a check, or the first problem; press Play to watch from the start.
-  const firstProblem = issues.findIndex((i) => i.severity !== "warning" && Number.isFinite(i.time));
+  const firstProblem = h.issues.findIndex((i) => severityOf(i) !== "warning" && severityOf(i) !== "info" && Number.isFinite(i.time));
   if (firstProblem >= 0) selectIssue(firstProblem);
   else playback.seekEnd();
   if (renderer) renderer.frameAll();
+  // Overrides other than 100 % apply to the new run too.
+  if ($("rapid-override").value !== "100" || $("feed-override").value !== "100") requestRetime();
 }
+
+// Path, timeline and playback clock of a (possibly re-timed) result.
+function loadPlayback(result) {
+  const h = result.header;
+  state.path = buildPath(result);
+  state.timeline = createTimeline(result);
+  state.stockTimes = (h.stockSnapshots || []).map((s) => (Number.isFinite(s.time) ? s.time : 0));
+  state.toolDiameters = new Map((h.tools || []).map((t) => [t.number, t.diameter]));
+  playback.load(result, state.path);
+}
+
+function showIssues(h) {
+  const issues = h.issues;
+  const counts = { error: 0, warning: 0, cannot_verify: 0, info: 0 };
+  for (const i of issues) counts[severityOf(i)] += 1;
+  $("issue-count").textContent = String(issues.length - counts.info);
+  $("issue-breakdown").textContent = issues.length
+    ? `${counts.error} error · ${counts.warning} warning · ${counts.cannot_verify} cannot verify` + (counts.info ? ` · ${counts.info} note` : "")
+    : "";
+  // Very long lists: the first entries are shown (the program view marks every line).
+  const kMaxListed = 2000;
+  const listed = issues.slice(0, kMaxListed);
+  $("issues").replaceChildren(
+    ...listed.map((i, k) => {
+      const sev = severityOf(i);
+      const li = document.createElement("li");
+      li.className = "issue issue-" + sev + (i.kind === "near_miss" ? " issue-near" : "");
+      li.dataset.index = String(k);
+      li.append(
+        textEl(
+          "div",
+          "issue-head",
+          `${kSeverityLabel[sev]} · ${kKindLabel[i.kind] || i.kind} · ${issueWhere(i)} · ${kStageLabel[i.stage] || i.stage || ""}`,
+        ),
+        textEl("div", "", i.message),
+      );
+      const facts = [];
+      if (i.bodies && i.bodies.length) facts.push("bodies: " + i.bodies.join(" / "));
+      if (i.axes && Object.keys(i.axes).length)
+        facts.push("machine " + Object.entries(i.axes).map(([a, v]) => `${a}${len(v)}`).join(" "));
+      if (Array.isArray(i.positionWcs)) facts.push(`tool tip at work ${pt(i.positionWcs)}`);
+      if (i.workOffset) facts.push(`${i.workOffset} ${pt(i.workOffsetValue)}`);
+      if (i.tool) facts.push(`T${i.tool}` + (i.lengthOffset >= 0 ? ` H${i.lengthOffset}=${len(i.lengthOffsetValue)}` : " no H"));
+      if (i.kind === "near_miss" && Number.isFinite(i.distance)) facts.push(`clearance ${lenU(i.distance)}`);
+      if (Number.isFinite(i.value) && i.axis) facts.push(`${i.axis} ${len(i.value)} (limit ${len(i.limit)})`);
+      if (facts.length) li.append(textEl("div", "issue-offset", facts.join(" · ")));
+      li.addEventListener("click", () => selectIssue(k));
+      return li;
+    }),
+  );
+  if (issues.length > kMaxListed) $("issues").append(textEl("li", "issue", `… and ${issues.length - kMaxListed} more (marked in the program)`));
+}
+
+// ---- Overrides: re-estimate the cycle time in the worker (no new simulation) ----
+
+function requestRetime() {
+  const h = header();
+  if (!state.result || !h.cycleTime || !h.cycleTime.available || (h.apiRevision || 0) < 1) return;
+  state.retimeId += 1;
+  worker.postMessage({
+    type: "retime",
+    id: state.retimeId,
+    runId: state.runId,
+    rapid: Number($("rapid-override").value),
+    feed: Number($("feed-override").value),
+  });
+  state.retimeFor = state.runId;
+}
+
+function onRetime(msg) {
+  if (msg.id !== state.retimeId || state.retimeFor !== state.runId || !state.result) return; // stale
+  let next;
+  try {
+    if (!msg.ok) throw new Error(msg.error);
+    next = applyRetime(state.result, decodeResult(msg.header, msg.data));
+  } catch (err) {
+    // Fail closed for the estimate: keep the old times and say why.
+    $("cycle-total").textContent = "override not applied: " + err.message;
+    return;
+  }
+  const at = playback.time / Math.max(1e-9, playback.total);
+  state.result = next;
+  showCycleTime(next.header);
+  loadPlayback(next); // same geometry, new times: the renderer's scene stays
+  playback.seekTime(at * playback.total);
+}
+$("rapid-override").addEventListener("change", requestRetime);
+$("feed-override").addEventListener("change", requestRetime);
+
+$("units").addEventListener("change", (e) => {
+  state.units = e.target.value === "mm" ? "mm" : "inch";
+  state.unitsChosen = true;
+  if (!state.result) return;
+  showSetup(state.result.header);
+  showIssues(state.result.header);
+  for (const li of $("issues").children) li.classList.toggle("issue-selected", Number(li.dataset.index) === state.selectedIssue);
+  playback.seekTime(playback.time);
+});
 
 // Machine scene for the renderer, or null when the engine did not place the machine.
 function machineScene(result) {
@@ -452,7 +752,7 @@ function showMarkers() {
   const list = [];
   header().issues.forEach((i, k) => {
     if (!Array.isArray(i.position)) return;
-    list.push({ position: i.position, severity: i.severity, nearMiss: i.kind === "near_miss", selected: k === state.selectedIssue });
+    list.push({ position: i.position, severity: severityOf(i), nearMiss: i.kind === "near_miss", selected: k === state.selectedIssue });
   });
   renderer.setIssueMarkers(list);
 }
@@ -494,7 +794,7 @@ function stockIndexAt(time) {
 
 function showFrame({ time, total, playing, motion }) {
   $("play").textContent = playing ? "Pause" : "Play";
-  $("clock").textContent = `${time.toFixed(1)} / ${total.toFixed(1)} s`;
+  $("clock").textContent = `${durationText(time)} / ${durationText(total)}`;
   if (!state.scrubbing) $("scrub").value = String(total > 0 ? Math.round((time / total) * 10000) : 0);
   if (!state.path || !state.result) return;
   const s = stateAt(state.path, time);
@@ -534,16 +834,14 @@ function showFrame({ time, total, playing, motion }) {
       `${prog > 0 ? programName(prog) + " " : ""}line ${arrayOf(r, "motion/line", Int32Array)[motion]}`,
       `${kMotionName[arrayOf(r, "motion/kind", Uint8Array)[motion]] || "?"}${flags & 2 ? " (cycle)" : ""}`,
       `T${arrayOf(r, "motion/tool", Int32Array)[motion]}`,
-      `F ${feed > 0 ? feed.toFixed(0) : "rapid"}`,
+      `F ${feedText(feed, state.units)}`,
       `S ${rpm > 0 && flags & 8 ? rpm.toFixed(0) : "off"}`,
     );
   }
   const w = s.toolWcs;
-  if (w) parts.push(`work X${fmt(w[0])} Y${fmt(w[1])} Z${fmt(w[2])}`);
-  if (h.machine && h.machine.drawn) {
-    const j = sample.joints;
-    parts.push(`machine X${fmt(j[0])} Y${fmt(j[1])} Z${fmt(j[2])}`);
-  }
+  if (w) parts.push(`work ${pt(w)}`);
+  if (h.machine && h.machine.drawn) parts.push(`machine ${pt(sample.joints)}`);
+  parts.push(unitSystem(state.units).length);
   parts.push(`motion ${motion + 1}/${state.path.motionCount}`);
   $("readout").textContent = parts.join(" · ");
 }
