@@ -205,7 +205,16 @@ class StockTracker {
 // ---------------------------------------------------------------------------------------------
 // Collision worlds
 
-enum class ToolPart { kNone, kFlutes, kShank, kHolder };
+// kBar and kInsert: a boring bar's cutting body with the spindle oriented (see "Boring bars" in
+// machine_sim.h); they take the place of kFlutes then, with the same role (BodyRole::kFlutes).
+enum class ToolPart { kNone, kFlutes, kShank, kHolder, kBar, kInsert };
+
+// Which body stands for a boring bar's cutting end during a motion (see "Boring bars").
+//   kRevolved      not a boring bar, or its spindle turns: the revolved flutes
+//   kOriented      spindle oriented, insert direction known: bar cylinder + insert prism
+//   kUnknownAngle  spindle stopped, insert direction not known: the revolved flutes contain
+//                  every direction; a contact found with them is "cannot verify"
+enum class BoringMode { kRevolved, kOriented, kUnknownAngle };
 
 struct WorldBody {
   CollisionBodyId id;
@@ -528,6 +537,14 @@ class Simulator {
     specs.push_back({"flutes", BodyRole::kFlutes, spindle_, revolved(prof.flutes), tl, ToolPart::kFlutes});
     specs.push_back({"shank", BodyRole::kShank, spindle_, revolved(*prof.shank), tl, ToolPart::kShank});
     specs.push_back({"holder", BodyRole::kHolder, spindle_, revolved(prof.holder), tl, ToolPart::kHolder});
+    // A boring bar's oriented cutting body (inactive unless the spindle tool is a boring bar with
+    // its spindle oriented; setTool gives the real geometry).
+    specs.push_back({"boring bar", BodyRole::kFlutes, spindle_, revolved(prof.flutes), tl, ToolPart::kBar});
+    {
+      CollisionGeometry g;
+      g.mesh = boxMesh({0, -0.5, 0}, {1, 0.5, 1});
+      specs.push_back({"insert", BodyRole::kFlutes, spindle_, g, tl, ToolPart::kInsert});
+    }
 
     std::vector<int> carriers;
     for (const auto& s : specs)
@@ -539,7 +556,8 @@ class Simulator {
     auto add = [&](World& w, const Spec& s, bool moving) -> bool {
       const bool tool = s.tool != ToolPart::kNone;
       CollisionGeometry g = s.geom;
-      if (tool && w.stockWorld) {
+      const bool revolvedTool = tool && g.kind == CollisionGeometry::Kind::kRevolved;
+      if (revolvedTool && w.stockWorld) {
         auto e = erodeProfile(g.profile, erosion_, opt_.stockContactTolerance);
         if (!e.ok()) return false;
         g.profile = e.value();
@@ -557,8 +575,8 @@ class Simulator {
       wb.local = s.local;
       wb.moving = moving;
       wb.tool = s.tool;
-      wb.localBox = tool ? profileBox(g.profile) : meshBox(g.mesh);
-      if (tool) wb.profile = g.profile;
+      wb.localBox = revolvedTool ? profileBox(g.profile) : meshBox(g.mesh);
+      if (revolvedTool) wb.profile = g.profile;
       if (!moving) {
         if (auto st = w.cw->setPose(wb.id, s.local); !st.ok()) {
           setupIssue("collision world: " + st.error().message);
@@ -1001,6 +1019,7 @@ class Simulator {
       pseudo.wcs = lastWcs_;
       pseudo.localShift = lastShift_;
       std::vector<Seg> segs = rapidSegments(q_, to);
+      boringMode_ = boringModeFor(pseudo);   // M06 stops the spindle
       limits(to, program, line, nextMotion, &pseudo);
       sweepAll(segs, true, pseudo, nextMotion, "M06 move to the tool-change position");
       addStock(nextMotion, {q_, to}, true);
@@ -1038,6 +1057,7 @@ class Simulator {
   void setTool(int number, const std::string& program, int line, long long nextMotion) {
     tool_ = number;
     toolOk_ = false;
+    bar_ = nullptr;
     if (number == 0) return;
     auto it = in_.assemblies->find(number);
     if (it == in_.assemblies->end()) {
@@ -1054,8 +1074,23 @@ class Simulator {
     }
     const Frame tl = toolLocal(assembly_.gaugeLength);
     hasShank_ = prof.value().shank.has_value();
+    bar_ = setup::findBoringBar(job_, number);
+    if (bar_) {
+      assume("T" + std::to_string(number) + " is a boring bar (job boring_bars): while its spindle turns it is the "
+             "circle of radius " + fmt(bar_->insertReach) + " mm the insert sweeps; with the spindle oriented (M19, "
+             "G76/G77) it is the bar (diameter " + fmt(bar_->barDiameter) +
+             " mm) plus the insert (a prism out to that circle) " +
+             (bar_->insertDirection ? "pointing " + fmt(radToDeg(*bar_->insertDirection)) + " deg from +X toward +Y"
+                                    : std::string("whose direction the job does not give (\"unset\")")) +
+             "; with its spindle stopped and the insert direction not known, a contact of that circle is 'cannot "
+             "verify'; motions with its spindle stopped remove no stock and are not part of V2's check");
+    }
     for (auto& w : worlds_)
       for (auto& wb : w.bodies) {
+        if (wb.tool == ToolPart::kBar || wb.tool == ToolPart::kInsert) {
+          if (!setBoringBody(w, wb, tl, number, program, line, nextMotion)) return;
+          continue;
+        }
         if (wb.tool == ToolPart::kNone) continue;
         std::vector<Vec2> p = wb.tool == ToolPart::kFlutes ? prof.value().flutes
                               : wb.tool == ToolPart::kHolder ? prof.value().holder
@@ -1086,6 +1121,77 @@ class Simulator {
     toolOk_ = true;
   }
 
+  // Geometry of a boring bar's oriented body (kBar: the bar, revolved; kInsert: the insert prism)
+  // for the tool just loaded. For any other tool the bodies stay as they are (never active).
+  // Against the stock both are shrunk like the other tool bodies (tool_bodies.h erodeProfile,
+  // insertMesh) by erosion_ across the spindle axis and raised by stockContactTolerance.
+  bool setBoringBody(World& w, WorldBody& wb, const Frame& tl, int number, const std::string& program, int line,
+                     long long nextMotion) {
+    if (!bar_) return true;
+    auto failTool = [&](const std::string& why) {
+      toolWhy_ = "T" + std::to_string(number) + " " + wb.name + ": " + why;
+      cannot(program, line, nextMotion, toolWhy_);
+      return false;
+    };
+    const double e = w.stockWorld ? erosion_ : 0.0, up = w.stockWorld ? opt_.stockContactTolerance : 0.0;
+    CollisionGeometry g;
+    if (wb.tool == ToolPart::kBar) {
+      g.kind = CollisionGeometry::Kind::kRevolved;
+      const double rb = 0.5 * bar_->barDiameter;
+      g.profile = {{rb, 0.0}, {rb, assembly_.cutter.fluteLength}};
+      if (w.stockWorld) {
+        auto er = erodeProfile(g.profile, erosion_, opt_.stockContactTolerance);
+        if (!er.ok()) return failTool("is thinner than the stock resolution allows (" + fmt(erosion_) + " mm)");
+        g.profile = er.value();
+      }
+    } else {
+      // The insert (tool_bodies.h insertMesh), turned so local +x points along the insert
+      // direction. The direction is given in program XY (workpiece link axes, which prepare()
+      // checked are the program axes); it is carried into the tool frame through the link poses
+      // at home (this machine only translates, so the result is the same at every pose).
+      // Unknown direction: any angle (the body is never active then).
+      double a = 0.0;
+      if (bar_->insertDirection) {
+        const auto ps = poses({0, 0, 0});
+        const Vec3 dProg{std::cos(*bar_->insertDirection), std::sin(*bar_->insertDirection), 0.0};
+        const Vec3 dBase = ps[static_cast<std::size_t>(wp_)].directionToParent(dProg);
+        const Vec3 dSpindle = ps[static_cast<std::size_t>(spindle_)].directionToLocal(dBase);
+        const Vec3 dTool = tl.directionToLocal(dSpindle);
+        if (std::fabs(dTool.z) > 1e-9) return failTool("the spindle axis is not square to the program XY plane");
+        a = std::atan2(dTool.y, dTool.x);
+      }
+      auto mesh = insertMesh(bar_->insertReach, 0.5 * bar_->insertWidth, bar_->insertHeight, e, up, a);
+      if (!mesh.ok()) return failTool("is thinner than the stock resolution allows (" + fmt(erosion_) + " mm)");
+      g.mesh = std::move(mesh).value();
+    }
+    if (auto st = w.cw->setGeometry(wb.id, g); !st.ok()) return failTool(st.error().message);
+    wb.local = tl;
+    if (g.kind == CollisionGeometry::Kind::kRevolved) {
+      wb.localBox = profileBox(g.profile);
+      wb.profile = g.profile;
+    } else {
+      wb.localBox = meshBox(g.mesh);
+      wb.profile.clear();   // provablyFar then covers it by its box
+    }
+    return true;
+  }
+
+  BoringMode boringModeFor(const Motion& m) const {
+    if (!bar_ || m.spindleOn) return BoringMode::kRevolved;
+    return m.spindleOriented && bar_->insertDirection ? BoringMode::kOriented : BoringMode::kUnknownAngle;
+  }
+
+  // Tool bodies that stand for the tool during the current motion.
+  bool active(const WorldBody& wb) const {
+    switch (wb.tool) {
+      case ToolPart::kShank: return hasShank_;
+      case ToolPart::kFlutes: return boringMode_ != BoringMode::kOriented;
+      case ToolPart::kBar:
+      case ToolPart::kInsert: return boringMode_ == BoringMode::kOriented;
+      default: return true;
+    }
+  }
+
   // ----- stock -------------------------------------------------------------------------------
 
   Vec3 tipInSetup(const Q& q) const {
@@ -1096,6 +1202,10 @@ class Simulator {
 
   void addStock(long long motion, const std::vector<Q>& path, bool rapid) {
     if (!toolOk_ || path.size() < 2) return;
+    // A boring bar with its spindle stopped cuts nothing: a contact is reported as such, and
+    // leaving the material in place is conservative for later motions. V2's round-tool check
+    // would model the stopped insert as the full circle, so these motions are not given to it.
+    if (boringMode_ != BoringMode::kRevolved) return;
     std::vector<std::pair<Vec3, Vec3>> segs;
     for (std::size_t k = 0; k + 1 < path.size(); ++k) segs.push_back({tipInSetup(path[k]), tipInSetup(path[k + 1])});
     stock_->add(motion, tool_, assembly_, segs, rapid);
@@ -1438,6 +1548,7 @@ class Simulator {
       return fail("the interpreter has T" + std::to_string(m.tool) + " in the spindle, the machine model T" +
                   std::to_string(tool_));
     if (!toolOk_) return fail(toolWhy_);
+    boringMode_ = boringModeFor(m);
     Vec3 off;
     std::string why;
     if (!offsetOf(m, off, why)) return fail(why);
@@ -1658,7 +1769,7 @@ class Simulator {
         const Frame rel = compose(inverse(ps[static_cast<std::size_t>(w.staticLink)]), ps[static_cast<std::size_t>(w.movingLink)]);
         for (const auto& wb : w.bodies) {
           if (wb.role == BodyRole::kStock && stockGone_) continue;
-          if (wb.tool == ToolPart::kShank && !hasShank_) continue;
+          if (!active(wb)) continue;
           if (wb.moving) {
             const Box3 bx = transformBox(wb.localBox, compose(rel, wb.local));
             movLo = std::min(movLo, bx.min.z);
@@ -1831,9 +1942,13 @@ class Simulator {
     for (std::size_t bi = 0; bi < w.bodies.size(); ++bi) {
       const WorldBody& wb = w.bodies[bi];
       if (!wb.moving) continue;
-      if (wb.tool == ToolPart::kShank && !hasShank_) continue;
-      const bool fluteStock = w.stockWorld && wb.tool == ToolPart::kFlutes;
-      if (fluteStock && (!rapid || onlyNonFlute)) continue;  // feeding flutes cut the stock
+      if (!active(wb)) continue;
+      // Flutes, or a boring bar's oriented bar and insert (role kFlutes). On a feed they are not
+      // checked against the stock (cutting; a feed with the spindle stopped is reported as
+      // kSpindleOffFeed). The re-check of confirmStock (onlyNonFlute) skips the revolved flutes
+      // (V2 decides those) but sweeps the bar and insert again.
+      const bool fluteStock = w.stockWorld && wb.role == BodyRole::kFlutes;
+      if (fluteStock && (!rapid || (onlyNonFlute && wb.tool == ToolPart::kFlutes))) continue;
       // No near misses for flutes vs stock, nor for the shank (it rides in its own cut).
       bool contact = false, near = fluteStock || (w.stockWorld && wb.tool == ToolPart::kShank);
       for (const auto& s : segs) {
@@ -1910,6 +2025,7 @@ class Simulator {
 
   void sweepAll(const std::vector<Seg>& segs, bool rapid, const Motion& m, long long mi, const std::string& note) {
     sweepError_.clear();
+    bool unknownAngleReported = false;
     for (std::size_t wi = 0; wi < worlds_.size(); ++wi) {
       std::vector<Finding> found;
       sweepWorld(wi, segs, rapid, false, found);
@@ -1928,7 +2044,25 @@ class Simulator {
         if (!rapid && !stockBroken_ && sweepError_.empty()) ownCut(wi, segs, m, mi, found, decided);
         if (!sweepError_.empty()) return;
       }
-      for (const auto& f : found) report(f, m, mi, note, decided);
+      for (const auto& f : found) {
+        if (boringMode_ == BoringMode::kUnknownAngle && f.kind != IssueKind::kNearMiss &&
+            worlds_[wi].bodies[f.body].role == BodyRole::kFlutes) {
+          // The revolved flutes hold the insert at every angle; at a fixed but unknown angle a
+          // contact of the circle may or may not be one of the insert (fail closed).
+          if (!unknownAngleReported) {
+            unknownAngleReported = true;
+            cannot(m.program, m.line, mi,
+                   "T" + std::to_string(tool_) + " is a boring bar and its spindle is stopped " +
+                       (m.spindleOriented ? std::string("at the oriented position, but the job does not give the insert "
+                                                        "direction (boring_bars insert_direction_deg \"unset\")")
+                                          : std::string("without M19 (the insert direction is not known)")) +
+                       "; the circle the insert can reach touches " + f.other,
+                   &m);
+          }
+          continue;
+        }
+        report(f, m, mi, note, decided);
+      }
     }
   }
 
@@ -1944,7 +2078,7 @@ class Simulator {
     const World& w = worlds_[wi];
     bool need = false;
     for (const auto& f : found)
-      need = need || (f.kind != IssueKind::kNearMiss && w.bodies[f.body].tool != ToolPart::kFlutes);
+      need = need || (f.kind != IssueKind::kNearMiss && w.bodies[f.body].role != BodyRole::kFlutes);
     if (!need) return;
     commitStock();
     if (stockBroken_) return;
@@ -1990,7 +2124,7 @@ class Simulator {
     }
     std::vector<Finding> kept;
     for (const auto& f : found)
-      if (w.bodies[f.body].tool == ToolPart::kFlutes) kept.push_back(f);
+      if (w.bodies[f.body].role == BodyRole::kFlutes) kept.push_back(f);
     for (const auto& [b, f] : first) kept.push_back(f);
     found = kept;
     decided = "stock after motion " + std::to_string(mi - 1) + " plus this motion's own cut, in " +
@@ -2153,6 +2287,8 @@ class Simulator {
   mutable bool usedH_ = false;        // the current motion placed Z with H
   int tool_ = 0;
   bool toolOk_ = false, hasShank_ = false;
+  const setup::BoringBarSpec* bar_ = nullptr;   // the spindle tool's boring bar entry, if it is one
+  BoringMode boringMode_ = BoringMode::kRevolved;   // for the motion being simulated
   std::string toolWhy_;
   ToolAssembly assembly_;
   std::string lastWcs_ = "G54", curWcs_ = "G54";

@@ -876,6 +876,47 @@ CAM_TEST(HaasCycles, G76FineBore) {
   expectRefused("G0 X0 Y0 Z10\nG76 X5 Y5 Z-4 R2 Q1 I1 F50\n", opt, RefusalKind::kCannotVerify, "both as Q and as I/J", 2);
 }
 
+// Motion::spindleOriented: the spindle stands at its oriented position after M19 and on the
+// G76/G77 moves made with the oriented stop; not after M05, M06 or G86's stop, nor while it
+// turns. (The machine model needs it to place a boring bar's insert.)
+CAM_TEST(HaasMCodes, SpindleOrientedState) {
+  auto r = interpret("G90 G0 X0 Y0 Z10 S800 M03\nM19\nG0 X1\nM05\nG0 X2\nM19\nG0 X3\nM03\nG0 X4\nM19\nT1 M06\nG0 X5\nM30\n");
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 6);
+  CAM_EXPECT(!m[0].spindleOriented);                                   // before M03 took effect: stopped, angle unknown
+  CAM_EXPECT(m[1].spindleOriented && !m[1].spindleOn);                 // after M19
+  CAM_EXPECT(!m[2].spindleOriented);                                   // M05: angle not kept
+  CAM_EXPECT(m[3].spindleOriented);                                    // M19 again
+  CAM_EXPECT(!m[4].spindleOriented && m[4].spindleOn);                 // M03
+  CAM_EXPECT(!m[5].spindleOriented);                                   // M19 then M06
+  // M19 P (orient to an angle) is not modelled: refused, never read as the plain orientation.
+  CAM_EXPECT(!interpret("G90 G0 X0 Y0 Z10\nM19 P90.\nM30\n").ok());
+  InterpOptions opt;
+  opt.boringShift = BoringShift::kXMinus;
+  // G76: the shift, the retract and the shift back are oriented; the bore is not.
+  auto g76 = interpret("G90 G0 X0 Y0 Z10 S800 M03\nG98 G76 X5 Y5 Z-4 R2 Q0.5 F50\nG80\nG0 X0\nM30\n", opt);
+  CAM_ASSERT(g76.ok());
+  const auto& b = g76.value().motions;
+  CAM_ASSERT(b.size() == 8);
+  for (int k : {0, 1, 2, 3, 7}) CAM_EXPECT(!b[static_cast<std::size_t>(k)].spindleOriented);
+  for (int k : {4, 5, 6}) CAM_EXPECT(b[static_cast<std::size_t>(k)].spindleOriented);
+  // G77: both shifted passes oriented, the bore up not.
+  auto g77 = interpret("G90 G0 X0 Y0 Z10 S800 M03\nG98 G77 X5 Y5 Z-3 R-8 Q0.6 F50\nG80\nM30\n", opt);
+  CAM_ASSERT(g77.ok());
+  for (const auto& x : g77.value().motions)
+    if (x.fromCycle) CAM_EXPECT(x.spindleOriented == !x.spindleOn);
+  // G86 stops the spindle without orienting it.
+  auto g86 = interpret("G90 G0 X0 Y0 Z10 S800 M03\nG98 G86 X5 Y5 Z-4 R2 F50\nG80\nM30\n", opt);
+  CAM_ASSERT(g86.ok());
+  bool stopped = false;
+  for (const auto& x : g86.value().motions) {
+    stopped = stopped || !x.spindleOn;
+    CAM_EXPECT(!x.spindleOriented);
+  }
+  CAM_EXPECT(stopped);
+}
+
 // G77 [WB p.94]: stop, shift, rapid in to R (below the part), shift back, spindle on, bore up
 // to Z, stop, shift, rapid out to the initial level, shift back.
 CAM_TEST(HaasCycles, G77BackBore) {

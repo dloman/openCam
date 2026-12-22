@@ -177,6 +177,10 @@ struct Motion {
   bool toolChangeBlock = false;
   int requestedTool = 0;             // last T word (may differ from `tool` before M06)
   int spindleDirection = 0;          // +1 M03, -1 M04, 0 stopped (M05, M19, or a cycle's oriented stop)
+  // The spindle is stopped at its oriented position: after M19, and on the G76/G77 moves made
+  // with the oriented stop (shift, retract or rapid in, shift back). False while it turns, and
+  // after M05, M06, M00 and a stopping M01 (angle not known), and on G86's spindle-stopped retract.
+  bool spindleOriented = false;
   bool floodCoolant = false;         // M08 on / M09 off
   bool throughSpindleCoolant = false;  // M88 on / M89 off
   bool g28Block = false;             // the source block is a G28

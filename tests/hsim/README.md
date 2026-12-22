@@ -21,8 +21,8 @@ tests/hsim/
   clean/c*.nc        programs that must report no issues (or, pending, must still fail closed)
   machines/*.json    variants of the synthetic test machine (same id): inch control
                      (Setting 9), Setting 52 = 0.12954 mm
-  jobs/*.json        extra hsim.job/2 files: table tool setter, setter height forgotten, inch
-                     job, inch job typed in mm
+  jobs/*.json        extra hsim.job/3 files: table tool setter, setter height forgotten, inch
+                     job, inch job typed in mm, boring bar (three insert directions)
   fault_set.*        loader and the pipeline (V7 pre-run checks, V1/V6 interpreter with the
                      V7 simulation inputs, V4 machine simulation with the FCL CollisionWorld),
                      composed as the web app composes it (app/core_api/web/hsim_api.cc)
@@ -47,7 +47,7 @@ is no longer used: V4 runs V2's height-map check itself as a second check (`heig
 - A fault case is **available** when every entry in its `needs` is linked into the runner
   (`kAvailableCards` in `fault_set.h`, today `V1`, `V4`, `V7`, and the card parts
   `V6.subprograms`, `V6.plane_words`, `V6.units`, `V6.length_comp`, `V7.boring_shift`,
-  `V7.offset_changes`). An available case **must** report `expect.kind` (or its alias, below) on
+  `V7.offset_changes`, `V4.boring_insert`). An available case **must** report `expect.kind` (or its alias, below) on
   `expect.line`, with the expectation's `bodies` and `axis`, and no blocking finding on an
   earlier program line (setup issues on line 0 may precede it), or the test fails.
 - Every other case is **pending** and is printed as `PENDING ... needs ...`, with what the
@@ -112,7 +112,7 @@ moves to the part only when the part alone detects it on the expected line.
 
 The loader splits the clean array: `Manifest::clean` holds the cases verifiable today on the
 manifest's machine (what `tests/fault_injection/machine` runs with `loadSetup(m.machine, ...)`),
-`Manifest::cleanOther` those with their own `machine` or pending `needs` (C07, C09, C10, C11);
+`Manifest::cleanOther` those with their own `machine` or pending `needs` (C07, C09, C11);
 `allClean()` gives both in manifest order. Both tests here iterate `allClean()` with
 `loadSetupForCase` and honour `available()`.
 
@@ -159,7 +159,8 @@ Matching rules (`matches()` in `fault_set.cc`, each listed for review):
 Card parts (named in `needs`, listed in `fault_set.h`): available `V7.boring_shift` (machine-file
 `g76_g77_shift`, Setting 27) and `V7.offset_changes` (`coordinate_system`, Setting 33; G10/G52/G92
 applied by V4); not available `V7.circular_pocket_path` (a key for the confirmed G12/G13
-lead-in) and `V4.boring_insert` (V4 models a boring bar's one-sided insert).
+lead-in); available `V4.boring_insert` (V4 models a boring bar's one-sided insert from the job's
+`boring_bars`, oriented by M19 and the G76/G77 stop).
 
 ## Setups
 
@@ -179,6 +180,14 @@ Owned here (`tests/hsim/`), all synthetic:
 - `jobs/vise_setter_s_forgotten.job.json`: the same with `setter_top_z` left at 0.
 - `jobs/vise_inch.job.json`: a 4 x 2.5 x 0.75 in part, every value entered in inch.
 - `jobs/vise_inch_entered_as_mm.job.json`: marked inch, numbers copied from the mm job.
+- `jobs/vise_boring.job.json`: `vise_basic` with T1 a boring bar (`boring_bars`: 6 mm bar,
+  insert reaching 5 mm, 3 x 3 mm), the oriented insert pointing +X (0 deg), opposite the test
+  machine's Setting 27 shift (`x_minus`). C10, F28.
+- `jobs/vise_boring_reversed.job.json`: the same bar pointing -X (180 deg), the way Setting 27
+  shifts (a bar clamped half a turn off). F35.
+- `jobs/vise_boring_unset.job.json`: the same bar with `insert_direction_deg` `"unset"` (the
+  shop's state until the machinist reads the direction off the machine); not in the manifest,
+  for trying C10 by hand: it reports `cannot_verify` on line 12.
 
 Variants keep the machine id `test-vmc-synthetic` so every job can name it.
 
@@ -187,7 +196,7 @@ Machine position, Haas convention (to be confirmed against the shop's control):
 `machine Z = work.z + H + Z`. With a table tool setter (H = S + L) part zero is at machine Z
 `work.z + S`. The tool tip is at program `Z`.
 
-## Status (2026-12-21, after the runner moved to the V4 pipeline)
+## Status (2026-12-22: runner on the V4 pipeline since 2026-12-21; boring bar insert)
 
 | id | fault | needs | result |
 |---|---|---|---|
@@ -218,32 +227,35 @@ Machine position, Haas convention (to be confirmed against the shop's control):
 | F25 | inch job file with mm numbers | V7 | detected, line 12 (`work_offset_outside_travel`; V4 over-travel too) |
 | F26 | G70 bolt-hole circle into a clamp | V4 + V7 | **detected**, line 15 (flutes / left clamp) |
 | F27 | G13 circular pocket into a vise jaw | V4 + V7.circular_pocket_path | **pending**; fails closed: `cannot_verify` on line 14 (no G12/G13 path key) |
-| F28 | G76 shift into the bore wall | V4 + V7.boring_shift | **detected**, line 14 (`rapid_into_stock`), with the caveat that V4's round cutter flags any G76 shift (see C10) |
+| F28 | G76 shift into the bore wall | V4 + V7.boring_shift + V4.boring_insert | **detected**, line 14 (`rapid_into_stock`, boring bar / stock): the 5 mm shift puts the bar into the wall, while C10's 0.5 mm shift with the same bar verifies |
 | F29 | G83 R below the top (Setting 52) | V4 + V7 | detected, line 15 (was V3) |
 | F30 | feed after M06 without M03 | V4 | **detected**, line 25 (`spindle_off_feed`) |
 | F31 | G53 Z retract typed too low | V4 | **detected**, line 19 (`rapid_into_stock`) |
 | F32 | G10 writes a wrong G54 Z | V4 + V7.offset_changes | **detected**, line 15 |
 | F33 | G52 local shift left in Z | V4 + V7.offset_changes | **detected**, line 15 |
 | F34 | G92 shifts Z | V4 + V7.offset_changes | **detected**, line 15 |
+| F35 | G76 with the insert pointing the way it shifts | V4 + V7.boring_shift + V4.boring_insert | **detected**, line 14 (`rapid_into_stock`, insert / stock) |
 
-31 of 34 detected on their line; 3 pending (F11, F14, F27), each failing closed on a stated line.
+32 of 35 detected on their line; 3 pending (F11, F14, F27), each failing closed on a stated line.
 No fault passes silently.
 
-Clean set: C01-C08 and C11-C16 (14 programs) verify with no issue (no warnings either). Pending:
-C09 (G13: `cannot_verify` on line 13 until the path key exists) and C10 (G76: a **false**
-`rapid_into_stock` on line 12, because V4 models the boring bar as a full round cutter; pending on
-`V4.boring_insert`, the check is not weakened).
+Clean set: C01-C08 and C10-C16 (15 programs) verify with no issue (no warnings either). Pending:
+C09 (G13: `cannot_verify` on line 13 until the path key exists). C10 (G76 fine bore) verifies
+since V4 models the boring bar's one-sided insert (2026-12-22); it was a false
+`rapid_into_stock` on line 12 while V4 modelled the bar as a full round cutter.
 
 ## Needs from other packages
 
 - `engine/tools:json_doc` is visible only to `engine/tools`, `app/cad_import` and
   `engine/sim/setup`; `hsim_json.*` is a small duplicate kept only for `manifest.json`. Adding
   `//tests/hsim:__pkg__` to its visibility (engine/tools owner) would remove it.
-- V4 (`engine/sim/machine`): model a boring bar's one-sided insert, oriented by the G76/G77
-  spindle stop, so a G76 shift away from the wall is not a gouge (C10; also makes F28 evidence
-  that a wrong shift is told from a right one). A way to keep the pre-run and interpreter kinds
-  in `runProgramOnMachine` (e.g. a stage/kind field on `Issue`, or the RefusalKind) would let the
-  runner call it directly instead of composing the same steps.
+- V4 (`engine/sim/machine`): done 2026-12-22, a boring bar's one-sided insert (C10, F28, F35). A
+  way to keep the pre-run and interpreter kinds in `runProgramOnMachine` (e.g. a stage/kind field
+  on `Issue`, or the RefusalKind) would let the runner call it directly instead of composing the
+  same steps.
+- Machinist: which way the insert of each boring bar points when the spindle is oriented (M19,
+  G76/G77), as `insert_direction_deg`; until then the shop's jobs say `"unset"` and every G76/G77
+  shift is `cannot_verify`.
 - V6 (`engine/sim/interp`): done 3cbfdc1: `kToolLengthNoH` (F09) and `kCutterCompInterference`
   (F11). Still needed: machine home after G28
   (so G91 words after `G91 G28 Z0.` can be placed; F14).

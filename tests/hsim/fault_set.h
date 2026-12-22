@@ -62,15 +62,17 @@ inline const std::vector<std::string> kAvailableCards = {"V1",
                                                          "V6.units",
                                                          "V6.length_comp",
                                                          "V7.boring_shift",
-                                                         "V7.offset_changes"};
+                                                         "V7.offset_changes",
+                                                         "V4.boring_insert"};
 // Every card a case may name, and the card parts. Parts:
 //   V7.boring_shift          machine-file g76_g77_shift (Setting 27) -> InterpOptions::boringShift (available)
 //   V7.circular_pocket_path  machine-file key for the G12/G13 path -> InterpOptions::circularPocketPath
 //                            (not available: no key yet)
 //   V7.offset_changes        machine-file coordinate_system (Setting 33), G10/G52/G92 enabled through
 //                            buildSimulationInputs and applied by V4 (available)
-//   V4.boring_insert         V4 models a boring bar's one-sided insert, oriented by the G76/G77
-//                            spindle stop, instead of a full round cutter (not available; C10)
+//   V4.boring_insert         V4 models a boring bar's one-sided insert (job boring_bars), oriented
+//                            by M19 / the G76/G77 spindle stop, instead of a full round cutter
+//                            (available; C10, F28, F35)
 inline const std::vector<std::string> kKnownCards = {"V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "A4"};
 inline const std::vector<std::string> kKnownCardParts = {"V6.subprograms",    "V6.plane_words",
                                                          "V6.units",          "V6.length_comp",

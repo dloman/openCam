@@ -6,7 +6,10 @@ files, and the machine profile's `skip_same_tool_change` (Setting 49). Version 3
 added the machine profile's `g76_g77_shift` (Setting 27), `coordinate_system` (Setting 33),
 `g154_selects_work_offset` and `optional_stop`, the machine file's `timing` (cycle time), and
 the job's `g52_at_start`. Version 1 and 2 files are refused: add those keys and change the
-schema. Reader and writer:
+schema. The optional job key `boring_bars` (2026-12-22) was added to version 3 without a new
+version number, by decision for task V4: every version 3 file without it reads and writes
+exactly as before, and a reader that predates the key refuses a file that uses it (unknown
+key), so no file is ever read "mostly". Reader and writer:
 `engine/sim/setup/hsim_setup.h`; pre-run checks and simulation inputs:
 `engine/sim/setup/prerun_check.h`. Examples: `fixtures/hsim/`.
 
@@ -235,11 +238,12 @@ a machine file is only for real use when its list is empty and the founder has r
   "tool_length_reference": {"kind": "table_setter", "setter_top_z": -305.0},
   "length_check_tolerance": 0.05,
   "g52_at_start": [0.0, 0.0, 0.0],
+  "boring_bars": [],
   "placeholders": [{"field": "tool_length_reference.setter_top_z", "note": "not measured yet"}]
 }
 ```
 
-All keys are required except `description`. Arrays and objects may be empty where that makes
+All keys are required except `description` and `boring_bars`. Arrays and objects may be empty where that makes
 sense (`subprograms: []`), but the key must be there.
 
 | Key | Content |
@@ -256,6 +260,7 @@ sense (`subprograms: []`), but the key must be there.
 | `tool_length_reference` | how the H values were measured, see below. Required: hsim never assumes it |
 | `length_check_tolerance` | > 0, <= 10 mm: how far H minus S (S from `tool_length_reference`) may differ from a tool's `gauge_length` (pre-run check `tool_length_mismatch`) |
 | `g52_at_start` | `[x, y, z]` (mm, or inch in an inch job) or `"unset"`: the G52 shift in force on the control when the program starts. With Setting 33 HAAS a G52 shift survives power-up, RESET and M30, so a program inherits what the last one left; read it off the work offset page (usually `[0, 0, 0]`). `"unset"` makes every run "cannot verify" (`g52_at_start_unset`). A non-zero value is added to every work offset by the machine model; a program that then changes G52 or G92 is "cannot verify" at that block (the interpreter's G52/G92 arithmetic starts from zero). Stock and fixtures stay where `setup_wcs` alone puts them |
+| `boring_bars` | optional: tools that are boring bars (one insert on one side), see below. Absent = none; the writer leaves the key out when there are none |
 | `placeholders` | values that were not read off the control yet; may be empty. Same rules as the machine file's (`field` is a path into this file, listed once). Each is a `placeholder_data` "cannot verify" before the run. Paths into `tool_library.tools[i]` use the file's order; the writer writes tools sorted by `id`, so keep ids in T order when using indexed placeholders |
 
 **Tool length reference.** H = S + L for every tool, where L is the tool's real gauge length
@@ -290,6 +295,37 @@ depends on it), `cutter.shank_diameter` (> 0), `cutter.overall_length` (> 0, >= 
 profile. `cam.tools/1` would default these; hsim does not. `length_offset` and
 `diameter_offset` in a tool entry are what the CAM expected; the registers the program actually
 uses come from its H and D words and the tables above.
+
+**Boring bars.** A boring bar cuts with one insert on one side of the bar. hsim models every
+other tool as a solid of revolution; for a boring bar that is right only while the spindle
+turns. Each entry of `boring_bars` names a tool of `tool_library` and describes its cutting end:
+
+```json
+"boring_bars": [
+  {"tool": 1, "bar_diameter": 6.0, "insert_reach": 5.0, "insert_width": 3.0, "insert_height": 3.0,
+   "insert_direction_deg": "unset"}
+]
+```
+
+| Key | Content |
+| --- | --- |
+| `tool` | T number, in `tool_library`, listed once |
+| `bar_diameter` | > 0, <= 2 x `insert_reach`: the round bar (concentric with the spindle) from the tip up to `cutter.flute_length` |
+| `insert_reach` | > 0: from the spindle axis to the insert's cutting edge (half the bore it cuts). The tool's `cutter.diameter` must be exactly 2 x `insert_reach` (within 1e-6 mm): its revolved flutes are the circle the insert sweeps |
+| `insert_width` | > 0, < 2 x `insert_reach`: insert size across the direction it points |
+| `insert_height` | > 0, <= `cutter.flute_length`: insert size along the spindle axis, from the tip up |
+| `insert_direction_deg` | -360..360 or `"unset"`: the direction from the spindle axis to the cutting edge when the spindle is oriented (M19, and the oriented stop of G76/G77), in the program XY plane, degrees from +X toward +Y (0 = +X, 90 = +Y). It depends on the control's spindle orient position and on how the bar is clamped in its holder; for G76/G77 it should point opposite the Setting 27 shift (`x_minus` -> 0) |
+
+The four lengths are scaled in inch job files like every other length; the direction never is.
+The machine model (V4, `engine/sim/machine/machine_sim.h`, "Boring bars") uses the revolved
+flutes while the spindle turns, the bar plus the insert (a prism from the spindle axis out to the
+`insert_reach` circle, `insert_width` across, `insert_height` high) while it is oriented, and
+reports "cannot verify" where the spindle is stopped and the direction is not known
+(`"unset"`, or stopped by M05 / G86 / M06 without M19) and the circle the insert can reach
+touches something. `"unset"` therefore does not block a run; only the motions that need the
+direction are "cannot verify". The shop's direction is not known yet: leave it `"unset"` until
+the machinist has looked at an oriented bar on the machine. Listing the field in `placeholders`
+instead makes every run "cannot verify".
 
 **Fixtures.** Vise jaws, vise bodies, parallels, clamps, plates, and table areas, placed in
 `setup_wcs` coordinates. `kind`: `vise_jaw`, `vise_body`, `parallel`, `clamp`, `plate`, `table`.

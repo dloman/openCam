@@ -281,6 +281,19 @@ std::string writeJobFile(const JobFile& j) {
   }
   o += "  \"length_check_tolerance\": " + number(j.lengthCheckTolerance) + ",\n";
   o += "  \"g52_at_start\": " + (j.g52AtStart ? vec(*j.g52AtStart) : std::string("\"unset\"")) + ",\n";
+  // Optional key: written only when there are boring bars, so other jobs read and write as before.
+  if (!j.boringBars.empty()) {
+    o += "  \"boring_bars\": [";
+    for (std::size_t i = 0; i < j.boringBars.size(); ++i) {
+      const BoringBarSpec& b = j.boringBars[i];
+      o += i ? ",\n" : "\n";
+      o += "    {\"tool\": " + std::to_string(b.tool) + ", \"bar_diameter\": " + number(b.barDiameter) +
+           ", \"insert_reach\": " + number(b.insertReach) + ", \"insert_width\": " + number(b.insertWidth) +
+           ", \"insert_height\": " + number(b.insertHeight) + ", \"insert_direction_deg\": " +
+           (b.insertDirection ? number(radToDeg(*b.insertDirection)) : std::string("\"unset\"")) + "}";
+    }
+    o += "\n  ],\n";
+  }
   o += placeholdersText(j.placeholders);
   return o + "}\n";
 }

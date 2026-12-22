@@ -70,6 +70,7 @@ cc_library(
     testonly = True,
     srcs = [
         "heightmap_mesh_test.cc",
+        "machine_boring_test.cc",
         "machine_fast_path_test.cc",
         "machine_sim_fcl_test.cc",
     ],
