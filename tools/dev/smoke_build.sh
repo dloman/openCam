@@ -78,6 +78,21 @@ build machine_fake_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}
   "${SETUP[@]}" "${HEIGHTMAP[@]}" engine/fakes/fake_collision_world.cc "${MACHINE[@]}" engine/sim/machine/test_setup.cc \
   engine/sim/machine/height_bound_test.cc engine/sim/machine/kinematics_test.cc \
   engine/sim/machine/machine_sim_fake_test.cc engine/sim/machine/machine_sim_state_test.cc
+# hsim web API (A4) and the hsim fault set (V9): both link the FCL CollisionWorld adapter, and
+# FCL (with Eigen and libccd) is fetched and configured only by Bazel. They cannot link here, so
+# they are compiled only (-fsyntax-only) to catch compile errors; run them with Bazel:
+#   bazel test //app/core_api/web:hsim_api_test //tests/hsim:fault_set_test
+# The fault set runner builds Finding with partial aggregate initializers and keeps an unused
+# parameter, which -Wextra rejects (Bazel does not use -Wextra): those two warnings are off for it.
+compile_only() {
+  local f extra=()
+  while [[ $1 == -W* ]]; do extra+=("$1"); shift; done
+  for f in "$@"; do echo "compile $f"; "$CXX" "${FLAGS[@]}" "${extra[@]}" -fsyntax-only "$f"; done
+}
+compile_only app/core_api/web/hsim_api.cc app/core_api/web/hsim_cycle_time.cc app/core_api/web/hsim_scene.cc \
+  app/core_api/web/hsim_api_test.cc
+compile_only -Wno-missing-field-initializers -Wno-unused-parameter \
+  tests/hsim/fault_set.cc tests/hsim/hsim_json.cc tests/hsim/fault_set_test.cc
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0
