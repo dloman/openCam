@@ -66,6 +66,7 @@ const kStageLabel = { input: "files", prerun: "pre-run", simulation: "simulation
 const kKindLabel = {
   fixture_contact: "fixture contact",
   machine_contact: "machine contact",
+  tool_changer_contact: "tool changer contact (M06)",
   holder_contact: "holder contact",
   shank_contact: "shank contact",
   spindle_contact: "spindle contact",

@@ -76,7 +76,7 @@ are deliberately not recorded here.
 | Built | 3/97 | the control is a classic Haas of that era: 1996-1998 manuals are the authority |
 | Software | 9.24F; MON30 12-16-96; floppy 1.09; MoCon ROM 6.08 | `controller_profile.control` (answers question 3) |
 | Spindle | CAT40 (founder, 2026-12-22; the checklist was misread as 50 taper / BT at first); 10,000 rpm (10K option, confirmed by the founder); 15/20 hp | `max_spindle_rpm` 10000; holders are CAT40 (template), spindle nose body still to measure |
-| Tool changer | 20 pockets (founder, 2026-12-22) | `tool_capacity` 20 |
+| Tool changer | 20 pockets, umbrella (carousel) type, parks on the -X (left) side of the spindle and slides toward it at M06 (founder, 2026-12-22) | `tool_capacity` 20; `tool_changer` (umbrella, 20 pockets), geometry from photos, still placeholders (question 15) |
 | Options | brushless servos, rigid tap, macros, coordinate rotation/scaling, through-spindle coolant, programmable coolant, quick code, 1000 blocks/s, floppy, 1 MB memory; no high-speed machining (so no G187 smoothing); a 4th-axis drive is fitted but no 4th axis is enabled; not probe ready (all confirmed by the founder 2026-12-22) | rigid tap: G84 is modelled as rigid; macros: the shop's touch-off macro (question 1). Macro programs (#variables, G65) are refused by hsim today. hsim models 3 axes: any A or B word is refused ("cannot verify") |
 
 ## Questions for the machinist
@@ -172,6 +172,40 @@ are deliberately not recorded here.
     this rule does not fire), and does the shop ever cut at or above 300 in/min outside canned
     cycles (such a cut would be reported as a rapid into stock)? The founder did not know the
     post defaults; one program as the post writes it would show them.
+
+15. **Tool changer geometry (umbrella carousel).** At M06 the carousel slides in over the spindle
+    with the other tools hanging from it; hsim checks that nothing on the table (vise, fixtures,
+    tall stock, the tool setter) is under that envelope at the table position of each M06
+    (`tool_changer_contact`). Estimates from the founder's photos (2026-12-22, tape, machine off,
+    Z believed at home; all still placeholders in the machine file, so every M06 is checked only
+    against a bound and a run cannot be "verified"):
+    - pocket blocks (lowest point of the carousel) 22 1/4 in above the table top, disc underside
+      23 1/8 in, spindle nose face 23 1/8 in: `underside_z` -22.2 mm (7/8 in below the gauge line,
+      taken at the nose face);
+    - diameter about 26 7/8 in (tape across the carousel, 26 3/4 - 27 in): 683 mm;
+    - parked: spindle axis to the nearest point of the rim 7 1/2 in, so the centre is about
+      21 in (533 mm) to -X; nearest hanging tool 10 in, the next 12 1/4 in from the spindle axis;
+      pocket circle radius about 11 in, so slid in the centre is about 279 mm to -X (derived, not
+      measured). Y offsets taken as 0.
+    To confirm, **with Z at the tool-change position** (MDI `G91 G28 Z0.` or jog Z home):
+    (a) table top to the spindle nose face and to the bottom of the pocket blocks; (b) the
+    carousel's outer diameter over the pocket blocks; (c) spindle axis to carousel centre in X and
+    Y, parked; (d) the same slid in (stop a tool change part-way, or ask the Haas service manual
+    for the carousel travel); (e) does the head move up further during the exchange (it only adds
+    clearance; hsim does not need it). Also: **are tools from other jobs left in the carousel?**
+    hsim sizes the hanging tools from the job's own tool list; a longer tool left in a pocket
+    would hang lower than hsim assumes.
+16. **Renishaw TS27R tool setter** (permanent, right rear of the machine table, base on the
+    table): modelled as a table body `tool_setter`, a placeholder box from the founder's photos
+    (0.5 - 7 in left of the table's right edge, 0.75 - 5 in forward of its rear edge, 0 - 4 in
+    above the table top; stylus disc about 3 3/4 in above the table, 5 1/2 in from the right edge,
+    2 in from the rear). Confirm the box, and the table body's own edges it is placed from. Open:
+    the black two-button box on a cable in front of the setter (height unknown; not modelled).
+    The vacuum table (3/4 in thick, 18 x 25 in) is a job fixture, not part of the machine file.
+17. **P-Cool nozzle box** on the right (+X) side of the spindle head: a placeholder head body
+    `pcool_nozzle_box` (about 5 x 5 in, from 1/2 in above the nose face up, starting about 4 in
+    right of the spindle axis; Y position and height guessed). Confirm its size and position. The
+    flexible coolant lines hanging beside the spindle are not modelled and can reach lower.
 
 ## The control's graphics mode
 

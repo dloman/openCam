@@ -782,6 +782,39 @@ Result<MachineFile> parseMachineFile(std::string_view json) {
     }
   }
 
+  // Optional (added to version 3 without a new number, like shop_rules.positioning_feed): absent
+  // = no tool changer modelled. Every key inside is required.
+  if (const Node* tc = r.object(root, "", "tool_changer", false)) {
+    const std::string tp = "tool_changer";
+    static const char* const kTypes[] = {"umbrella"};
+    ToolChangerSpec spec;
+    spec.type = static_cast<ToolChangerType>(r.choice(*tc, tp, "type", kTypes));
+    spec.pockets = r.integer(*tc, tp, "pockets", 1, kMaxToolNumber);
+    if (r.ok() && spec.pockets != m.toolCapacity)
+      r.fail(ErrorCode::kInvalidArgument, at(tp, "pockets"),
+             "must equal tool_capacity (" + std::to_string(m.toolCapacity) + ")");
+    auto xy = [&](const char* key) {
+      Vec2 v;
+      const Node* n = r.member(*tc, tp, key, true);
+      if (!n) return v;
+      if (!n->isArray() || n->elements().size() != 2) {
+        r.fail(ErrorCode::kParse, at(tp, key), "expected [x, y]");
+        return v;
+      }
+      v.x = r.numberValue(n->elements()[0], at(tp, key) + "[0]", -kMaxLength, kMaxLength);
+      v.y = r.numberValue(n->elements()[1], at(tp, key) + "[1]", -kMaxLength, kMaxLength);
+      return v;
+    };
+    spec.centerIn = xy("center_in");
+    spec.centerParked = xy("center_parked");
+    spec.diameter = r.positive(*tc, tp, "diameter", kMaxLength);
+    spec.undersideZ = r.number(*tc, tp, "underside_z", -kMaxLength, kMaxLength);
+    r.noUnknownKeys(*tc, tp);
+    if (r.ok() && !m.toolChangePosition)
+      r.fail(ErrorCode::kInvalidArgument, tp, "needs tool_change_position (the carousel is placed relative to it)");
+    f.toolChanger = spec;
+  }
+
   if (const Node* p = r.object(root, "", "controller_profile")) f.profile = readProfile(r, *p, "controller_profile");
   if (const Node* t = r.object(root, "", "timing")) f.timing = readTiming(r, *t, "timing");
   if (const Node* s = r.object(root, "", "shop_rules")) {
@@ -821,6 +854,21 @@ Result<MachineFile> parseMachineFile(std::string_view json) {
   }
   if (Status s = validate(m); !s.ok()) return s.error();
   return f;
+}
+
+bool isPlaceholder(const MachineFile& file, std::string_view field) {
+  for (const auto& p : file.placeholders) {
+    if (p.field == field) return true;
+    // An enclosing object or array: "tool_changer" covers "tool_changer.diameter".
+    if (field.size() > p.field.size() && field.substr(0, p.field.size()) == p.field &&
+        (field[p.field.size()] == '.' || field[p.field.size()] == '['))
+      return true;
+    // A part of the field: "tool_changer.center_in[0]" makes "tool_changer.center_in" unknown.
+    if (p.field.size() > field.size() && std::string_view(p.field).substr(0, field.size()) == field &&
+        (p.field[field.size()] == '.' || p.field[field.size()] == '['))
+      return true;
+  }
+  return false;
 }
 
 Status attachBodyMesh(MachineFile& file, const std::string& name, Mesh mesh) {

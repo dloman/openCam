@@ -74,6 +74,7 @@ const kMachineGroups = [
   { id: "travels", title: "Travels and rates (jog to the limits; POSITION page in machine coordinates)", test: (f) => f.startsWith("links") },
   { id: "control", title: "Control settings and software version", test: (f) => f.startsWith("controller_profile") },
   { id: "identity", title: "Machine model, spindle, tool changer, canned cycles, shop rules", test: (f) => /^(name|max_spindle_rpm|tool_capacity|capabilities|shop_rules|controller|id)\b/.test(f) },
+  { id: "tool_changer", title: "Tool changer (umbrella carousel: tape measure, Z at the tool-change position)", test: (f) => f.startsWith("tool_changer") },
   { id: "geometry", title: "Machine geometry (table, spindle nose and head, tool change position)", test: (f) => /^(bodies|spindle|tool_change_position)\b/.test(f) },
   { id: "timing", title: "Cycle time (estimate only)", test: (f) => f.startsWith("timing") },
   { id: "machine_other", title: "Other machine values", test: () => true },
@@ -106,8 +107,8 @@ const kEnums = {
 };
 // Structural keys: shown, not editable here (changing them changes which other keys exist).
 const kFixed = new Set(["type", "shape", "link", "parent", "address", "id", "schema", "units", "do_not_cut", "workpiece_link"]);
-const kIntegers = new Set(["number", "length_offset", "diameter_offset", "tool", "tool_capacity", "max_subprogram_nesting", "comp_max_non_plane_blocks", "flutes"]);
-const kVectorKeys = new Set(["min", "max", "base_center", "gauge_point", "tool_change_position", "axis", "tool_direction", "origin", "g52_at_start"]);
+const kIntegers = new Set(["number", "length_offset", "diameter_offset", "tool", "tool_capacity", "pockets", "max_subprogram_nesting", "comp_max_non_plane_blocks", "flutes"]);
+const kVectorKeys = new Set(["min", "max", "base_center", "gauge_point", "tool_change_position", "axis", "tool_direction", "origin", "g52_at_start", "center_in", "center_parked"]);
 
 // Unit kind of a number at `keys` in a `fileKind` file: "length", "feed", or a fixed label.
 function numberUnit(fileKind, keys) {
@@ -122,6 +123,7 @@ function numberUnit(fileKind, keys) {
     if (key === "max_feed" || key === "rapid_rate" || key === "positioning_feed") return "feed";
     if (named[0] === "links" && named.includes("joint") && (key === "min" || key === "max")) return "length";
     if (key === "gauge_point" || named[0] === "tool_change_position") return "length";
+    if (named[0] === "tool_changer") return "length";   // center_in, center_parked, diameter, underside_z
     if (named[0] === "bodies" && ["min", "max", "base_center", "radius", "length"].includes(key)) return "length";
     if (["g73_retract", "g83_clearance", "g83_retract_above_r", "arc_radius_tolerance"].includes(key)) return "length";
     return "";

@@ -197,6 +197,12 @@ std::string writeMachineFile(const MachineFile& f) {
   o += "  \"workpiece_link\": " + quoted(m.workpieceLink) + ",\n";
   o += "  \"kinematic_type\": " + quoted(kinematicTypeName(m.kinematicType)) + ",\n";
   if (m.toolChangePosition) o += "  \"tool_change_position\": " + vec(*m.toolChangePosition) + ",\n";
+  if (const auto& tc = f.toolChanger) {
+    auto xy = [](Vec2 v) { return "[" + number(v.x) + ", " + number(v.y) + "]"; };
+    o += "  \"tool_changer\": {\"type\": \"umbrella\", \"pockets\": " + std::to_string(tc->pockets) +
+         ", \"center_in\": " + xy(tc->centerIn) + ", \"center_parked\": " + xy(tc->centerParked) +
+         ", \"diameter\": " + number(tc->diameter) + ", \"underside_z\": " + number(tc->undersideZ) + "},\n";
+  }
   o += "  \"bodies\": [";
   for (std::size_t i = 0; i < f.bodies.size(); ++i) {
     const BodySpec& b = f.bodies[i];

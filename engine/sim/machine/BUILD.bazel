@@ -18,6 +18,7 @@ cc_library(
         "machine_sim.cc",
         "result_dump.cc",
         "tool_bodies.cc",
+        "tool_changer.cc",
     ],
     hdrs = [
         "height_bound.h",
@@ -27,6 +28,7 @@ cc_library(
         "machine_sim.h",
         "result_dump.h",
         "tool_bodies.h",
+        "tool_changer.h",
     ],
     deps = [
         "//engine/ports:collision_world",
@@ -71,6 +73,7 @@ cc_library(
         "machine_boring_test.cc",
         "machine_fast_path_test.cc",
         "machine_sim_fcl_test.cc",
+        "machine_tool_changer_test.cc",
     ],
     deps = [
         ":machine",

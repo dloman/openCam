@@ -48,7 +48,7 @@ is no longer used: V4 runs V2's height-map check itself as a second check (`heig
   (`kAvailableCards` in `fault_set.h`, today `V1`, `V4`, `V7`, and the card parts
   `V6.subprograms`, `V6.plane_words`, `V6.units`, `V6.length_comp`, `V6.comp_interference`,
   `V6.machine_home`, `V7.boring_shift`, `V7.circular_pocket_path`, `V7.offset_changes`,
-  `V7.tool_change_xy`, `V4.boring_insert`, `V4.positioning_feed`). An available case **must** report `expect.kind` (or its alias, below) on
+  `V7.tool_change_xy`, `V4.boring_insert`, `V4.positioning_feed`, `V4.tool_changer`). An available case **must** report `expect.kind` (or its alias, below) on
   `expect.line`, with the expectation's `bodies` and `axis`, and no blocking finding on an
   earlier program line (setup issues on line 0 may precede it), or the test fails.
 - Every other case is **pending** and is printed as `PENDING ... needs ...`, with what the
@@ -150,6 +150,7 @@ The pipeline reports:
 | `missing_length_offset` | G43 without an H word, refused by the interpreter (F09), or an H register not set (V7 pre-run) |
 | `cannot_verify` | the interpreter refused a block it cannot check with these inputs (`kNeedsMachineSetting`, `kNotEnabled`, `kCannotVerify`, `kUnknownPosition`: G12/G13 with `circular_pocket_path` unset, a Z move after G28 with `g28_cancels_length_offset` unset, ...); V4 could not model a motion (unknown position, ...); the simulation inputs could not be built; the simulation failed or did not simulate every motion |
 | `rapid_into_stock`, `shank_contact`, `holder_contact`, `spindle_contact`, `fixture_contact`, `machine_contact` | V4 contacts (`sim::machine::IssueKind`); V4 names a contact by what was hit, so the spindle nose against a vise jaw is `fixture_contact` with a `spindle_body` role |
+| `tool_changer_contact` | V4: at M06 a fixture, the stock or a table body inside the umbrella tool changer's envelope (carousel, its slide, the tools hanging in it; machine-file `tool_changer`) |
 | `axis_overtravel` | V4: an axis past its travel (the finding carries the axis) |
 | `spindle_off_feed` | V4: a feed move with the spindle stopped |
 | `tool_length_mismatch` | V7 pre-run (first line of each (H, tool) pair) and V4 (when the motion first places Z): H minus the tool length reference S (`setter_top_z` for a table tool setter) differs from the spindle tool's gauge length by more than `length_check_tolerance` |
@@ -187,13 +188,18 @@ oriented by M19 and the G76/G77 stop).
 Machine and job files are V7's (`docs/formats/hsim-setup.md`, readers in `engine/sim/setup`):
 `fixtures/hsim/machines/test_vmc.machine.json` (synthetic machine, no placeholders, shop rules
 H = T and D = T on; `g28_cancels_length_offset` true, `tool_change_xy` stay,
-`circular_pocket_path` semicircle_lead_in: chosen values for the test machine, not the shop's) and the jobs `vise_basic` (100 x 60 x 20 part in a vise on parallels),
+`circular_pocket_path` semicircle_lead_in, an umbrella `tool_changer`: chosen values for the test machine, not the shop's) and the jobs `vise_basic` (100 x 60 x 20 part in a vise on parallels),
 `vise_tall` (100 x 60 x 50 block), `clamps_plate` (plate under two strap clamps on the table).
 
 Owned here (`tests/hsim/`), all synthetic:
 
 - `machines/test_vmc_inch.machine.json`: the test machine with `power_up_units: inch`, as the
   shop's control is set (Setting 9).
+- `machines/test_vmc_tc_xy.machine.json`: the test machine with `tool_change_xy`
+  `tool_change_position` (X/Y to machine zero at M06), so the tool changer check knows X/Y at the
+  first M06. F37.
+- `jobs/vise_post.job.json`: `vise_basic` with a tall post (up to Z300) beside the vise, under the
+  carousel's slide path at machine X0 Y0. F37.
 - `machines/test_vmc_setting52.machine.json`: the test machine with `g83_retract_above_r`
   0.12954 mm (the shop's Setting 52).
 - `jobs/vise_setter.job.json`: `vise_basic` measured the shop's way, with a table tool setter
@@ -258,7 +264,9 @@ Machine position, Haas convention (to be confirmed against the shop's control):
 | F35 | G76 with the insert pointing the way it shifts | V4 + V7.boring_shift + V4.boring_insert | **detected**, line 14 (`rapid_into_stock`, insert / stock) |
 | F36 | Fusion `G1 F300.` positioning link through the stock | V4 + V7 + V4.positioning_feed | **detected**, line 32 (`rapid_into_stock`, flutes / stock, "positioning feed"; V2 `heightmap_rapid_into_stock` on the same line). Inch Fusion test machine (`fixtures/hsim/fusion`, `positioning_feed` 7620 mm/min); with the key unset the link is a cut and the program verifies |
 
-36 of 36 detected on their line; none pending. No fault passes silently. With the three new
+| F37 | tool changer carousel into a tall post | V4 + V7 + V4.tool_changer | **detected**, line 12 (`tool_changer_contact`, tool changer / post) on `machines/test_vmc_tc_xy.machine.json` with `jobs/vise_post.job.json` |
+
+37 of 37 detected on their line; none pending. No fault passes silently. With the three new
 machine-file keys "unset", as in the shop's machine file, F14, F27 and C09 stay `cannot_verify`
 on their lines (`HsimFaultSet.UnsetMachineKeysFailClosed`).
 

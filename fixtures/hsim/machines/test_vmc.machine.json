@@ -23,6 +23,7 @@
   "workpiece_link": "table",
   "kinematic_type": "three_axis",
   "tool_change_position": [0, 0, 0],
+  "tool_changer": {"type": "umbrella", "pockets": 20, "center_in": [-230, 0], "center_parked": [-500, 0], "diameter": 400, "underside_z": -60},
   "bodies": [
     {"name": "spindle_nose", "link": "head",
      "shape": "cylinder", "base_center": [0, 0, 0], "axis": [0, 0, 1], "radius": 70, "length": 120}

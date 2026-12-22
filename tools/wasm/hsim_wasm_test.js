@@ -519,6 +519,12 @@ async function main() {
     assert.equal(se.findEntry(job, "length_offsets.2").group, "tool_offsets");
     assert.equal(se.findEntry(machine, "controller_profile.g28_cancels_length_offset").group, "behaviour");
     assert.equal(se.findEntry(machine, "links[1].joint.min").group, "travels");
+    // Tool changer (umbrella): placeholder lengths in their own group, shown in inch.
+    assert.equal(se.findEntry(machine, "tool_changer.diameter").group, "tool_changer");
+    assert.equal(leafText(machine, "tool_changer.diameter"), "26.8898");   // 683 mm
+    assert.equal(se.findLeaf(machine, "tool_changer.diameter").unit, "in");
+    assert.equal(se.findLeaf(machine, "tool_changer.center_in[0]").label, "center_in X");
+    assert.equal(leafText(machine, "tool_changer.center_in[0]"), "-10.9843");   // -279 mm
     // Inch entry with the control's four decimals; the machine file's mm shown in inch.
     assert.equal(leafText(job, "work_offsets.G54[0]"), "-15.0000");
     assert.equal(se.findLeaf(job, "work_offsets.G54[0]").unit, "in");

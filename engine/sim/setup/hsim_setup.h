@@ -184,6 +184,28 @@ struct BodySpec {
   Shape shape;                               // in the home machine frame (kStl: via placement)
 };
 
+// The tool changer (machine file key "tool_changer", optional; absent = not modelled, as before).
+// Only the umbrella (carousel) type: a disc of pockets fixed to the column (the machine's root
+// link) that slides in over the spindle at M06 and turns to the pocket. The tools in the pockets
+// hang down from it. All lengths in mm, in the machine frame at home, relative to the spindle
+// gauge point at the tool-change position (machine X/Y as the head stands, Z =
+// tool_change_position.z). The machine model (V4) checks at every M06 that nothing on the table
+// side comes near the carousel, its slide path, or the tools hanging in it (machine_sim.h, "Tool
+// changer"). A value listed in the machine file's placeholders is never used: the check falls
+// back to a bound that needs no geometry.
+enum class ToolChangerType { kUmbrella };
+
+struct ToolChangerSpec {
+  ToolChangerType type = ToolChangerType::kUmbrella;
+  int pockets = 0;                           // must equal MachineDefinition::toolCapacity
+  Vec2 centerIn;                             // carousel centre when slid in over the spindle (X, Y from the spindle axis)
+  Vec2 centerParked;                         // carousel centre when parked (X, Y from the spindle axis)
+  double diameter = 0.0;                     // outer diameter of the carousel with its pockets (not the tools), > 0
+  // Lowest point of the carousel (disc, pockets, tool clips; not the tools) relative to the
+  // spindle gauge line at the tool-change position: negative = below it.
+  double undersideZ = 0.0;
+};
+
 struct MachineFile {
   std::string id;                            // referenced by job files
   std::string description;
@@ -196,7 +218,14 @@ struct MachineFile {
   MachineTiming timing;
   ShopRules shopRules;
   std::vector<Placeholder> placeholders;
+  // Optional "tool_changer" key (nullopt: absent; the writer then leaves it out). Requires
+  // tool_change_position.
+  std::optional<ToolChangerSpec> toolChanger;
 };
+
+// True when `field` (e.g. "tool_changer.diameter") or an enclosing object of it
+// ("tool_changer") is listed in the machine file's placeholders: the value is not a measurement.
+bool isPlaceholder(const MachineFile& file, std::string_view field);
 
 Result<MachineFile> parseMachineFile(std::string_view json);
 std::string writeMachineFile(const MachineFile& file);
