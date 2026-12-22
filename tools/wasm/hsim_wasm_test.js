@@ -525,7 +525,8 @@ async function main() {
     assert.equal(leafText(machine, "links[2].joint.min"), "-30.0000");   // -762 mm
     assert.equal(se.findLeaf(machine, "links[2].joint.rapid_rate").unit, "in/min");
     assert.equal(leafText(machine, "links[2].joint.rapid_rate"), "1000.0");
-    assert.deepEqual(se.findLeaf(machine, "controller_profile.tool_change_xy").options, ["unset", "stay", "tool_change_position"]);
+    // tool_change_xy was answered (stay); g28_cancels_length_offset is still a placeholder.
+    assert.deepEqual(se.findLeaf(machine, "controller_profile.g28_cancels_length_offset").options, ["unset", "true", "false"]);
     assert.equal(se.findLeaf(machine, "tool_capacity").kind, "integer");
     // Nothing edited: the written files read back unchanged (placeholders and values).
     const jb = se.buildFile(job);
