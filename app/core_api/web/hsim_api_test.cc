@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "app/core_api/web/hsim_api.h"
+#include "app/core_api/web/hsim_api_testing.h"
 #include "engine/testing/cam_test.h"
 #include "engine/testing/data_file.h"
 
@@ -592,13 +593,16 @@ CAM_TEST(HsimApi, ProgressReportsStagesAndChangesNothing) {
   const auto& log = progressLog();
   CAM_ASSERT(!log.empty());
   CAM_EXPECT(log.front().first == 1 && log.back().first == 6);
-  bool v4 = false;
+  // V4 (stage 4) reports its own progress: from 0, never backwards, ending at 1.
+  std::vector<double> v4;
   for (std::size_t k = 0; k < log.size(); ++k) {
     if (k) CAM_EXPECT(log[k].first >= log[k - 1].first);
     CAM_EXPECT(log[k].second == -1.0 || (log[k].second >= 0.0 && log[k].second <= 1.0));
-    if (log[k].first == 4) v4 = log[k].second == -1.0;
+    if (log[k].first == 4) v4.push_back(log[k].second);
   }
-  CAM_EXPECT(v4);
+  CAM_ASSERT(v4.size() >= 3);
+  CAM_EXPECT(v4.front() == 0.0 && v4.back() == 1.0);
+  for (std::size_t k = 1; k < v4.size(); ++k) CAM_EXPECT(v4[k] >= v4[k - 1]);
   // Off again: no more calls.
   progressLog().clear();
   run(prog);
@@ -737,4 +741,40 @@ CAM_TEST(HsimApi, TapReversalsAndHoleDwellsCount) {
   CAM_ASSERT(ct != std::string::npos);
   CAM_EXPECT_NEAR(numberAfter(out, "\"dwell\":", ct), 0.75, 1e-12);
   CAM_EXPECT(has(out, "{\"field\":\"spindle_reverse_seconds\",\"value\":3,"));   // two reversals use the stub
+}
+
+// V4's swept paths streamed into the display (the default) give byte-identical JSON and blob to
+// keeping them in V4's result and building the display afterwards.
+CAM_TEST(HsimApi, StreamedSweptPathsGiveIdenticalOutput) {
+  struct Case {
+    std::string name, machine, job, program;
+  };
+  std::string toolChanges = "%\nO3\nG90 G17 G40 G49 G80 G21\nT1 M06\nG00 G90 G54 X0. Y0. S8000 M03\nG43 H01 Z25.\n";
+  for (int k = 0; k < 40; ++k)
+    toolChanges += "G01 Z-0.5 F300.\nX" + std::to_string(k + 10) + ". Y" + std::to_string(k % 20) + ". F1500.\n";
+  toolChanges += "G00 Z25.\nT2 M06\nG00 X20. Y20.\nG43 H02 Z25.\nG01 Z-1. F200.\nX60. Y40.\nG02 X70. Y30. R10.\n"
+                 "G00 Z25.\nG28 G91 Z0.\nG90\nT1 M06\nG00 X10. Y10.\nG43 H01 Z10.\nG28 G91 Z0.\nM30\n%\n";
+  const std::vector<Case> cases = {
+      {"contour", testMachine(), viseJob(), file("fixtures/gcode/haas_simple_contour.nc")},
+      {"peck drill", testMachine(), viseJob(), file("fixtures/gcode/haas_peck_drill.nc")},
+      {"machine paths", testMachine(), viseJob(), kMachinePaths},
+      {"fixture contact", testMachine(), viseJob(), kFixtureContact},
+      {"rapid into stock", testMachine(), viseJob(), kRapidIntoStock},
+      {"unsimulated", testMachine(), viseJob(), "G00 G90 G54 X50. Y30.\nM30\n"},
+      {"tool changes", testMachine(), viseJob(), toolChanges},
+      {"fixture crash example", testMachine(), viseJob(), file("app/web/examples/hsim_fixture_crash.nc")},
+      {"g53 example", testMachine(), viseJob(), file("app/web/examples/hsim_g53_offsets.nc")},
+  };
+  for (const Case& c : cases) {
+    cam::hsim::setStreamSweptPathsForTesting(false);
+    const std::string kept = run(c.machine, c.job, c.program);
+    const std::vector<std::uint8_t> keptBlob(hsim_result_data(), hsim_result_data() + hsim_result_data_size());
+    cam::hsim::setStreamSweptPathsForTesting(true);
+    const std::string streamed = run(c.machine, c.job, c.program);
+    const std::vector<std::uint8_t> streamedBlob(hsim_result_data(), hsim_result_data() + hsim_result_data_size());
+    if (kept != streamed || keptBlob != streamedBlob)
+      ::cam::testing::reportFailure(__FILE__, __LINE__, "streamed output differs: " + c.name);
+    // Not trivially equal: the case draws a machine timeline (except the unsimulated one).
+    if (c.name != "unsimulated") CAM_EXPECT(!readArray<std::int32_t>(streamed, "timeline/motion").empty());
+  }
 }

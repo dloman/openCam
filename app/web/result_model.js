@@ -87,7 +87,9 @@ export function motionCount(result) {
 }
 
 // A run result the UI can show when anything failed before a valid result existed.
-export function failureResult(message) {
+// `kind`: the issue kind ("engine", or "cancelled" for a check the user cancelled). Always
+// "cannot verify".
+export function failureResult(message, kind = "engine") {
   return decodeResult(
     {
       apiVersion: kApiVersion,
@@ -95,7 +97,7 @@ export function failureResult(message) {
       summary: message,
       programs: [""],
       motionCount: 0,
-      issues: [{ stage: "input", kind: "engine", severity: "cannot_verify", program: "", line: 0, message }],
+      issues: [{ stage: "input", kind, severity: "cannot_verify", program: "", line: 0, message }],
       assumptions: [],
       binary: { byteLength: 0, arrays: [] },
     },

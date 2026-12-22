@@ -16,7 +16,10 @@ cc_library(
         "hsim_scene.h",
         "json_write.h",
     ],
-    hdrs = ["hsim_api.h"],
+    hdrs = [
+        "hsim_api.h",
+        "hsim_api_testing.h",
+    ],
     # WebAssembly builds use wasm exception handling so hsim_run() can turn an exception (out of
     # memory, or one escaping a library such as FCL when V4 is linked) into "cannot verify"
     # instead of aborting the module. Ignored by native toolchains.
@@ -37,6 +40,7 @@ cc_test(
     size = "small",
     srcs = ["hsim_api_test.cc"],
     data = [
+        "//app/web:examples",
         "//fixtures:gcode",
         "//fixtures/hsim:files",
     ],

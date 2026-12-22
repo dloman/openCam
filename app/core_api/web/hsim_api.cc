@@ -18,8 +18,12 @@
 //      with severity "info" and changes nothing: it can neither turn a result into "verified" nor
 //      away from it.
 //   7. V8 cycle-time estimate (hsim_cycle_time.h, estimate only) and display data (hsim_scene.h,
-//      display only): machine timeline on the V8 times, meshes, stock snapshots.
+//      display only): machine timeline on the V8 times, meshes, stock snapshots. V4's swept paths
+//      are streamed into the display as V4 makes them (SimOptions::sweptPathSink), not kept in its
+//      result; the output is the same as building the display afterwards (test
+//      StreamedSweptPathsGiveIdenticalOutput).
 #include "app/core_api/web/hsim_api.h"
+#include "app/core_api/web/hsim_api_testing.h"
 
 #include <algorithm>
 #include <charconv>
@@ -102,6 +106,13 @@ void progress(int stage, double fraction) {
   if (hsim_progress_fn fn = progressFn()) fn(stage, fraction);
 }
 void stockProgress(double fraction) { progress(5, fraction); }
+
+// Streaming of V4's swept paths into the display (hsim_api_testing.h).
+bool& streamSweptPathsFlag() {
+  static bool on = true;
+  return on;
+}
+bool streamSweptPaths() { return streamSweptPathsFlag(); }
 
 const char* stageName(Stage s) {
   switch (s) {
@@ -657,8 +668,27 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
   in.interpOptions = &options;
   in.mainText = program;
   const sm::CollisionWorldFactory factory = [] { return adapters::makeFclCollisionWorld(); };
-  progress(4, -1.0);
-  auto simResult = sm::simulateOnMachine(in, factory, sm::SimOptions{});
+  sm::SimOptions simOptions;
+  // Progress within V4 (UI only): V4 reports every motion; pass on at most ~1000 steps a run, so
+  // the callback (a call out of WebAssembly) stays cheap on million-motion programs.
+  std::size_t lastPermille = 0;
+  simOptions.progress = [&lastPermille](std::size_t done, std::size_t total) {
+    if (total == 0) return;
+    const std::size_t permille = done >= total ? 1000 : done * 1000 / total;
+    if (permille == lastPermille && done < total) return;
+    lastPermille = permille;
+    progress(4, static_cast<double>(std::min(done, total)) / static_cast<double>(total));
+  };
+  // The display (scene) takes V4's swept paths as they come instead of keeping them all in the
+  // result (peak memory on long programs); hsim_scene.h, "Streaming". Same output either way.
+  sceneIn.setup = &setup;
+  sceneIn.programs = ctx.programs;
+  if (streamSweptPaths()) {
+    scene.emplace(Scene::begin(sceneIn));
+    simOptions.sweptPathSink = [&scene](sm::SweptPath&& p) { scene->addSweptPath(p); };
+  }
+  progress(4, 0.0);
+  auto simResult = sm::simulateOnMachine(in, factory, simOptions);
   std::optional<sm::MachineSimResult> simValue;
   if (!simResult.ok()) {
     addSim("simulation", "cannot_verify", "", 0, "machine simulation failed: " + simResult.error().message);
@@ -671,9 +701,8 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
   progress(5, 0.0);
   sceneIn.progress = &stockProgress;
   sceneIn.sim = ctx.sim;   // the machine timeline is V4's swept paths
-  sceneIn.setup = &setup;
-  sceneIn.programs = ctx.programs;
-  scene.emplace(Scene::build(sceneIn));
+  if (scene) scene->finish();
+  else scene.emplace(Scene::build(sceneIn));
   ctx.scene = &*scene;
   if (simValue) {
     for (const sm::Issue& s : simValue->issues) {
@@ -755,6 +784,9 @@ std::string failure(const char* kind, const char* message) {
 }
 
 }  // namespace
+
+void setStreamSweptPathsForTesting(bool on) { streamSweptPathsFlag() = on; }
+
 }  // namespace cam::hsim
 
 extern "C" {

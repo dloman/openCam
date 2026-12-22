@@ -219,8 +219,11 @@ void hsim_forget(void);
  * the caller's thread as the run moves through its stages:
  *   1 setup files and pre-run checks, 2 interpreter, 3 cycle-time estimate,
  *   4 machine simulation (V4), 5 display data (stock), 6 result written.
- * `fraction` is the progress within the stage in [0, 1], or -1 when the stage cannot tell (V4
- * reports no progress yet). `fn` must not call into hsim. NULL turns it off. */
+ * `fraction` is the progress within the stage in [0, 1], or -1 when the stage cannot tell. Stage 4
+ * reports the share of motions V4 has handled (0 at its start, at most about 1000 steps, 1 at its
+ * end). `fn` must not call into hsim. NULL turns it off. hsim_run() cannot be interrupted: the
+ * browser cancels by terminating the worker, and a cancelled check has no result (the app shows it
+ * as cancelled, "cannot verify"). */
 typedef void (*hsim_progress_fn)(int32_t stage, double fraction);
 void hsim_set_progress(hsim_progress_fn fn);
 
