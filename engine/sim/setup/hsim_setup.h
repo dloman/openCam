@@ -77,6 +77,9 @@ Result<Mesh> tessellate(const Shape& shape);
 // --- Machine file ---------------------------------------------------------------------------
 
 enum class Units { kMm, kInch };
+// Cutter compensation style (Haas Setting 58). The interpreter models only Fanuc-style comp.
+enum class CompStyle { kUnset, kFanuc, kYasnac };
+
 // How the control reads a dwell P without a decimal point (G04 P, G82 P).
 enum class DwellPWithoutDecimal { kUnset, kMilliseconds, kSeconds };
 
@@ -86,9 +89,11 @@ struct ControllerProfile {
   std::string control;                       // free text: control generation, software version
   Units powerUpUnits = Units::kMm;           // Setting 9 (dimensioning) at power-up
   DOffsetMeasure dOffsetMeasure = DOffsetMeasure::kUnset;  // Setting 40
-  CompStartup compStartup = CompStartup::kUnset;          // Setting 58, mapped to type A / B
+  CompStartup compStartup = CompStartup::kUnset;          // Setting 43 (type A / B)
+  CompStyle compStyle = CompStyle::kUnset;                // Setting 58
   double g73Retract = 0.0;                   // mm, > 0
   double g83Clearance = 0.0;                 // mm, > 0
+  double g83RetractAboveR = 0.0;             // mm, >= 0 (Setting 52)
   double arcRadiusTolerance = 0.0;           // mm, > 0
   bool blockDelete = true;                   // block delete switch as set for the run
   int maxSubprogramNesting = 0;              // 1..20

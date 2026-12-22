@@ -107,6 +107,56 @@ CAM_TEST(GcodeInterpreter, InchAndIncremental) {
   CAM_EXPECT_NEAR(m[1].feed, 254.0, 1e-12);
 }
 
+// Inch control (Haas Setting 9 = INCH, the shop's control): the program starts in inch, G20 is
+// accepted, and G21 is refused with its line. Option values stay in mm.
+CAM_TEST(GcodeInterpreter, InchControl) {
+  InterpOptions opt;
+  opt.controlInInch = true;
+  auto r = interpret("G90 G0 X1. Y2. Z0.5\nG20 G1 X2. F10.\nG2 X3. Y2. I0.5 J0 F20.\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 3);
+  CAM_EXPECT(nearlyEqual(m[0].to, Vec3{25.4, 50.8, 12.7}, 1e-12));
+  CAM_EXPECT(nearlyEqual(m[1].to, Vec3{50.8, 50.8, 12.7}, 1e-12));
+  CAM_EXPECT_NEAR(m[1].feed, 254.0, 1e-12);
+  CAM_EXPECT(nearlyEqual(m[2].center, Vec3{63.5, 50.8, 12.7}, 1e-12));
+  CAM_EXPECT_NEAR(m[2].feed, 508.0, 1e-12);
+
+  auto g21 = interpret("G90 G0 X1. Y0 Z0.5\nG21\nG0 X10.\nM30\n", opt);
+  CAM_ASSERT(!g21.ok());
+  CAM_EXPECT(g21.error().message.find("line 2") != std::string::npos);
+  CAM_EXPECT(g21.error().message.find("G21 (mm) on a control set up in inch") != std::string::npos);
+}
+
+// Fail closed: the parser refuses a word the interpreter does not read, with its line, instead of
+// dropping it (an A word on the shop's 3-axis machine, Settings 30/78 OFF).
+CAM_TEST(GcodeInterpreter, UnreadWordsAreRefused) {
+  for (const char* word : {"A90.", "B45.", "C10.", "U1.", "W2.", "E1."}) {
+    auto r = interpret(std::string("G90 G0 X0 Y0 Z10.\nG0 ") + word + "\nM30\n");
+    CAM_ASSERT(!r.ok());
+    CAM_EXPECT(r.error().message.find("line 2") != std::string::npos);
+    CAM_EXPECT(r.error().message.find("unsupported word") != std::string::npos);
+  }
+}
+
+// Haas Setting 52: G83's chip-clearing retracts go above R by the setting; the final retract to R
+// (G99) does not.
+CAM_TEST(GcodeInterpreter, PeckRetractAboveR) {
+  InterpOptions opt;
+  opt.peckClearance = 0.254;
+  opt.peckRetractAboveR = 0.12954;
+  auto r = interpret("G90 G0 X0 Y0 Z10.\nG99 G83 Z-6. R2. Q3. F100.\nG80\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  std::vector<double> rapidZ;
+  for (const auto& m : r.value().motions)
+    if (m.fromCycle && m.kind == MotionKind::kRapid) rapidZ.push_back(m.to.z);
+  // Already over the hole at Z10: down to R2, then pecks 2 -> -1 -> -4 -> -6: clear to R + 0.12954 and back
+  // to 0.254 above the last depth twice, then the G99 retract to R.
+  const std::vector<double> want = {2.0, 2.12954, -0.746, 2.12954, -3.746, 2.0};
+  CAM_ASSERT(rapidZ.size() == want.size());
+  for (std::size_t i = 0; i < want.size(); ++i) CAM_EXPECT_NEAR(rapidZ[i], want[i], 1e-12);
+}
+
 // Fail closed (hsim F17): by default G20 is refused with its line, because on a control set up in
 // mm the offsets would be read in different units than the program.
 CAM_TEST(GcodeInterpreter, InchRefusedByDefault) {

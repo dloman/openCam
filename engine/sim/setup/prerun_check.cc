@@ -222,9 +222,6 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
   for (const Placeholder& p : mf.placeholders)
     add(Severity::kCannotVerify, IssueKind::kPlaceholderData,
         "machine value " + p.field + " is a PLACEHOLDER, not a measurement" + (p.note.empty() ? "" : ": " + p.note));
-  if (mf.profile.powerUpUnits != Units::kMm)
-    add(Severity::kCannotVerify, IssueKind::kUnsupportedProfile,
-        "controller profile: power-up units inch (Setting 9) is not modelled by the interpreter");
 
   // Tools in the job.
   for (const Tool& t : job.tools) {
@@ -327,18 +324,20 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
 
 Result<SimulationInputs> buildSimulationInputs(const Setup& setup, const std::map<int, std::string>& subprogramTexts) {
   const ControllerProfile& p = setup.machine.profile;
-  if (p.powerUpUnits != Units::kMm)
-    return makeError(ErrorCode::kUnsupported,
-                     "cannot verify: power-up units inch (Setting 9) is not modelled by the interpreter");
   SimulationInputs in;
   InterpOptions& o = in.options;
+  // Every value in the setup files is in mm; on an inch control (Setting 9) the program starts in
+  // inch and the interpreter scales its words.
+  o.controlInInch = p.powerUpUnits == Units::kInch;
   o.peckClearance = p.g83Clearance;
+  o.peckRetractAboveR = p.g83RetractAboveR;
   o.chipBreakRetract = p.g73Retract;
   o.arcRadiusTolerance = p.arcRadiusTolerance;
   o.blockDelete = p.blockDelete;
   o.maxSubprogramNesting = p.maxSubprogramNesting;
   o.dOffsetMeasure = p.dOffsetMeasure;
-  o.compStartup = p.compStartup;
+  // The comp geometry is Fanuc-style; any other style leaves G41/G42 refused.
+  o.compStartup = p.compStyle == CompStyle::kFanuc ? p.compStartup : CompStartup::kUnset;
   o.compMaxNonPlaneBlocks = p.compMaxNonPlaneBlocks;
   for (const auto& [n, r] : setup.job.diameterOffsets) o.dOffsets[n] = r.total();
 

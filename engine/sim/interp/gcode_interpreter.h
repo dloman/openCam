@@ -50,20 +50,27 @@ namespace cam::sim {
 // How D-register values are measured (Haas Setting 40). kUnset: G41/G42 is an error.
 enum class DOffsetMeasure { kUnset, kRadius, kDiameter };
 
-// How the tool enters and leaves cutter compensation (see cutter_comp.h). kUnset: G41/G42 is an
-// error. Type A: perpendicular to the first / last contour element. Type B: the start-up / cancel
+// How the tool enters and leaves cutter compensation (see cutter_comp.h), Haas Setting 43. The
+// geometry is Fanuc-style compensation (Haas Setting 58 = FANUC); a caller whose control uses another
+// style passes kUnset. kUnset: G41/G42 is an error. Type A: perpendicular to the first / last contour element. Type B: the start-up / cancel
 // line is offset too and joined to the contour at the corner.
 enum class CompStartup { kUnset, kTypeA, kTypeB };
 
 struct InterpOptions {
   double peckClearance = 1.0;        // G83: rapid back down to this distance above the last depth
+  double peckRetractAboveR = 0.0;    // G83: each chip-clearing retract goes this far above R (Haas Setting 52)
   double chipBreakRetract = 0.5;     // G73: retract after each peck
   double arcRadiusTolerance = 0.002; // |start-center| vs |end-center| mismatch allowed, mm
   bool blockDelete = true;           // skip lines starting with '/'
-  // G20 converts the program's inches to mm. Off by default: on a control whose offsets and
-  // settings are in mm, G20 changes how the control reads them too, which is not modelled, so G20
-  // is "cannot verify" (an error with the line). Turn on only when every offset and the machine
-  // profile are in the program's units.
+  // Units the control is set to (Haas Setting 9). Every option value here is in mm whatever the
+  // control's units: the caller converts offsets and settings read off an inch control.
+  //   controlInInch = false (mm control): the program starts in mm. G20 is "cannot verify" (an
+  //     error with the line) unless allowInchPrograms, because the control would read its offsets
+  //     and settings in different units than the program; allowInchPrograms is for callers whose
+  //     offsets and settings are already in the program's units.
+  //   controlInInch = true (inch control): the program starts in inch and G20 is accepted. G21 is
+  //     "cannot verify" for the same reason, mirrored.
+  bool controlInInch = false;
   bool allowInchPrograms = false;
 
   // Subprograms for M98 P<n>: program number -> program text (as stored on the control).

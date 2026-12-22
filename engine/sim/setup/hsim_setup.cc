@@ -329,14 +329,17 @@ ControllerProfile readProfile(Reader& r, const Node& obj, const std::string& pat
   static const char* const kUnits[] = {"mm", "inch"};
   static const char* const kMeasure[] = {"unset", "radius", "diameter"};
   static const char* const kStartup[] = {"unset", "type_a", "type_b"};
+  static const char* const kStyle[] = {"unset", "fanuc", "yasnac"};
   static const char* const kDwell[] = {"unset", "milliseconds", "seconds"};
   ControllerProfile p;
   p.control = r.string(obj, path, "control");
   p.powerUpUnits = static_cast<Units>(r.choice(obj, path, "power_up_units", kUnits));
   p.dOffsetMeasure = static_cast<DOffsetMeasure>(r.choice(obj, path, "d_offset_measure", kMeasure));
   p.compStartup = static_cast<CompStartup>(r.choice(obj, path, "comp_startup", kStartup));
+  p.compStyle = static_cast<CompStyle>(r.choice(obj, path, "comp_style", kStyle));
   p.g73Retract = r.positive(obj, path, "g73_retract", 50.0);
   p.g83Clearance = r.positive(obj, path, "g83_clearance", 50.0);
+  p.g83RetractAboveR = r.number(obj, path, "g83_retract_above_r", 0.0, 50.0);
   p.arcRadiusTolerance = r.positive(obj, path, "arc_radius_tolerance", 1.0);
   p.blockDelete = r.boolean(obj, path, "block_delete");
   p.maxSubprogramNesting = r.integer(obj, path, "max_subprogram_nesting", 1, 20);

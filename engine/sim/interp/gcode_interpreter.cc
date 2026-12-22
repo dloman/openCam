@@ -98,7 +98,7 @@ bool isInteger(double v) { return std::fabs(v - std::round(v)) < 1e-9 && std::fa
 
 class Machine {
  public:
-  explicit Machine(const InterpOptions& o) : opt_(o) {}
+  explicit Machine(const InterpOptions& o) : opt_(o), scale_(o.controlInInch ? 25.4 : 1.0) {}
 
   Status execute(const Block& b, const std::string& program, int line, InterpResult& out, Flow& flow) {
     line_ = line;
@@ -125,12 +125,17 @@ class Machine {
         case 180: plane_ = Plane::kXZ; break;
         case 190: plane_ = Plane::kYZ; break;
         case 200:
-          if (!opt_.allowInchPrograms)
+          if (!opt_.controlInInch && !opt_.allowInchPrograms)
             return err("G20 (inch) on a control set up in mm: offsets and settings would be read in "
                        "different units (cannot verify)");
           scale_ = 25.4;
           break;
-        case 210: scale_ = 1.0; break;
+        case 210:
+          if (opt_.controlInInch)
+            return err("G21 (mm) on a control set up in inch (Setting 9): offsets and settings would be "
+                       "read in different units (cannot verify)");
+          scale_ = 1.0;
+          break;
         case 280: home = true; break;
         case 400: g40 = true; break;                        // cutter comp off
         case 410: compRequest = 1; break;
@@ -284,7 +289,8 @@ class Machine {
     if (opt_.dOffsetMeasure == DOffsetMeasure::kUnset)
       return err("cutter compensation needs the D-register measure (Setting 40: radius or diameter) in the machine profile");
     if (opt_.compStartup == CompStartup::kUnset)
-      return err("cutter compensation needs the start-up type (Setting 58) in the machine profile");
+      return err("cutter compensation needs the start-up type (Setting 43) and Fanuc-style compensation "
+                 "(Setting 58) in the machine profile");
     if (dRegister_ < 0) return err("G41/G42 without a D register");
     auto it = opt_.dOffsets.find(dRegister_);
     if (it == opt_.dOffsets.end()) return err("no value for D" + std::to_string(dRegister_) + " in the offset table");
@@ -469,7 +475,7 @@ class Machine {
           feed(at(next));
           depth = next;
           first = false;
-          if (depth > cycleZ_ + 1e-12) rapid(at(cycleR_));
+          if (depth > cycleZ_ + 1e-12) rapid(at(cycleR_ + opt_.peckRetractAboveR));
         }
         rapid(at(retractZ));
         break;
@@ -497,7 +503,7 @@ class Machine {
   std::string program_;
   Vec3 pos_{kNaN, kNaN, kNaN};
   Plane plane_ = Plane::kXY;
-  double scale_ = 1.0;
+  double scale_;  // 25.4 while the program is in inch
   bool incremental_ = false;
   int motion_ = 0;
   double feed_ = 0.0;

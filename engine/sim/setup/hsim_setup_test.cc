@@ -66,7 +66,8 @@ const char* kTrunnionMachine = R"({
     {"name": "spindle_nose", "link": "head", "shape": "box", "min": [-70, -70, 0], "max": [70, 70, 120]}
   ],
   "controller_profile": {"control": "test", "power_up_units": "mm", "d_offset_measure": "radius",
-    "comp_startup": "type_b", "g73_retract": 0.25, "g83_clearance": 0.75, "arc_radius_tolerance": 0.01,
+    "comp_startup": "type_b", "comp_style": "fanuc", "g73_retract": 0.25, "g83_clearance": 0.75,
+    "g83_retract_above_r": 0.1, "arc_radius_tolerance": 0.01,
     "block_delete": false, "max_subprogram_nesting": 3, "comp_max_non_plane_blocks": 2,
     "dwell_p_without_decimal": "seconds"},
   "shop_rules": {"h_must_match_t": false, "d_must_match_t": true},
@@ -117,7 +118,8 @@ void expectSameMachine(const MachineFile& a, const MachineFile& b) {
   }
   const ControllerProfile &p = a.profile, &q = b.profile;
   CAM_EXPECT(p.control == q.control && p.powerUpUnits == q.powerUpUnits && p.dOffsetMeasure == q.dOffsetMeasure &&
-             p.compStartup == q.compStartup && p.g73Retract == q.g73Retract && p.g83Clearance == q.g83Clearance &&
+             p.compStartup == q.compStartup && p.compStyle == q.compStyle && p.g73Retract == q.g73Retract &&
+             p.g83Clearance == q.g83Clearance && p.g83RetractAboveR == q.g83RetractAboveR &&
              p.arcRadiusTolerance == q.arcRadiusTolerance && p.blockDelete == q.blockDelete &&
              p.maxSubprogramNesting == q.maxSubprogramNesting && p.compMaxNonPlaneBlocks == q.compMaxNonPlaneBlocks &&
              p.dwellPWithoutDecimal == q.dwellPWithoutDecimal);
@@ -221,7 +223,7 @@ CAM_TEST(HsimSetup, TestMachineLoads) {
   CAM_EXPECT(f.machine.toolChangePosition.has_value());
 }
 
-CAM_TEST(HsimSetup, ShopMachineIsAllPlaceholders) {
+CAM_TEST(HsimSetup, ShopMachinePlaceholdersAndControlSettings) {
   auto r = parseMachineFile(shopMachineText());
   if (!r.ok()) testing::reportFailure(__FILE__, __LINE__, r.error().message);
   CAM_ASSERT(r.ok());
@@ -229,9 +231,16 @@ CAM_TEST(HsimSetup, ShopMachineIsAllPlaceholders) {
   CAM_EXPECT(f.id == "shop-haas-vmc");
   CAM_EXPECT(hasKinematics(f.machine));
   CAM_EXPECT(f.placeholders.size() >= 30);
-  // Unknown controller settings are unset, not guessed.
-  CAM_EXPECT(f.profile.dOffsetMeasure == sim::DOffsetMeasure::kUnset);
-  CAM_EXPECT(f.profile.compStartup == sim::CompStartup::kUnset);
+  // Settings read off the shop's control (photos of the settings pages, 2026-12-21), converted
+  // from inch to mm.
+  CAM_EXPECT(f.profile.powerUpUnits == Units::kInch);                      // Setting 9
+  CAM_EXPECT(f.profile.dOffsetMeasure == sim::DOffsetMeasure::kDiameter);  // Setting 40
+  CAM_EXPECT(f.profile.compStartup == sim::CompStartup::kTypeA);           // Setting 43
+  CAM_EXPECT(f.profile.compStyle == CompStyle::kFanuc);                    // Setting 58
+  CAM_EXPECT_NEAR(f.profile.g73Retract, 0.254, 1e-12);                     // Setting 22: 0.0100 in
+  CAM_EXPECT_NEAR(f.profile.g83RetractAboveR, 0.12954, 1e-12);             // Setting 52: 0.0051 in
+  CAM_EXPECT(f.shopRules.hMustMatchT);                                      // Setting 15
+  // Settings not seen yet stay unset, not guessed.
   CAM_EXPECT(f.profile.dwellPWithoutDecimal == DwellPWithoutDecimal::kUnset);
   // Every travel limit and every body dimension is marked.
   for (const char* field : {"links[1].joint.min", "links[1].joint.max", "links[2].joint.min", "links[2].joint.max",

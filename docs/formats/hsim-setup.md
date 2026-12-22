@@ -144,11 +144,13 @@ allows it; the interpreter then refuses the codes that depend on them ("cannot v
 | Key | Values | Meaning, interpreter option |
 | --- | --- | --- |
 | `control` | text | control generation and software version |
-| `power_up_units` | `mm`, `inch` | Setting 9 at power-up. The interpreter models only `mm`; `inch` makes every run "cannot verify" |
+| `power_up_units` | `mm`, `inch` | Setting 9 (dimensioning). `inch`: the program starts in inch, G20 is accepted and G21 is "cannot verify"; `mm`: the reverse. `InterpOptions::controlInInch`. Every number in the files stays in mm: convert values read off an inch control (x 25.4) |
 | `d_offset_measure` | `unset`, `radius`, `diameter` | Setting 40; `InterpOptions::dOffsetMeasure` |
-| `comp_startup` | `unset`, `type_a`, `type_b` | Setting 58 mapped to the start-up types of `cutter_comp.h`; `InterpOptions::compStartup` |
-| `g73_retract` | > 0, <= 50 | G73 retract after each peck; `chipBreakRetract` |
+| `comp_startup` | `unset`, `type_a`, `type_b` | Setting 43 (cutter comp type), the start-up types of `cutter_comp.h`; `InterpOptions::compStartup` |
+| `comp_style` | `unset`, `fanuc`, `yasnac` | Setting 58. The comp geometry is Fanuc-style: any value but `fanuc` leaves G41/G42 refused |
+| `g73_retract` | > 0, <= 50 | G73 retract after each peck (Setting 22); `chipBreakRetract` |
 | `g83_clearance` | > 0, <= 50 | G83 rapid back down to this distance above the last depth; `peckClearance` |
+| `g83_retract_above_r` | >= 0, <= 50 | Setting 52: each G83 chip-clearing retract goes this far above R; `peckRetractAboveR` |
 | `arc_radius_tolerance` | > 0, <= 1 | arc end-point mismatch allowed before the alarm; `arcRadiusTolerance` |
 | `block_delete` | bool | block delete switch as the shop runs; `blockDelete` |
 | `max_subprogram_nesting` | integer 1..20 | M97/M98 nesting limit; `maxSubprogramNesting` |
@@ -250,7 +252,7 @@ may be called verified only when there are none.
 | `machine_invalid` | error | `validate()` fails, no kinematics, or a body has no mesh (STL not loaded) |
 | `machine_mismatch` | error | `machine_id` is not the machine file's `id` |
 | `placeholder_data` | cannot verify | one per placeholder in the machine file |
-| `unsupported_profile` | cannot verify | `power_up_units` is `inch` |
+| `unsupported_profile` | cannot verify | reserved: no profile value is refused before the run today (an inch control is modelled; a comp style the interpreter does not model is refused at the G41/G42 line) |
 | `tool_number_out_of_range` | error | a job tool number above the machine's `tool_capacity` |
 | `flute_length_missing` | error | a tool with no flute length (setups built in code) |
 | `tool_geometry_missing` | error | a tool without shank, overall length, stick-out, gauge length, or holder profile |
@@ -271,4 +273,4 @@ text and after M30, M2, or M99 (later blocks run only from calls).
 Builds `InterpOptions` from the controller profile (peck clearance, chip-break retract, arc
 tolerance, block delete, nesting limit, D measure, comp start-up, non-plane block limit), the D
 table (geometry + wear per register), and the subprogram texts the caller loaded (exactly those
-listed in the job), plus the tool assembly for every T number. It refuses `power_up_units: inch`.
+listed in the job), plus the tool assembly for every T number. On an inch control it sets `controlInInch`; values stay in mm.

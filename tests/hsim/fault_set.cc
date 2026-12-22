@@ -314,9 +314,10 @@ std::vector<Finding> runToday(std::string_view program, const su::Setup& setup) 
     const bool notSupplied = msg.find(": M98: program O") != std::string::npos &&
                              msg.find(" was not supplied with the job") != std::string::npos;
     // The interpreter's refusals for a centre word outside the arc plane and for G20 on an mm
-    // control (V6, fail closed).
+    // control or G21 on an inch control (V6, fail closed).
     const bool planeWords = msg.find(" is not a centre word for an arc in G1") != std::string::npos;
-    const bool units = msg.find("G20 (inch) on a control set up in mm") != std::string::npos;
+    const bool units = msg.find("G20 (inch) on a control set up in mm") != std::string::npos ||
+                       msg.find("G21 (mm) on a control set up in inch") != std::string::npos;
     const char* kind = notSupplied ? "subprogram_not_found"
                        : planeWords ? "arc_plane_words"
                        : units      ? "units_mismatch"

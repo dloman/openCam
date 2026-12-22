@@ -58,6 +58,9 @@ Order:
   pages; whether it has a 4th axis; X/Y/Z travel and the tool-change position; measurements of the
   table, spindle nose, head, and enclosure; typical vises and clamps; 30+ programs that ran fine
   (with their offsets if recorded); stopwatch times for five of them.
+  Received 2026-12-21: settings pages (classic control, set to inch, no 4th/5th axis), recorded in
+  `docs/hsim/shop-haas-settings.md`. Still needed: model, software version, parameter pages
+  (travels, rates), offset pages for one job, measurements, programs, times.
 
 - **H1 Benchmark parts:** choose 5 parts you can cut on your Haas/Fanuc machine; record stock, fixturing, and expected features in `benchmarks/`.
 - **H2 People and machine:** line up a part-time CNC programmer (reviews O3 goldens, P1/P2, first article) and a lawyer (AGPL choice and compatibility list, LIC1 checklist); prepare work offsets, fixtures, and test stock.

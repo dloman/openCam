@@ -71,6 +71,14 @@ const char* measureName(DOffsetMeasure m) {
   }
   return "?";
 }
+const char* styleName(CompStyle c) {
+  switch (c) {
+    case CompStyle::kUnset: return "unset";
+    case CompStyle::kFanuc: return "fanuc";
+    case CompStyle::kYasnac: return "yasnac";
+  }
+  return "?";
+}
 const char* startupName(CompStartup c) {
   switch (c) {
     case CompStartup::kUnset: return "unset";
@@ -158,8 +166,10 @@ std::string writeMachineFile(const MachineFile& f) {
   o += "    \"power_up_units\": " + quoted(unitsName(p.powerUpUnits)) + ",\n";
   o += "    \"d_offset_measure\": " + quoted(measureName(p.dOffsetMeasure)) + ",\n";
   o += "    \"comp_startup\": " + quoted(startupName(p.compStartup)) + ",\n";
+  o += "    \"comp_style\": " + quoted(styleName(p.compStyle)) + ",\n";
   o += "    \"g73_retract\": " + number(p.g73Retract) + ",\n";
   o += "    \"g83_clearance\": " + number(p.g83Clearance) + ",\n";
+  o += "    \"g83_retract_above_r\": " + number(p.g83RetractAboveR) + ",\n";
   o += "    \"arc_radius_tolerance\": " + number(p.arcRadiusTolerance) + ",\n";
   o += "    \"block_delete\": " + boolean(p.blockDelete) + ",\n";
   o += "    \"max_subprogram_nesting\": " + std::to_string(p.maxSubprogramNesting) + ",\n";

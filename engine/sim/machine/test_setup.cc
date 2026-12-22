@@ -85,6 +85,7 @@ setup::Setup viseSetup() {
   mf.profile.control = "synthetic";
   mf.profile.dOffsetMeasure = DOffsetMeasure::kDiameter;
   mf.profile.compStartup = CompStartup::kTypeA;
+  mf.profile.compStyle = setup::CompStyle::kFanuc;
   mf.profile.g73Retract = 0.5;
   mf.profile.g83Clearance = 1.0;
   mf.profile.arcRadiusTolerance = 0.002;

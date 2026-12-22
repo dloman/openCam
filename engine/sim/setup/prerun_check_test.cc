@@ -229,9 +229,10 @@ CAM_TEST(PrerunCheck, MachineProblems) {
   m.job.machineId = "other";
   EXPECT_ISSUE(check(m, kClean), IssueKind::kMachineMismatch, Severity::kError, 0);
 
+  // An inch control (Setting 9) is modelled: no profile issue.
   Setup inch = viseBasicSetup();
   inch.machine.profile.powerUpUnits = Units::kInch;
-  EXPECT_ISSUE(check(inch, kClean), IssueKind::kUnsupportedProfile, Severity::kCannotVerify, 0);
+  for (const Issue& i : check(inch, kClean)) CAM_EXPECT(i.kind != IssueKind::kUnsupportedProfile);
 
   Setup unloaded = viseBasicSetup();
   unloaded.machine.machine.bodies[0].mesh = Mesh{};
@@ -309,12 +310,25 @@ CAM_TEST(SimulationInputs, InterpreterRunsWithTheBuiltOptions) {
   CAM_EXPECT(!sim::interpret(kClean, unset.value().options).ok());
 }
 
-CAM_TEST(SimulationInputs, Refusals) {
+CAM_TEST(SimulationInputs, InchControlAndProfileValues) {
   Setup inch = viseBasicSetup();
   inch.machine.profile.powerUpUnits = Units::kInch;
+  inch.machine.profile.g83RetractAboveR = 0.12954;
   auto i = buildSimulationInputs(inch, {});
-  CAM_EXPECT(!i.ok() && i.error().code == ErrorCode::kUnsupported);
+  CAM_ASSERT(i.ok());
+  CAM_EXPECT(i.value().options.controlInInch);
+  CAM_EXPECT(!i.value().options.allowInchPrograms);
+  CAM_EXPECT_NEAR(i.value().options.peckRetractAboveR, 0.12954, 1e-12);
 
+  // Comp geometry is Fanuc-style only: any other Setting 58 leaves G41/G42 refused.
+  Setup yasnac = viseBasicSetup();
+  yasnac.machine.profile.compStyle = CompStyle::kYasnac;
+  auto y = buildSimulationInputs(yasnac, {});
+  CAM_ASSERT(y.ok());
+  CAM_EXPECT(y.value().options.compStartup == sim::CompStartup::kUnset);
+}
+
+CAM_TEST(SimulationInputs, Refusals) {
   Setup s = viseBasicSetup();
   s.job.subprograms = {{1000, "O1000.nc"}};
   auto missing = buildSimulationInputs(s, {});
