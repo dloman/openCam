@@ -68,9 +68,9 @@ const kJobGroups = [
   { id: "stock_fixtures", title: "Stock and fixtures (boxes in setup work coordinates)", test: (f) => f.startsWith("stock") || f.startsWith("fixtures") },
   { id: "job_other", title: "Other job values", test: () => true },
 ];
-const kBehaviourKeys = ["g28_cancels_length_offset", "tool_change_xy", "circular_pocket_path"];
+const kBehaviourKeys = ["g28_cancels_length_offset", "g53_ignores_length_offset", "tool_change_xy", "circular_pocket_path"];
 const kMachineGroups = [
-  { id: "behaviour", title: "Machine behaviour to test at the control (G28, M06, G12/G13)", test: (f) => kBehaviourKeys.some((k) => f === `controller_profile.${k}`) },
+  { id: "behaviour", title: "Machine behaviour to test at the control (G28, G53, M06, G12/G13)", test: (f) => kBehaviourKeys.some((k) => f === `controller_profile.${k}`) },
   { id: "travels", title: "Travels and rates (jog to the limits; POSITION page in machine coordinates)", test: (f) => f.startsWith("links") },
   { id: "control", title: "Control settings and software version", test: (f) => f.startsWith("controller_profile") },
   { id: "identity", title: "Machine model, spindle, tool changer, canned cycles, shop rules", test: (f) => /^(name|max_spindle_rpm|tool_capacity|capabilities|shop_rules|controller|id)\b/.test(f) },
@@ -97,6 +97,7 @@ const kEnums = {
   g28_cancels_length_offset: ["unset", true, false],
   tool_change_xy: ["unset", "stay", "tool_change_position"],
   circular_pocket_path: ["unset", "semicircle_lead_in"],
+  g53_ignores_length_offset: ["unset", true, false],
   skip_same_tool_change: ["unset", "off", "on"],
   kind: ["vise_jaw", "vise_body", "parallel", "clamp", "plate", "table"],
 };
