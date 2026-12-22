@@ -102,6 +102,7 @@ ProgramUsage scanProgramUsage(std::string_view text, const std::string& program,
   int line = 0;
   int pendingTool = 0;
   int activeTool = 0;  // the tool left in the spindle by the last program is not known
+  int toolChangeLine = 0;  // line of the M06 that loaded activeTool
   std::size_t pos = 0;
   while (pos <= text.size()) {
     std::size_t end = text.find('\n', pos);
@@ -140,7 +141,18 @@ ProgramUsage scanProgramUsage(std::string_view text, const std::string& program,
       }
     }
     for (int m : mCodes)
-      if (m == 6) activeTool = pendingTool;
+      if (m == 6) {
+        activeTool = pendingTool;
+        toolChangeLine = line;
+        u.toolChanges.push_back({program, line, activeTool, activeTool});
+      }
+    for (int m : mCodes)
+      if (m == 3 || m == 4)
+        u.spindleStarts.push_back({program, line, m == 3 ? "M03" : "M04", activeTool, activeTool ? toolChangeLine : 0});
+    for (double g : gCodes)
+      if (g == 74.0 || g == 76.0 || g == 77.0 || g == 84.0)
+        u.spindleStarts.push_back(
+            {program, line, "G" + std::to_string(static_cast<int>(g)), activeTool, activeTool ? toolChangeLine : 0});
     if (h && *h != 0) {
       if (*h < 0) u.problems.push_back({program, line, "H word is not a whole number"});
       else u.lengthOffsets.push_back({program, line, *h, activeTool});
@@ -165,13 +177,15 @@ ProgramUsage scanProgramUsage(std::string_view text, const std::string& program,
       }
     }
     for (int m : mCodes)
-      if (m == 30 || m == 2 || m == 99) activeTool = 0;  // what follows runs from calls: tool unknown
+      if (m == 30 || m == 2 || m == 99) activeTool = toolChangeLine = 0;  // what follows runs from calls: tool unknown
   }
   return u;
 }
 
 void mergeUsage(ProgramUsage& into, const ProgramUsage& more) {
   into.toolCalls.insert(into.toolCalls.end(), more.toolCalls.begin(), more.toolCalls.end());
+  into.toolChanges.insert(into.toolChanges.end(), more.toolChanges.begin(), more.toolChanges.end());
+  into.spindleStarts.insert(into.spindleStarts.end(), more.spindleStarts.begin(), more.spindleStarts.end());
   into.lengthOffsets.insert(into.lengthOffsets.end(), more.lengthOffsets.begin(), more.lengthOffsets.end());
   into.diameterOffsets.insert(into.diameterOffsets.end(), more.diameterOffsets.begin(), more.diameterOffsets.end());
   into.workOffsets.insert(into.workOffsets.end(), more.workOffsets.begin(), more.workOffsets.end());
@@ -197,11 +211,19 @@ const char* issueKindName(IssueKind kind) {
     case IssueKind::kWorkOffsetOutsideTravel: return "work_offset_outside_travel";
     case IssueKind::kProgramScan: return "program_scan";
     case IssueKind::kG52AtStartUnset: return "g52_at_start_unset";
+    case IssueKind::kReferenceToolInSpindle: return "reference_tool_in_spindle";
   }
   return "?";
 }
 
-const char* severityName(Severity s) { return s == Severity::kError ? "error" : "cannot_verify"; }
+const char* severityName(Severity s) {
+  switch (s) {
+    case Severity::kError: return "error";
+    case Severity::kCannotVerify: return "cannot_verify";
+    case Severity::kWarning: return "warning";
+  }
+  return "?";
+}
 
 std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
   const MachineFile& mf = setup.machine;
@@ -396,6 +418,30 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
                 " mm (difference " + fmt(implied - real) + " mm, tolerance " + fmt(job.lengthCheckTolerance) +
                 " mm): the real tool tip would be " + fmt(std::fabs(implied - real)) + " mm " +
                 (implied > real ? "above" : "below") + " where the program expects it");
+  }
+
+  // Program: the reference tool (a probe or indicator such as a Haimer) must never turn. Only
+  // blocks where the scan knows the spindle tool are checked; in a subprogram it is not known.
+  if (lref.kind == ToolLengthReferenceKind::kReferenceTool && lref.referenceTool > 0) {
+    const int rt = lref.referenceTool;
+    const std::string name = "T" + std::to_string(rt);
+    for (const SpindleStart& st : usage.spindleStarts)
+      if (st.activeTool == rt)
+        addAt(Severity::kError, IssueKind::kReferenceToolInSpindle, st.program, st.line,
+              st.code + " turns the spindle with " + name +
+                  " in it, but " + name + " is the reference tool (tool_length_reference): a probe or indicator "
+                  "must not spin; load a cutting tool first");
+    for (const WordUse& c : usage.toolChanges) {
+      if (c.value != rt) continue;
+      const bool spun = std::any_of(usage.spindleStarts.begin(), usage.spindleStarts.end(), [&](const SpindleStart& st) {
+        return st.activeTool == rt && st.program == c.program && st.toolChangeLine == c.line;
+      });
+      if (!spun)
+        addAt(Severity::kWarning, IssueKind::kReferenceToolInSpindle, c.program, c.line,
+              "M06 loads " + name + ", the reference tool (tool_length_reference), and the spindle is not started "
+                  "with it in: fine for probing or indicating, but hsim does not model probe or indicator moves, "
+                  "so check them yourself");
+    }
   }
 
   for (const ScanProblem& p : usage.problems)

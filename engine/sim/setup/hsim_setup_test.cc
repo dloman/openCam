@@ -859,12 +859,23 @@ CAM_TEST(HsimSetup, ShopTemplateLoads) {
   for (const char* field : {"tool_length_reference.gauge_length", "work_offsets.G54", "length_offsets.1",
                             "length_offsets.2", "length_offsets.3", "diameter_offsets.2", "diameter_offsets.3",
                             "tool_library.tools[0]",
-                            "tool_library.tools[1]", "stock", "fixtures"}) {
+                            "tool_library.tools[1]", "length_offsets.4", "tool_library.tools[2]", "boring_bars[0]",
+                            "stock", "fixtures"}) {
     bool found = false;
     for (const Placeholder& p : j.placeholders) found = found || p.field == field;
     if (!found) testing::reportFailure(__FILE__, __LINE__, std::string("template value not marked PLACEHOLDER: ") + field);
   }
   for (const Tool& t : j.tools) CAM_EXPECT(t.description.find("PLACEHOLDER") != std::string::npos);
+  // T4 is a boring bar (placeholder sizes), its oriented insert direction not known yet.
+  CAM_ASSERT(j.boringBars.size() == 1);
+  const BoringBarSpec& bar = j.boringBars[0];
+  CAM_EXPECT(bar.tool == 4 && !bar.insertDirection.has_value());
+  CAM_EXPECT_NEAR(bar.barDiameter, 0.5 * 25.4, 1e-9);
+  CAM_EXPECT_NEAR(bar.insertReach, 0.375 * 25.4, 1e-9);
+  const Tool* t4 = findTool(j, 4);
+  CAM_ASSERT(t4 != nullptr);
+  CAM_EXPECT_NEAR(t4->assembly.cutter.diameter, 2.0 * bar.insertReach, 1e-9);
+  CAM_EXPECT_NEAR(j.lengthOffsets.at(4).total() + j.toolLengthReference.referenceGaugeLength, t4->assembly.gaugeLength, 1e-9);
   // Written in mm, it reads back the same.
   auto again = parseJobFile(writeJobFile(j));
   CAM_ASSERT(again.ok());
@@ -998,10 +1009,11 @@ CAM_TEST(HsimSetup, BoringBarsLoad) {
 }
 
 CAM_TEST(HsimSetup, BoringBarsInInch) {
-  // Inch job: the four lengths x 25.4 at load, the direction unchanged.
-  auto j = parseJobFile(REPLACE(jobText("shop_template"), R"("placeholders": [)",
-                                R"("boring_bars": [{"tool": 2, "bar_diameter": 0.3, "insert_reach": 0.25, "insert_width": 0.05, "insert_height": 0.06, "insert_direction_deg": 180}],
-  "placeholders": [)"));
+  // Inch job: the four lengths x 25.4 at load, the direction unchanged. The template's T4
+  // placeholder entry is replaced by one for T2 with a direction.
+  auto j = parseJobFile(REPLACE(jobText("shop_template"),
+                                R"({"tool": 4, "bar_diameter": 0.5, "insert_reach": 0.375, "insert_width": 0.15, "insert_height": 0.15, "insert_direction_deg": "unset"})",
+                                R"({"tool": 2, "bar_diameter": 0.3, "insert_reach": 0.25, "insert_width": 0.05, "insert_height": 0.06, "insert_direction_deg": 180})"));
   if (!j.ok()) testing::reportFailure(__FILE__, __LINE__, j.error().message);
   CAM_ASSERT(j.ok());
   const BoringBarSpec& b = j.value().boringBars.at(0);

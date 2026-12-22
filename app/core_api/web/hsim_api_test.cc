@@ -539,6 +539,20 @@ CAM_TEST(HsimApi, SetupPanelDataForTheShopInchTemplate) {
   CAM_EXPECT_NEAR(numberAfter(out, "\"impliedLength\":", t3), 114.3, 1e-9);
 }
 
+// The shop template makes T1 (the Haimer) the reference tool: spinning it is a pre-run error on
+// the M03 line; loading it to indicate is a pre-run warning on the M06 line, which still keeps
+// the run from "verified".
+CAM_TEST(HsimApi, ReferenceToolInSpindle) {
+  const std::string job = file("fixtures/hsim/jobs/shop_template.job.json");
+  const std::string spun = run(shopMachine(), job, file("fixtures/gcode/haas_simple_contour.nc"));
+  CAM_EXPECT(has(spun, "{\"stage\":\"prerun\",\"kind\":\"reference_tool_in_spindle\",\"severity\":\"error\","
+                       "\"program\":\"\",\"line\":7,\"message\":\"M03 turns the spindle with T1 in it"));
+  const std::string probe = run(shopMachine(), job, "T1 M06\nG00 G90 G54 X0. Y0.\nT2 M06\nM30\n");
+  CAM_EXPECT(has(probe, "\"status\":\"cannot verify\""));
+  CAM_EXPECT(has(probe, "{\"stage\":\"prerun\",\"kind\":\"reference_tool_in_spindle\",\"severity\":\"warning\","
+                        "\"program\":\"\",\"line\":1,\"message\":\"M06 loads T1, the reference tool"));
+}
+
 CAM_TEST(HsimApi, ToolTableFlagsALengthMismatch) {
   const std::string job = edit(viseJob(), "\"1\": {\"geometry\": 95.0, \"wear\": 0.0}", "\"1\": {\"geometry\": 95.5, \"wear\": 0.0}");
   const std::string out = run(testMachine(), job, file("fixtures/gcode/haas_simple_contour.nc"));

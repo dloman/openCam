@@ -2,7 +2,9 @@
 <!-- Copyright (C) 2026 The cam contributors -->
 # hsim cycle-time estimate (V8)
 
-Code: `engine/sim/cycle_time/` (`cycle_time.h`, `program_events.h`, `calibration.h`).
+Code: `engine/sim/cycle_time/` (`cycle_time.h`, `program_events.h`, `calibration.h`); the web
+app's glue is `app/core_api/web/hsim_cycle_time.{h,cc}` (JSON member `cycleTime` of `hsim_run`,
+and `hsim_retime` for operator overrides, `app/core_api/web/hsim_api.h`).
 Task card: `tasks/V8.md`. Decision: `docs/decisions/0009-haas-web-simulator.md`.
 
 This is an **estimate**. It does not decide whether a program is safe to run. Until the shop
@@ -14,7 +16,7 @@ placeholders it used.
 - **Motions** from the V6 interpreter (`sim::Motion`): rapids, G28 returns, lines and arcs.
   Canned cycles are already expanded into motions, subprograms inlined, and cutter compensation
   applied (`from`/`to` are the tool-centre path).
-- **Events** the motions do not show. Two come from the motions themselves:
+- **Events** the motions do not show. Two kinds come from the motions themselves:
   - a **tool change** is counted when the tool number changes between two motions. So an M06
     with the same tool in the spindle costs nothing (Setting 49, skip same tool change, is ON
     in the shop). `CycleTimeInputs::initialTool` is the tool in the spindle at cycle start.
@@ -22,14 +24,55 @@ placeholders it used.
     changes. After a tool change, a running spindle counts as a new start, because M06 stops
     the spindle.
 
-  Dwells (G04), M00, M01, M08 and M03/M04 reversal are read from the main program text by
-  `scanProgramEvents` (interim, see "Limits").
+  The others come from the interpreter's own event stream (`InterpResult::events`), converted
+  by `eventsFromInterpreter` (`program_events.h`). The interpreter reports each event in
+  execution order with the number of motions before it, subprograms (M97/M98) and loops
+  included, so every event sits exactly between the right two motions:
+  - G04 P, and the hole-bottom dwell of G82, G89, G73, G76 and G83 -> dwell (P as written, with
+    or without a decimal point)
+  - M00 -> program stop; M01 -> optional stop
+  - M08 -> coolant on (other coolant codes take no time)
+  - spindle reversal: M03 <-> M04 while the spindle runs, and the reversals of G84 / G74 at the
+    hole bottom and back at R
+  - M06, M19 orient, G43/G49 and notes take no time here (tool changes are derived from the
+    motions, see above).
+
+  A dwell without a readable P is left out and a note says so. `estimateProgram` runs
+  `interpret` + `eventsFromInterpreter` + `estimateCycleTime` in one call.
 - **Machine frame** (optional): work offsets and tool lengths (H = T, from the job file).
   With it, moves from or to a position the program does not know get their real length: the
   first move of the program, and G28. The machine starts at machine zero, and G28 returns
   there. Without it, those axes use the stub `axes.<a>.unknown_distance`.
 - **Model** (`CycleTimeModel`): per-axis rates and accelerations, control timing, overrides,
-  and settings.
+  and settings. `modelFromMachine(machine file)` builds it (next section).
+
+## Model from the machine file (`modelFromMachine`)
+
+| Model field | Machine file source |
+| --- | --- |
+| `axes[a].rapidRate`, `axes[a].maxFeed` | `rapid_rate` and `max_feed` of the linear joints addressed X, Y, Z |
+| `axes[a].unknownDistance` | half of that joint's travel (`max - min`) |
+| `axes[a].accel` | `timing.axis_acceleration` `[x, y, z]` |
+| `toolChangeSeconds` | `timing.tool_change_seconds` |
+| `spindleStartSeconds` | `timing.spindle_start_seconds` |
+| `spindleStopSeconds` | `timing.spindle_stop_seconds` |
+| `dwellPWithoutDecimal` | `controller_profile.dwell_p_without_decimal` |
+
+A value that is 0 ("not given") or listed in the machine file's `placeholders` stays unset, so
+the estimate uses the stub default and lists it in `stubsUsed`. Placeholder paths:
+`links[i].joint.rapid_rate` / `max_feed` / `min` / `max`, `timing.<key>`, and
+`timing.axis_acceleration` (all three axes) or `timing.axis_acceleration[i]` (one). The shop's
+machine file (`fixtures/hsim/machines/shop_haas_vmc.machine.json`) lists every `timing` value as
+a placeholder, so they are all stubs today. Spindle speed change and reverse, coolant delay and
+operator stop time have no key and are always stubs. Settings 10, 44, 57 and 85 have no key
+either: they keep the shop values below, `settingsAreStubs` is set, and each one the estimate
+consults is listed in `stubsUsed`. `modelFromMachine` fails (kInvalidArgument) when X, Y or Z is
+missing or not linear; the web app then uses every default and says so in a note.
+
+The web app (`prepareCycleTime`) also passes `machineFrameFromJob(job)` (work offsets, H
+register n as tool n's length) and `initialTool = 0` (spindle tool at cycle start not known).
+If the estimate refuses the machine frame (the program selects a work offset the job does not
+set), it runs again without it and a note says so.
 
 ## Model
 
@@ -74,12 +117,13 @@ Tangent joins (phi about 0) keep their speed. A reversal (phi = pi), or Setting 
 sure every segment can reach the speed it must leave at. This is a simple look-ahead over the
 whole chain. It is not the control's real algorithm.
 
-**Events.** Dwells take exactly their time. G04 P with a decimal point is seconds. Without
+**Events.** Dwells take exactly their time, the hole-bottom dwells of canned cycles included. G04 P with a decimal point is seconds. Without
 one, P is read per `dwell_p_without_decimal` (machine file profile). Unset means it is read as
 milliseconds and reported as a stub. Tool change, spindle and coolant events take their model
 times. M00 and M01 count as zero by default, and the result reports how many there were.
 `StopHandling::kFixedSeconds` gives each stop `stop_seconds` instead. M01 counts only when
-`optionalStopSwitch` is on.
+`optionalStopSwitch` is on. A spindle reversal (M03 <-> M04, or the two reversals of each G84 /
+G74 hole) takes `spindle_reverse_seconds`.
 
 **Tool change time.** `tool_change_seconds` is the M06 itself: it includes the spindle stop
 and orient, and excludes the program's own moves (G28 Z is a motion) and the spindle start
@@ -100,24 +144,36 @@ when converting a measured chip-to-chip time into this field.
 - `stubsUsed`: each stub that affected this program, sorted by field
 - `notes`: anything counted as zero or approximated
 
+The web app writes these as `cycleTime` (`totalSeconds`, `breakdown`, `perTool`, `toolChanges`,
+`programStops`, `optionalStops`, `stubsUsed`, `notes`, with `events: "interpreter"`), and the
+per-motion start and duration as the blob arrays `motion/t0` and `motion/t1` for the playback
+clock. `hsim_retime(rapid %, feed %)` runs the estimate again with operator overrides without
+simulating again. Nothing here changes an issue or the status.
+
 ## Stubs to fill (shop has not measured these)
 
 | Field | Default used | Where the value will come from |
 | --- | --- | --- |
 | `axes.{x,y,z}.rapid_rate` | 25400 mm/min | Machine parameters page, or a timed long G00. A placeholder in `shop_haas_vmc.machine.json` |
 | `axes.{x,y,z}.max_feed` | 12700 mm/min | Machine parameters page. Placeholder in the machine file |
-| `axes.{x,y,z}.accel` | 2500 mm/s^2 | Parameters (accel/decel), or fit from stopwatch times (H5). No machine-file field yet |
-| `axes.{x,y,z}.unknown_distance` | 250 mm (half the travel when travels are known) | Use a machine frame instead |
-| `tool_change_seconds` | 4.2 s | Stopwatch: M06 alone, from block start to next block |
-| `spindle_start_seconds` | 2.0 s | Stopwatch: M03 S<typical> from stop to the next block |
-| `spindle_stop_seconds` | 1.5 s | Stopwatch: M05 |
-| `spindle_speed_change_seconds` | 1.0 s | Stopwatch: S change while running |
-| `spindle_reverse_seconds` | 3.0 s | Stopwatch: M03 to M04 while running |
-| `coolant_on_seconds` | 0 s | Does the control wait after M08? |
-| `stop_seconds` | 0 s | Operator time at M00/M01, if the shop wants it counted |
-| `dwell_p_without_decimal` | milliseconds | Machine file `controller_profile` (unset for the shop) |
+| `axes.{x,y,z}.accel` | 2500 mm/s^2 | Machine file `timing.axis_acceleration` (placeholder in the shop file): parameters (accel/decel), or fit from stopwatch times (H5) |
+| `axes.{x,y,z}.unknown_distance` | 250 mm (half the travel when the travel is known and not a placeholder) | Use a machine frame instead (the web app does) |
+| `tool_change_seconds` | 4.2 s | Machine file `timing.tool_change_seconds` (placeholder): stopwatch, M06 alone, from block start to next block |
+| `spindle_start_seconds` | 2.0 s | Machine file `timing.spindle_start_seconds` (placeholder): stopwatch, M03 S<typical> from stop to the next block |
+| `spindle_stop_seconds` | 1.5 s | Machine file `timing.spindle_stop_seconds` (placeholder): stopwatch, M05 |
+| `spindle_speed_change_seconds` | 1.0 s | Stopwatch: S change while running. No machine-file key |
+| `spindle_reverse_seconds` | 3.0 s | Stopwatch: M03 to M04 while running (also each G84 reversal). No machine-file key |
+| `coolant_on_seconds` | 0 s | Does the control wait after M08? No machine-file key |
+| `stop_seconds` | 0 s | Operator time at M00/M01, if the shop wants it counted. No machine-file key |
+| `dwell_p_without_decimal` | milliseconds | Machine file `controller_profile` (listed only when it is unset) |
+| `setting_10_limit_rapid_50` | OFF | No machine-file key: the shop value below is assumed |
+| `setting_44_min_feed_radius_comp` | 50 % | No machine-file key: the shop value below is assumed |
+| `setting_85_max_corner_rounding` | 0.254 mm | No machine-file key: the shop value below is assumed |
 
-## Settings used (shop values, not stubs)
+## Settings used (shop values)
+
+Read off the shop's control (`docs/hsim/shop-haas-settings.md`). The machine file has no keys for
+them, so `modelFromMachine` uses these values and lists the ones a program consults as stubs.
 
 | Setting | Shop value | Effect |
 | --- | --- | --- |
@@ -128,14 +184,11 @@ when converting a measured chip-to-chip time into this field.
 
 ## Limits (known, for later)
 
-- **Events scanned from text (interim).** The interpreter does not report G04, M00, M01, M08,
-  or M03/M04 yet. `scanProgramEvents` reads the main program and puts each event before the
-  first main-program motion at or after its line. That is exact for programs that run top to
-  bottom. With M97/M98/M99, each event counts once at the first motion past its line, which
-  may be early, and a note says so. Events inside M98 subprograms are not seen. **G82/G89
-  hole-bottom dwells are not timed**, and a note says so. Fix: the interpreter emits these
-  events (request in `tasks/V8.md`).
-- Rigid-tap (G84) spindle reversal at the hole bottom is not timed. The feed moves are.
+- The web app uses the default stop handling (M00 and M01 count as zero seconds, and the result
+  says how many there were) and does not pass the machine file's `optional_stop` to
+  `optionalStopSwitch`.
+- The spindle tool at cycle start is not known to the web app (`initialTool = 0`), so the first
+  tool the program loads always counts as a tool change.
 - S-curve (jerk-limited) profiles are not modelled: all profiles are trapezoidal.
 - No limit on block-processing rate. Very short segments at high feed may be optimistic.
 - Rotary axes are not modelled (the shop machine is three-axis).

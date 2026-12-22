@@ -25,6 +25,8 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
 | 43 Cutter comp type | A | `comp_startup: type_a` | The tool enters and leaves comp perpendicular to the first and last contour element |
 | 52 G83 retract above R | 0.0051 in | `g83_retract_above_r: 0.12954` | Each G83 chip-clearing retract goes 0.130 mm above R |
 | 58 Cutter compensation | FANUC | `comp_style: fanuc` | Matches the comp the interpreter models |
+| 27 G76/G77 shift dir | X- | `g76_g77_shift: x_minus` | G76/G77 boring cycles shift the bar toward X- at the hole bottom (interpreter `boringShift`). With a boring bar in the job (`boring_bars`) the machine model also orients its insert there |
+| 33 Coordinate system | HAAS | `coordinate_system: haas` | G52 and G92 behave the Haas way (interpreter `coordinateSystem`); the machine model applies the shifts. A G52 left on the control survives power-up, RESET and M30, so the job says what it is (`g52_at_start`) |
 | 49 Skip same tool change | ON | `skip_same_tool_change: on` | An M06 that asks for the tool already in the spindle does nothing: the machine model moves nothing for it (only when the spindle tool is known) |
 | 30, 78 4th / 5th axis enable | OFF | three-axis machine | No rotary axis words are accepted |
 | 45–48, 80 Mirror image | all OFF | (none) | Mirror image is not modelled; all off matches |
@@ -34,14 +36,12 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
 
 | Setting | Screen value | Why it does not change the check today |
 | --- | --- | --- |
-| 85 Max corner rounding | 0.0100 in (0.254 mm) | The control may cut inside a programmed corner by up to 0.254 mm. That is less than the 2 mm near-miss band, so a contact it could cause shows as a near miss |
+| 85 Max corner rounding | 0.0100 in (0.254 mm) | The control may cut inside a programmed corner by up to 0.254 mm. That is less than the 2 mm near-miss band, so a contact it could cause shows as a near miss. The cycle-time estimate (V8) uses it as the corner junction deviation; the machine file has no key, so it is assumed and listed as a stub (`docs/hsim/cycle-time.md`) |
 | 64 T OFS meas uses work | ON | Changes what the TOOL OFFSET MESUR key stores as H. The shop sets H with a macro from the Haimer reference tool instead (question 1), so it does not apply |
-| 33 Coordinate system | HAAS | Affects G52 and G92. Both are refused by the interpreter until V6 models them |
-| 27 G76/G77 shift dir | X- | G76/G77 boring cycles are not modelled yet (V6) |
 | 35 G60 offset | 0.3000 in | G60 is refused |
-| 44 Min F in radius CC | 50 % | Feed only (cycle time, V8) |
-| 57 Exact stop canned X-Y | OFF | Timing only (V8) |
-| 10 Limit rapid at 50 % | OFF | Timing only (V8) |
+| 44 Min F in radius CC | 50 % | Feed only: the cycle-time estimate (V8) uses it, assumed (no machine-file key, listed as a stub) |
+| 57 Exact stop canned X-Y | OFF | Timing only (V8); no effect in the estimate (rapids end at rest) |
+| 10 Limit rapid at 50 % | OFF | Timing only: the cycle-time estimate (V8) uses it, assumed (no machine-file key, listed as a stub) |
 | 56 M30 restore default G | ON | Matters only for a program run twice in a row |
 | 42 M00 after M06 | OFF | No stop after tool changes |
 | 31 Reset program pointer | ON | Operator behaviour |
@@ -64,7 +64,9 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
    Job files say this with
    `"tool_length_reference": {"kind": "reference_tool", "tool": 1, "gauge_length": Lref}`; hsim
    checks that H1 reads 0 and every other H plus Lref matches its tool's gauge length
-   (`tool_length_mismatch`). The shop template `fixtures/hsim/jobs/shop_template.job.json` is
+   (`tool_length_mismatch`), and that the program never turns the spindle with T1 in it
+   (`reference_tool_in_spindle`: an error on the M03 or spindle-turning cycle; loading T1 only
+   to indicate is a warning). The shop template `fixtures/hsim/jobs/shop_template.job.json` is
    set up this way, in inch. (The founder's first answer, 2026-12-21, read as "H is a machine Z
    reading on the setter"; the `table_setter` kind for that scheme stays available.)
    Setting 64 does not matter here: the macro, not TOOL OFFSET MESUR, writes the H values.
