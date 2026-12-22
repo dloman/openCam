@@ -142,8 +142,8 @@ The pipeline reports:
 | other V7 pre-run kinds | `machine_invalid`, `machine_mismatch`, `placeholder_data`, `unsupported_profile`, `tool_number_out_of_range`, `flute_length_missing`, `tool_geometry_missing`, `missing_diameter_offset`, `length_offset_not_tool`, `diameter_offset_not_tool`, `missing_work_offset`, `work_offset_outside_travel`, `program_scan`, `g52_at_start_unset` (`docs/formats/hsim-setup.md`); line 0 for setup issues |
 
 Interpreter refusals are mapped by `RefusalKind` (`interpret(program, options, &failure)`,
-`interpRefusalKind()` in `fault_set.h`), never by message text, with one exception until V6 adds a
-kind for it: `kCannotVerify` for "G43 without an H word" is reported as `missing_length_offset`.
+`interpRefusalKind()` in `fault_set.h`), never by message text: `kToolLengthNoH` (G43 without an
+H word) is `missing_length_offset` and `kCutterCompInterference` is `comp_interference`.
 
 Kinds the finished hsim adds (provisional, for the cards that will report them):
 `wrong_diameter_offset`, `comp_interference` (V6, with V7 where offsets are involved).
@@ -244,9 +244,8 @@ C09 (G13: `cannot_verify` on line 13 until the path key exists) and C10 (G76: a 
   that a wrong shift is told from a right one). A way to keep the pre-run and interpreter kinds
   in `runProgramOnMachine` (e.g. a stage/kind field on `Issue`, or the RefusalKind) would let the
   runner call it directly instead of composing the same steps.
-- V6 (`engine/sim/interp`): a `RefusalKind` for "G43 without an H word" (F09; today the runner
-  matches that one message under `kCannotVerify`), and a split of `kCutterComp` into the
-  interference alarm (`comp_interference`, F11) and the unmodelled cases. Machine home after G28
+- V6 (`engine/sim/interp`): done 3cbfdc1: `kToolLengthNoH` (F09) and `kCutterCompInterference`
+  (F11). Still needed: machine home after G28
   (so G91 words after `G91 G28 Z0.` can be placed; F14).
 - V7 (`engine/sim/setup`): a machine-file key for the G12/G13 lead-in path (F27, C09) and for
   the tool-change X/Y move (`SimOptions::toolChangeXY`, F14). `dwell_p_without_decimal` is not

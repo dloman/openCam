@@ -21,8 +21,7 @@
 //     <V7 kind>       a pre-run issue (issueKindName(), e.g. "unknown_tool",
 //                     "diameter_offset_not_tool"); line 0 for setup issues
 //     <interpreter>   the interpreter stopped at a line; the kind comes from its RefusalKind
-//                     (interpRefusalKind() below), never from the message text, except the one
-//                     refinement listed there
+//                     (interpRefusalKind() below), never from the message text
 //     <V4 kind>       a machine simulation issue, sim::machine::issueKindName() unchanged
 //                     (machineFindings): cannot_verify, axis_overtravel, spindle_off_feed,
 //                     rapid_into_stock, shank_contact, holder_contact, spindle_contact,
@@ -177,10 +176,11 @@ Result<sim::setup::Setup> loadSetupForCase(const FileReader& readFile, const Man
 //   kUnitsMismatch -> units_mismatch;
 //   kNeedsMachineSetting, kNotEnabled, kCannotVerify, kUnknownPosition -> cannot_verify (modelled
 //     or recorded, but not checkable with today's inputs);
-//   every other kind (alarm, syntax, unsupported code or word, unused word, arc geometry, cutter
-//     comp, subprogram flow, runaway) -> program_error.
-// One refinement, because the interpreter has no dedicated kind for it yet: kCannotVerify for
-// "G43 without an H word" -> missing_length_offset (F09). Remove when V6 adds a RefusalKind.
+//   kToolLengthNoH (G43 with no H word) -> missing_length_offset (F09);
+//   kCutterCompInterference (comp gouge alarm) -> comp_interference (F11);
+//   every other kind (alarm, syntax, unsupported code or word, unused word, arc geometry, other
+//     cutter comp refusals, subprogram flow, runaway) -> program_error.
+// The message argument is unused (kept for the call sites).
 std::string interpRefusalKind(sim::RefusalKind kind, const std::string& message);
 
 // Runs the pipeline (V7 pre-run, V1/V6 interpreter, V4 machine simulation with FCL).

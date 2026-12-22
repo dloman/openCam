@@ -424,11 +424,9 @@ std::string interpRefusalKind(sim::RefusalKind kind, const std::string& message)
     case K::kSubprogramNotFound: return "subprogram_not_found";
     case K::kArcPlaneWords: return "arc_plane_words";
     case K::kUnitsMismatch: return "units_mismatch";
-    case K::kCannotVerify:
-      // The only text match left (no RefusalKind for it yet): G43 with no H word is the
-      // missing_length_offset fault (F09).
-      if (message.find("G43 without an H word") != std::string::npos) return "missing_length_offset";
-      return "cannot_verify";
+    case K::kToolLengthNoH: return "missing_length_offset";        // G43 with no H word (F09)
+    case K::kCutterCompInterference: return "comp_interference";  // comp gouge alarm (F11)
+    case K::kCannotVerify: return "cannot_verify";
     case K::kNeedsMachineSetting:
     case K::kNotEnabled:
     case K::kUnknownPosition: return "cannot_verify";

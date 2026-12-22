@@ -237,8 +237,10 @@ CAM_TEST(HsimFaultSet, InterpreterRefusalsMapByKind) {
   CAM_EXPECT(interpRefusalKind(K::kNotEnabled, "line 3: G53 machine-coordinate move") == "cannot_verify");
   CAM_EXPECT(interpRefusalKind(K::kNeedsMachineSetting, "") == "cannot_verify");
   CAM_EXPECT(interpRefusalKind(K::kUnknownPosition, "") == "cannot_verify");
+  CAM_EXPECT(interpRefusalKind(K::kToolLengthNoH, "") == "missing_length_offset");
+  CAM_EXPECT(interpRefusalKind(K::kCutterCompInterference, "") == "comp_interference");
   CAM_EXPECT(interpRefusalKind(K::kCannotVerify, "line 13: G43 without an H word (cannot verify)") ==
-             "missing_length_offset");
+             "cannot_verify");  // the text is never read
   CAM_EXPECT(interpRefusalKind(K::kCannotVerify, "line 2: G04 with axis words") == "cannot_verify");
   CAM_EXPECT(interpRefusalKind(K::kControlAlarm, "") == "program_error");
   CAM_EXPECT(interpRefusalKind(K::kUnsupportedCode, "") == "program_error");

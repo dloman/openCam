@@ -63,7 +63,7 @@
       "program": "faults/f09_g43_without_h.nc", "job": "fixtures/hsim/jobs/vise_basic.job.json",
       "expect": {"kind": "missing_length_offset", "line": 13, "lineText": "G43 Z25."},
       "detectedBy": "V6", "needs": ["V6.length_comp"],
-      "notes": "The interpreter refuses G43 without an H word on its line (RefusalKind kCannotVerify); the runner reports that refusal as missing_length_offset (interpRefusalKind in fault_set.h, the one message match left until V6 gives it its own RefusalKind). What the control itself does with G43 and no H (alarm, H0, or the last H) is still to be confirmed on the shop's control."
+      "notes": "The interpreter refuses G43 without an H word on its line (RefusalKind kToolLengthNoH since 3cbfdc1); the runner reports it as missing_length_offset (interpRefusalKind in fault_set.h). What the control itself does with G43 and no H (alarm, H0, or the last H) is still to be confirmed on the shop's control."
     },
     {
       "id": "F10", "fault": "wrong_d_on_comp", "title": "Wrong D on cutter compensation",
