@@ -50,8 +50,8 @@ async function main() {
   const testMachine = read("fixtures/hsim/machines/test_vmc.machine.json");
   const shopMachine = read("fixtures/hsim/machines/shop_haas_vmc.machine.json");
   const viseJob = read("fixtures/hsim/jobs/vise_basic.job.json");
-  const runRaw = (program, { machine = testMachine, job = viseJob, subprograms = [] } = {}) =>
-    callHsimRun(mod, machine, job, program, subprograms);
+  const runRaw = (program, { machine = testMachine, job = viseJob, subprograms = [], blockDeleteShown } = {}) =>
+    callHsimRun(mod, machine, job, program, subprograms, { blockDeleteShown });
   // As app.js does: header check, then decode (throws on a bad blob).
   const run = (program, opts) => {
     const { json, data } = runRaw(program, opts);
@@ -282,11 +282,11 @@ async function main() {
 
   // ---- Revision 1: cycle time, retime, setup panel, notes, progress, units ----
 
-  test("api revision 3 and the V8 cycle time drive the playback clock", () => {
-    assert.equal(mod._hsim_api_revision(), 3);
+  test("api revision 4 and the V8 cycle time drive the playback clock", () => {
+    assert.equal(mod._hsim_api_revision(), 4);
     const r = run(contour);
     const h = r.header;
-    assert.equal(h.apiRevision, 3);
+    assert.equal(h.apiRevision, 4);
     assert.equal(h.cycleTime.available, true);
     assert.equal(h.timing.v8, true);
     const b = h.cycleTime.breakdown;
@@ -605,7 +605,7 @@ async function main() {
     assert.equal(md.controller_profile.g28_cancels_length_offset, true);
     assert.equal(md.links[2].joint.min, -1016);   // untouched value kept exactly
     const v = callHsimValidate(mod, mb.text, jb.text);
-    assert.equal(v.apiRevision, 3);
+    assert.equal(v.apiRevision, 4);
     assert.deepEqual(v.machine, { ok: true });
     assert.deepEqual(v.job, { ok: true });
     const s = v.setup;
@@ -708,6 +708,68 @@ async function main() {
     for (const p of [...JSON.parse(shopMachine).placeholders, ...JSON.parse(shopJob).placeholders]) {
       assert.ok(text.includes(p.note), p.field);
     }
+  });
+
+  // ---- Revision 4: block delete "either" (the operator may run the switch on or off) ----
+
+  const eitherMachine = edit(testMachine, '"block_delete": true', '"block_delete": "either"');
+  // Dangerous only with the switch OFF: a block-deleted rapid into the stock (line 6).
+  const slashPlunge = "%\nO11\nT1 M06\nG00 G90 G54 X50. Y30. S5000 M03\nG43 H01 Z5.\n/ G00 Z-3.\nG00 Z25.\nM30\n%\n";
+
+  test("block delete either: both positions are checked; the issue says OFF; the playback shows one run", () => {
+    assert.equal(run(slashPlunge).header.status, "verified");   // fixed switch ON: the line is skipped
+    const r = run(slashPlunge, { machine: eitherMachine });
+    const h = r.header;
+    assert.equal(h.status, "issues found");
+    assert.equal(h.blockDelete.setting, "either");
+    assert.equal(h.blockDelete.shown, "off");
+    assert.deepEqual(h.blockDelete.runs.map((x) => [x.position, x.status]), [["on", "verified"], ["off", "issues found"]]);
+    const hit = h.issues.find((i) => i.kind === "rapid_into_stock");
+    assert.ok(hit);
+    assert.equal(hit.line, 6);
+    assert.equal(hit.blockDelete, "off");
+    assert.ok(Number.isFinite(hit.time));   // placed: the OFF run is the one shown
+    assert.equal(h.motionCount, h.blockDelete.runs[1].motionCount);
+    assert.equal(arrayOf(r, "motion/t0", Float64Array).length, h.motionCount);
+    // Showing the ON run: same verdict and issue, now without a place; the choice does not carry
+    // over to the next run.
+    const on = run(slashPlunge, { machine: eitherMachine, blockDeleteShown: "on" }).header;
+    assert.equal(on.status, "issues found");
+    assert.equal(on.blockDelete.shown, "on");
+    const unplaced = on.issues.find((i) => i.kind === "rapid_into_stock");
+    assert.equal(unplaced.blockDelete, "off");
+    assert.equal(unplaced.time, null);
+    assert.equal(unplaced.position, null);
+    assert.equal(on.motionCount, on.blockDelete.runs[0].motionCount);
+    assert.equal(run(slashPlunge, { machine: eitherMachine }).header.blockDelete.shown, "off");
+    // Deterministic.
+    const a = runRaw(slashPlunge, { machine: eitherMachine });
+    const b = runRaw(slashPlunge, { machine: eitherMachine });
+    assert.equal(a.json, b.json);
+    assert.deepEqual(new Uint8Array(a.data), new Uint8Array(b.data));
+  });
+
+  test("block delete either: a program without '/' lines runs once", () => {
+    const h = run(contour, { machine: eitherMachine }).header;
+    assert.equal(h.status, "verified");
+    assert.deepEqual(h.blockDelete.runs.map((x) => x.position), ["both"]);
+    assert.ok(h.assumptions[0].includes("checked once"));
+  });
+
+  test("setup editor: block_delete offers true, false and either", () => {
+    const d = JSON.parse(testMachine);
+    d.placeholders.push({ field: "controller_profile.block_delete", note: "test: block delete switch" });
+    const ed = se.createEditor(JSON.stringify(d, null, 2), "machine");
+    assert.deepEqual(se.findLeaf(ed, "controller_profile.block_delete").options, ["true", "false", "either"]);
+    se.setLeafText(ed, "controller_profile.block_delete", "either");
+    se.setConfirmed(ed, "controller_profile.block_delete", true);
+    const built = se.buildFile(ed);
+    assert.deepEqual(built.errors, []);
+    const doc = JSON.parse(built.text);
+    assert.equal(doc.controller_profile.block_delete, "either");
+    assert.ok(!doc.placeholders.some((p) => p.field === "controller_profile.block_delete"));
+    const v = callHsimValidate(mod, built.text, viseJob);
+    assert.deepEqual(v.machine, { ok: true });
   });
 
   let failed = 0;

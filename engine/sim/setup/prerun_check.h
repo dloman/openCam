@@ -70,6 +70,8 @@ struct ProgramUsage {
   std::vector<WordUse> diameterOffsets;  // every non-zero D word
   std::vector<WorkOffsetUse> workOffsets;
   std::vector<ScanProblem> problems;     // lines the scan could not read: "cannot verify"
+  std::vector<WordUse> blockDeleteLines; // every block-delete line ('/' first after comments are
+                                         // removed), whichever way the switch is; value 0
 };
 
 // Token-level scan of NC text for T, H, D and work offset words, tokenized as the interpreter
@@ -82,6 +84,24 @@ struct ProgramUsage {
 // G154 P1-P20. G10 is not a problem: the machine model applies offset changes (machine_sim.h).
 ProgramUsage scanProgramUsage(std::string_view text, const std::string& program, bool blockDelete);
 void mergeUsage(ProgramUsage& into, const ProgramUsage& more);
+
+// --- Block delete positions -----------------------------------------------------------------
+
+// One check of a program with the block delete switch in one position. kBoth: one run that stands
+// for both positions, because the program texts have no block-delete line (the switch is ON in it;
+// both positions run the same blocks).
+enum class BlockDeleteRun { kOn, kOff, kBoth };
+
+// The runs a program needs. A fixed switch (block_delete true / false): that position only.
+// "either": {kOn, kOff} (always in this order) when `usage` (a scan of EVERY text that will run,
+// main and subprograms) lists a block-delete line, else {kBoth}. "verified" needs every run to
+// verify.
+std::vector<BlockDeleteRun> blockDeleteRuns(const ControllerProfile& profile, const ProgramUsage& usage);
+
+// The setup for one run: profile.blockDelete = the run's position, blockDeleteEither cleared.
+Setup withBlockDelete(const Setup& setup, BlockDeleteRun run);
+
+const char* blockDeleteRunName(BlockDeleteRun run);  // "on" | "off" | "both"
 
 // --- Pre-run check --------------------------------------------------------------------------
 
@@ -139,7 +159,9 @@ struct SimulationInputs {
 
 // Builds what the interpreter and the machine model need. `subprogramTexts` must hold exactly
 // the job's subprograms (O number -> text). Errors: kNotFound / kInvalidArgument when
-// subprogram texts are missing or not listed in the job.
+// subprogram texts are missing or not listed in the job; kInvalidArgument when the profile's
+// block_delete is "either" (blockDeleteEither: choose the position of each run with
+// withBlockDelete first, see blockDeleteRuns).
 //
 // Profile -> InterpOptions: power_up_units -> controlInInch, g83/g73 values, arc tolerance,
 // block delete, nesting, D measure, comp start-up (Fanuc style only), non-plane blocks,

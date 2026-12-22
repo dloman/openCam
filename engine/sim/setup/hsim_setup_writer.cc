@@ -215,7 +215,7 @@ std::string writeMachineFile(const MachineFile& f) {
   o += "    \"g83_clearance\": " + number(p.g83Clearance) + ",\n";
   o += "    \"g83_retract_above_r\": " + number(p.g83RetractAboveR) + ",\n";
   o += "    \"arc_radius_tolerance\": " + number(p.arcRadiusTolerance) + ",\n";
-  o += "    \"block_delete\": " + boolean(p.blockDelete) + ",\n";
+  o += "    \"block_delete\": " + (p.blockDeleteEither ? std::string("\"either\"") : boolean(p.blockDelete)) + ",\n";
   o += "    \"max_subprogram_nesting\": " + std::to_string(p.maxSubprogramNesting) + ",\n";
   o += "    \"comp_max_non_plane_blocks\": " + std::to_string(p.compMaxNonPlaneBlocks) + ",\n";
   o += "    \"dwell_p_without_decimal\": " + quoted(dwellName(p.dwellPWithoutDecimal)) + ",\n";

@@ -26,7 +26,10 @@ struct Word {
 bool isInteger(double v) { return std::fabs(v - std::round(v)) < 1e-9 && std::fabs(v) < 1e9; }
 
 // Words of one line, comments removed. nullopt and `reason` set when the line cannot be read.
-std::optional<std::vector<Word>> words(std::string_view raw, bool blockDelete, std::string& reason) {
+// `slash` (when not null) is set when the line is a block-delete line ('/' first), whatever the
+// switch.
+std::optional<std::vector<Word>> words(std::string_view raw, bool blockDelete, std::string& reason,
+                                       bool* slash = nullptr) {
   std::string s;
   int paren = 0;
   for (char c : raw) {
@@ -46,6 +49,7 @@ std::optional<std::vector<Word>> words(std::string_view raw, bool blockDelete, s
   std::vector<Word> out;
   if (i < s.size() && s[i] == '%') return out;
   if (i < s.size() && s[i] == '/') {
+    if (slash) *slash = true;
     if (blockDelete) return out;
     ++i;
   }
@@ -123,7 +127,9 @@ ProgramUsage scanProgramUsage(std::string_view text, const std::string& program,
     if (end == text.size() && raw.empty()) break;
 
     std::string reason;
-    auto ws = words(raw, blockDelete, reason);
+    bool slash = false;
+    auto ws = words(raw, blockDelete, reason, &slash);
+    if (slash) u.blockDeleteLines.push_back({program, line, 0});
     if (!ws) {
       u.problems.push_back({program, line, reason});
       continue;
@@ -199,6 +205,29 @@ void mergeUsage(ProgramUsage& into, const ProgramUsage& more) {
   into.diameterOffsets.insert(into.diameterOffsets.end(), more.diameterOffsets.begin(), more.diameterOffsets.end());
   into.workOffsets.insert(into.workOffsets.end(), more.workOffsets.begin(), more.workOffsets.end());
   into.problems.insert(into.problems.end(), more.problems.begin(), more.problems.end());
+  into.blockDeleteLines.insert(into.blockDeleteLines.end(), more.blockDeleteLines.begin(), more.blockDeleteLines.end());
+}
+
+std::vector<BlockDeleteRun> blockDeleteRuns(const ControllerProfile& profile, const ProgramUsage& usage) {
+  if (!profile.blockDeleteEither) return {profile.blockDelete ? BlockDeleteRun::kOn : BlockDeleteRun::kOff};
+  if (usage.blockDeleteLines.empty()) return {BlockDeleteRun::kBoth};
+  return {BlockDeleteRun::kOn, BlockDeleteRun::kOff};
+}
+
+Setup withBlockDelete(const Setup& setup, BlockDeleteRun run) {
+  Setup s = setup;
+  s.machine.profile.blockDelete = run != BlockDeleteRun::kOff;
+  s.machine.profile.blockDeleteEither = false;
+  return s;
+}
+
+const char* blockDeleteRunName(BlockDeleteRun run) {
+  switch (run) {
+    case BlockDeleteRun::kOn: return "on";
+    case BlockDeleteRun::kOff: return "off";
+    case BlockDeleteRun::kBoth: return "both";
+  }
+  return "?";
 }
 
 const char* issueKindName(IssueKind kind) {
@@ -468,6 +497,11 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
 
 Result<SimulationInputs> buildSimulationInputs(const Setup& setup, const std::map<int, std::string>& subprogramTexts) {
   const ControllerProfile& p = setup.machine.profile;
+  // Fail closed: "either" is two runs, never one. The caller picks each position (withBlockDelete).
+  if (p.blockDeleteEither)
+    return makeError(ErrorCode::kInvalidArgument,
+                     "block_delete is \"either\": the program must be checked with the switch on and off "
+                     "(choose a position per run with withBlockDelete)");
   SimulationInputs in;
   InterpOptions& o = in.options;
   // Every value in the setup files is in mm; on an inch control (Setting 9) the program starts in

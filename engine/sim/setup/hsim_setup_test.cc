@@ -126,6 +126,7 @@ void expectSameMachine(const MachineFile& a, const MachineFile& b) {
              p.compStartup == q.compStartup && p.compStyle == q.compStyle && p.g73Retract == q.g73Retract &&
              p.g83Clearance == q.g83Clearance && p.g83RetractAboveR == q.g83RetractAboveR &&
              p.arcRadiusTolerance == q.arcRadiusTolerance && p.blockDelete == q.blockDelete &&
+             p.blockDeleteEither == q.blockDeleteEither &&
              p.maxSubprogramNesting == q.maxSubprogramNesting && p.compMaxNonPlaneBlocks == q.compMaxNonPlaneBlocks &&
              p.dwellPWithoutDecimal == q.dwellPWithoutDecimal && p.skipSameToolChange == q.skipSameToolChange);
   CAM_EXPECT(p.g76G77Shift == q.g76G77Shift && p.coordinateSystem == q.coordinateSystem &&
@@ -268,6 +269,10 @@ CAM_TEST(HsimSetup, ShopMachinePlaceholdersAndControlSettings) {
   for (const auto& ph : f.placeholders) CAM_EXPECT(ph.field != "shop_rules.positioning_feed");
   // Settings not seen yet stay unset, not guessed.
   CAM_EXPECT(f.profile.dwellPWithoutDecimal == DwellPWithoutDecimal::kUnset);
+  // Block delete: the machinist runs the switch either way (founder, 2026-12-22): both positions
+  // are checked, and the value is no longer a placeholder.
+  CAM_EXPECT(f.profile.blockDeleteEither);
+  for (const auto& ph : f.placeholders) CAM_EXPECT(ph.field != "controller_profile.block_delete");
   // Every travel limit and every body dimension is marked.
   for (const char* field : {"links[1].joint.min", "links[1].joint.max", "links[2].joint.min", "links[2].joint.max",
                             "links[3].joint.min", "links[3].joint.max", "bodies[0].min", "bodies[0].max",
@@ -412,7 +417,9 @@ CAM_TEST(HsimSetupErrors, MachineFile) {
   EXPECT_MACHINE_ERROR(REPLACE(m, R"("max_subprogram_nesting": 4,)", R"("max_subprogram_nesting": 4.5,)"),
                        ErrorCode::kParse, "max_subprogram_nesting: expected an integer");
   EXPECT_MACHINE_ERROR(REPLACE(m, R"("block_delete": true,)", R"("block_delete": 1,)"), ErrorCode::kParse,
-                       "block_delete: expected true or false");
+                       "block_delete: expected true, false, or \"either\"");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("block_delete": true,)", R"("block_delete": "both",)"), ErrorCode::kParse,
+                       "block_delete: expected true, false, or \"either\"");
   EXPECT_MACHINE_ERROR(REPLACE(m, R"("kinematic_type": "three_axis")", R"("kinematic_type": "five_axis")"),
                        ErrorCode::kInvalidArgument, "kinematic_type: unknown value \"five_axis\"");
   EXPECT_MACHINE_ERROR(REPLACE(m, R"("d_offset_measure": "diameter")", R"("d_offset_measure": "Diameter")"),
@@ -1173,4 +1180,23 @@ CAM_TEST(HsimSetup, PositioningFeedKey) {
   EXPECT_MACHINE_ERROR(with("\"fast\""), ErrorCode::kParse,
                        "shop_rules.positioning_feed: expected a feed in mm/min or \"unset\"");
   EXPECT_MACHINE_ERROR(with("true"), ErrorCode::kParse, "shop_rules.positioning_feed: expected a feed");
+}
+
+// block_delete: true / false (a fixed switch) or "either" (the operator may run it on or off);
+// "either" is written back as "either".
+CAM_TEST(HsimSetup, BlockDeleteEither) {
+  const std::string m = testMachineText();
+  auto fixed = parseMachineFile(m);
+  CAM_ASSERT(fixed.ok());
+  CAM_EXPECT(fixed.value().profile.blockDelete && !fixed.value().profile.blockDeleteEither);
+  auto off = parseMachineFile(REPLACE(m, R"("block_delete": true,)", R"("block_delete": false,)"));
+  CAM_ASSERT(off.ok());
+  CAM_EXPECT(!off.value().profile.blockDelete && !off.value().profile.blockDeleteEither);
+  const std::string eitherText = REPLACE(m, R"("block_delete": true,)", R"("block_delete": "either",)");
+  auto either = parseMachineFile(eitherText);
+  CAM_ASSERT(either.ok());
+  CAM_EXPECT(either.value().profile.blockDeleteEither);
+  CAM_EXPECT(writeMachineFile(either.value()).find(R"("block_delete": "either",)") != std::string::npos);
+  CAM_EXPECT(writeMachineFile(fixed.value()).find(R"("block_delete": true,)") != std::string::npos);
+  machineRoundTrip(eitherText);
 }

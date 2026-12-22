@@ -48,6 +48,29 @@
  *     only (no program, no checks, no simulation), for the browser's setup editor: the reader's
  *     error (which names the field path) for each file, and the "setup" object when both read.
  *
+ * Revision 4 of version 3 (additive):
+ *   - block delete "either" (machine file controller_profile.block_delete, docs/formats/
+ *     hsim-setup.md): the operator may run the switch on or off, so the program is checked with
+ *     the switch ON and with it OFF when any text that runs has a block-delete line ("/"), and
+ *     once when none has (both positions run the same blocks). "status" is the worst of the runs:
+ *     "verified" only if every run verifies. Issues carry "blockDelete": "on" | "off" | "both"
+ *     (an issue of the second run equal to one of the first, by stage, kind, severity, program,
+ *     line and message, is listed once as "both"; input issues are "both"). A fixed switch
+ *     (true / false) is one run and its issues have no "blockDelete" member;
+ *   - "blockDelete": {setting: "on" | "off" | "either", blockDeleteLines: n, shown: position,
+ *     runs: [{position: "on" | "off" | "both", status, motionCount, simulatedMotions,
+ *     cycleSeconds (V8 estimate at 100 %, null when not available), shown}]}, runs in the order
+ *     ON, OFF;
+ *   - the playback, scene, blob, "cycleTime", "motionCount", "engineStatus", "stockChecks",
+ *     hsim_retime and the issue places ("time", "position", ...) are those of ONE run, the shown
+ *     one: the switch OFF run by default (every block of the file runs, so the playback holds
+ *     every line), the ON run after hsim_set_block_delete_shown(1). An issue found only in the
+ *     run not shown has "time", "position" and "positionWcs" null; its "motion" and "contact"
+ *     are that run's;
+ *   - "assumptions" start with hsim's block delete statement; V4's of a run not shown follow the
+ *     shown run's when they differ;
+ *   - hsim_set_block_delete_shown().
+ *
  * Contract
  *   - All strings are UTF-8, NUL-terminated.
  *   - hsim_run() never returns NULL. The returned JSON and the blob are owned by the library and
@@ -96,6 +119,7 @@
  *                                            // only; never affects "status"
  *        "program": "", "line": 6,           // line 0 = not tied to a line
  *        "message": "...",
+ *        "blockDelete": "on" | "off" | "both",   // rev. 4, block delete "either" only
  *        // V4 issues only:
  *        "motion": 12,                       // interpreted motion index, -1 for setup issues
  *        "bodies": ["holder", "fixed jaw"], "roles": ["holder", "fixture"], "distance": 0,
@@ -189,7 +213,7 @@ extern "C" {
 #endif
 
 #define HSIM_API_VERSION 3
-#define HSIM_API_REVISION 3
+#define HSIM_API_REVISION 4
 
 int32_t hsim_api_version(void);
 int32_t hsim_api_revision(void);
@@ -245,6 +269,14 @@ const char* hsim_validate_setup(const char* machine_json, const char* job_json);
  * as cancelled, "cannot verify"). */
 typedef void (*hsim_progress_fn)(int32_t stage, double fraction);
 void hsim_set_progress(hsim_progress_fn fn);
+
+/* Revision 4. Which block delete run the next hsim_run() shows (playback, scene, cycle time,
+ * issue places) when it checks both positions (block delete "either" and a program with "/"
+ * lines): 0 the switch OFF run (the default), anything else the switch ON run. Display only: the
+ * status and the issue list do not depend on it (only which run's details and places they carry).
+ * Ignored when hsim_run checks one position. Stays set until changed. With two runs the progress
+ * stages 1-5 are reported for each run in turn. */
+void hsim_set_block_delete_shown(int32_t on);
 
 #ifdef __cplusplus
 }

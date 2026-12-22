@@ -352,7 +352,10 @@ std::vector<Finding> machineFindings(const sim::machine::MachineSimResult& resul
   return out;
 }
 
-std::vector<Finding> runToday(std::string_view program, const su::Setup& setup) {
+namespace {
+
+// One switch position (the setup's profile.blockDelete; never "either").
+std::vector<Finding> runOnePosition(std::string_view program, const su::Setup& setup) {
   namespace sm = ::cam::sim::machine;
   std::vector<Finding> out;
   auto lineOf = [](const std::string& msg) {
@@ -416,6 +419,38 @@ std::vector<Finding> runToday(std::string_view program, const su::Setup& setup) 
                    std::string("machine simulation status ") + sm::runStatusName(sim.value().status) +
                        " without a blocking issue"});
   return finish();
+}
+
+}  // namespace
+
+std::vector<Finding> runToday(std::string_view program, const su::Setup& setup) {
+  if (!setup.machine.profile.blockDeleteEither) return runOnePosition(program, setup);
+  const std::vector<su::BlockDeleteRun> runs =
+      su::blockDeleteRuns(setup.machine.profile, su::scanProgramUsage(program, "", true));
+  std::vector<Finding> out;
+  std::vector<bool> matched;  // findings of the first run already matched by the second
+  for (std::size_t k = 0; k < runs.size(); ++k) {
+    const std::size_t firstRun = out.size();
+    for (Finding& f : runOnePosition(program, su::withBlockDelete(setup, runs[k]))) {
+      f.blockDelete = su::blockDeleteRunName(runs[k]);
+      bool dup = false;
+      for (std::size_t j = 0; k > 0 && j < matched.size() && !dup; ++j) {
+        Finding probe = out[j];
+        probe.blockDelete = f.blockDelete;
+        if (!matched[j] && probe == f) {
+          matched[j] = true;
+          out[j].blockDelete = "both";
+          dup = true;
+        }
+      }
+      if (!dup) out.push_back(std::move(f));
+    }
+    if (k == 0) matched.assign(out.size() - firstRun, false);
+  }
+  std::stable_sort(out.begin(), out.end(), [](const Finding& a, const Finding& b) {
+    return std::tie(a.line, a.kind) < std::tie(b.line, b.kind);
+  });
+  return out;
 }
 
 std::string interpRefusalKind(sim::RefusalKind kind, const std::string& message) {
@@ -507,7 +542,9 @@ std::string describe(const std::vector<Finding>& findings) {
       break;
     }
     if (i) s += "; ";
-    s += findings[i].kind + (findings[i].warning ? " [warning]" : "") + " at line " + std::to_string(findings[i].line) + " (" + findings[i].message + ")";
+    s += findings[i].kind + (findings[i].warning ? " [warning]" : "") +
+         (findings[i].blockDelete.empty() ? "" : " [block delete " + findings[i].blockDelete + "]") + " at line " +
+         std::to_string(findings[i].line) + " (" + findings[i].message + ")";
   }
   return s;
 }

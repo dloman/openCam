@@ -99,6 +99,7 @@ const state = {
   runStart: 0,
   runTimer: 0,
   lastProgress: null,
+  blockDeleteShown: "off", // block delete run shown when both are checked ("either"): "on" | "off"
 };
 
 const programView = createProgramView($("program"), { onLineClick: (line) => jumpToLine(line) });
@@ -347,6 +348,7 @@ function run() {
     job: state.job.text,
     program: state.program.text,
     subprograms: state.subprograms.map((f) => ({ name: f.name, text: f.text })),
+    blockDeleteShown: state.blockDeleteShown,
   });
 }
 
@@ -460,6 +462,9 @@ function setBanner(cls, title, detail) {
 function programIndexOf(name) {
   return header().programs.indexOf(name || "");
 }
+
+// Block delete "either" (revision 4): the switch position(s) an issue occurs in.
+const kBlockDeleteLabel = { on: "block delete ON only", off: "block delete OFF only", both: "block delete ON and OFF" };
 
 function issueWhere(i) {
   if (i.line > 0) return (i.program ? i.program + " " : "") + "line " + i.line;
@@ -648,6 +653,12 @@ function showCycleTime(h) {
       box.append(el("ul", {}, ...stubs.map((x) => el("li", { class: "stub" }, `estimate uses placeholder ${x.field} = ${x.value} ${x.unit}`, x.note ? ` · ${x.note}` : ""))));
     }
   }
+  const runs = (h.blockDelete && h.blockDelete.runs) || [];
+  if (runs.length > 1) {
+    const text = runs.map((r) => `block delete ${r.position.toUpperCase()}: ${Number.isFinite(r.cycleSeconds) ? durationText(r.cycleSeconds) : "not available"}`).join(" · ");
+    const same = runs.every((r) => r.cycleSeconds === runs[0].cycleSeconds);
+    box.append(el("div", {}, `${same ? "Same in both switch positions" : "Both switch positions"} (at 100 %): ${text}. This panel and the playback: block delete ${h.blockDelete.shown.toUpperCase()}.`));
+  }
   if ((c.notes || []).length) {
     box.append(el("h4", {}, "Notes"));
     box.append(el("ul", {}, ...c.notes.map((n) => el("li", {}, n))));
@@ -682,6 +693,7 @@ async function showResult(result) {
   $("display-notes-box").hidden = !(h.displayNotes || []).length;
 
   showIssues(h);
+  showBlockDeleteView(h);
   updateProgramSelect(h.programs || [""]);
   showProgramText(0);
 
@@ -712,6 +724,19 @@ async function showResult(result) {
   // Overrides other than 100 % apply to the new run too.
   if ($("rapid-override").value !== "100" || $("feed-override").value !== "100") requestRetime();
 }
+
+// Block delete "either" with "/" lines: both positions were checked; the playback shows one. The
+// toggle runs the check again showing the other (same status and issues; display only).
+function showBlockDeleteView(h) {
+  const bd = h.blockDelete;
+  const both = !!(bd && bd.runs && bd.runs.length > 1);
+  $("block-delete-view-box").hidden = !both;
+  if (both) $("block-delete-view").value = bd.shown;
+}
+$("block-delete-view").addEventListener("change", (e) => {
+  state.blockDeleteShown = e.target.value === "on" ? "on" : "off";
+  run();
+});
 
 // Path, timeline and playback clock of a (possibly re-timed) result.
 function loadPlayback(result) {
@@ -745,7 +770,8 @@ function showIssues(h) {
         textEl(
           "div",
           "issue-head",
-          `${kSeverityLabel[sev]} · ${kKindLabel[i.kind] || i.kind} · ${issueWhere(i)} · ${kStageLabel[i.stage] || i.stage || ""}`,
+          `${kSeverityLabel[sev]} · ${kKindLabel[i.kind] || i.kind} · ${issueWhere(i)} · ${kStageLabel[i.stage] || i.stage || ""}` +
+            (kBlockDeleteLabel[i.blockDelete] ? ` · ${kBlockDeleteLabel[i.blockDelete]}` : ""),
         ),
         textEl("div", "", i.message),
       );
@@ -760,6 +786,9 @@ function showIssues(h) {
       if (i.tool) facts.push(`T${i.tool}` + (i.lengthOffset >= 0 ? ` H${i.lengthOffset}=${len(i.lengthOffsetValue)}` : " no H"));
       if (i.kind === "near_miss" && Number.isFinite(i.distance)) facts.push(`clearance ${lenU(i.distance)}`);
       if (Number.isFinite(i.value) && i.axis) facts.push(`${i.axis} ${len(i.value)} (limit ${len(i.limit)})`);
+      const bd = h.blockDelete;
+      if (bd && (i.blockDelete === "on" || i.blockDelete === "off") && i.blockDelete !== bd.shown)
+        facts.push(`not in the playback shown (block delete ${bd.shown.toUpperCase()}): switch the playback to block delete ${i.blockDelete.toUpperCase()} to see it`);
       if (facts.length) li.append(textEl("div", "issue-offset", facts.join(" · ")));
       li.addEventListener("click", () => selectIssue(k));
       return li;

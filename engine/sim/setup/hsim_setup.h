@@ -117,6 +117,11 @@ struct ControllerProfile {
   double g83RetractAboveR = 0.0;             // mm, >= 0 (Setting 52)
   double arcRadiusTolerance = 0.0;           // mm, > 0
   bool blockDelete = true;                   // block delete switch as set for the run
+  // Machine file "block_delete": "either": the operator runs the switch on or off, so a program is
+  // checked in both positions (blockDelete is then not a setting). Such a profile is not a run:
+  // buildSimulationInputs refuses it until withBlockDelete() has chosen a position (fail closed:
+  // a caller that does not know about "either" cannot check one position only).
+  bool blockDeleteEither = false;
   int maxSubprogramNesting = 0;              // 1..20
   int compMaxNonPlaneBlocks = 0;             // 0..10
   DwellPWithoutDecimal dwellPWithoutDecimal = DwellPWithoutDecimal::kUnset;

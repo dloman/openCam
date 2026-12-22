@@ -11,6 +11,8 @@
 //     with identical findings.
 //   - Programs with codes hsim does not model are refused on the line of that code.
 //   - On the machine file without the G53 key the first G53 Z with G43 active is refused.
+//   - With block delete "either" both positions are checked in one runToday; a finding names the
+//     position it occurs in.
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -206,4 +208,85 @@ CAM_TEST(FusionPostPrograms, PositioningFeedLinkThroughStockIsFound) {
   const auto c = runToday(cut, setup.value());
   std::printf("  f36 link at F60.: %s\n", c.empty() ? "verified, no findings" : describe(c).c_str());
   CAM_EXPECT(!hasBlocking(c));
+}
+
+namespace {
+
+// The program with the one occurrence of `from` replaced (empty if not exactly one).
+std::string replaced(std::string text, const std::string& from, const std::string& to) {
+  const auto at = text.find(from);
+  if (at == std::string::npos || text.find(from, at + 1) != std::string::npos) return "";
+  return text.replace(at, from.size(), to);
+}
+
+bool blockingIn(const std::vector<Finding>& f, const std::string& position) {
+  for (const Finding& x : f)
+    if (!x.warning && (x.blockDelete == position || x.blockDelete == "both")) return true;
+  return false;
+}
+
+}  // namespace
+
+// block_delete "either" (the shop's answer: the machinist runs the switch on and off): the clean
+// programs (each has the block-deleted tool check) verify in both positions; a "/" line that is
+// dangerous only with the switch OFF, or a needed retract behind "/" (dangerous only with it ON),
+// is found in that position only; a program without "/" lines runs once ("both").
+CAM_TEST(FusionPostPrograms, BlockDeleteEitherChecksBothPositions) {
+  auto setup = loadSetup(&readWorkspaceFile, kMachine, kJob);
+  CAM_ASSERT(setup.ok());
+  sim::setup::Setup either = setup.value();
+  either.machine.profile.blockDeleteEither = true;
+  for (const char* name : {"fusion_01_pocket_drill_tap.nc", "fusion_02_face_bore_peck_tap.nc",
+                           "fusion_03_g28_retract_g0_rapids.nc"}) {
+    const std::string text = program(name);
+    const std::vector<Finding> f = runToday(text, either);
+    std::printf("  %s block delete either: %s\n", name, f.empty() ? "verified, no findings" : describe(f).c_str());
+    if (hasBlocking(f)) fail(std::string(name) + " (block delete either): " + describe(f));
+    for (const Finding& x : f)
+      if (x.blockDelete.empty()) fail(std::string(name) + ": finding without a block delete position");
+    if (runToday(text, either) != f) fail(std::string(name) + ": findings differ between two runs");
+  }
+
+  const std::string base = program("fusion_01_pocket_drill_tap.nc");
+  // OFF only: a block-deleted rapid down into the stock over the pocket.
+  const std::string plunge = replaced(base, "N195 G0 Z0.2\n", "N195 G0 Z0.2\n/ N196 G0 Z-0.2\n");
+  CAM_ASSERT(!plunge.empty());
+  const int plungeLine = lineOf(plunge, "N196 G0 Z-0.2");
+  const auto p = runToday(plunge, either);
+  std::printf("  plunge behind '/': %s\n", describe(p).c_str());
+  CAM_EXPECT(hasBlocking(p) && blockingIn(p, "off") && !blockingIn(p, "on"));
+  bool onLine = false;
+  for (const Finding& x : p) onLine = onLine || (!x.warning && x.line == plungeLine && x.blockDelete == "off");
+  if (!onLine) fail("expected a blocking finding with block delete off on line " + std::to_string(plungeLine) + ": " + describe(p));
+  auto fixedOn = setup.value();
+  fixedOn.machine.profile.blockDelete = true;
+  CAM_EXPECT(!hasBlocking(runToday(plunge, fixedOn)));  // one position (ON) would miss it
+
+  // ON only: the retract after the pocket is block-deleted; the next positioning move (G1 F300.,
+  // checked as a rapid) then runs through the stock at the pocket depth.
+  const std::string skipped =
+      replaced(base, "N305 G0 Z0.6\nN310 M5\n", "/ N305 G0 Z0.6\nN307 G1 X0.5 Y0.5 F300.\nN310 M5\n");
+  CAM_ASSERT(!skipped.empty());
+  const int linkLine = lineOf(skipped, "N307 G1 X0.5 Y0.5 F300.");
+  const auto s = runToday(skipped, either);
+  std::printf("  retract behind '/': %s\n", describe(s).c_str());
+  CAM_EXPECT(hasBlocking(s) && blockingIn(s, "on") && !blockingIn(s, "off"));
+  bool linkFound = false;
+  for (const Finding& x : s) linkFound = linkFound || (!x.warning && x.line == linkLine && x.blockDelete == "on");
+  if (!linkFound) fail("expected a blocking finding with block delete on on line " + std::to_string(linkLine) + ": " + describe(s));
+
+  // No "/" line: one run, every finding "both".
+  std::string noSlash;
+  for (std::size_t start = 0; start < base.size();) {
+    std::size_t end = base.find('\n', start);
+    if (end == std::string::npos) end = base.size();
+    const std::string l = base.substr(start, end - start);
+    if (l.rfind("/", 0) != 0) noSlash += l + "\n";
+    start = end + 1;
+  }
+  const std::string bad = replaced(noSlash, "N195 G0 Z0.2\n", "N195 G0 Z-0.2\n");
+  CAM_ASSERT(!bad.empty());
+  const auto b = runToday(bad, either);
+  CAM_EXPECT(hasBlocking(b));
+  for (const Finding& x : b) CAM_EXPECT(x.blockDelete == "both");
 }

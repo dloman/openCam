@@ -80,7 +80,10 @@ machine and job). Hand-written
 programs in the style of the shop's Fusion 360 post (`fixtures/hsim/fusion/`,
 `docs/hsim/fusion-sbhx-post.md`) run through `runToday` on
 `fixtures/hsim/fusion/test_vmc_inch_g53.machine.json` with `vise_fusion.job.json`: three clean
-programs verify with block delete on and off (twice, identical findings), the tool check at the
+programs verify with block delete on and off (twice, identical findings) and with block delete
+`"either"` (both positions in one `runToday`, every finding tagged with its position: a `/` plunge
+into the stock is found with the switch off only, a needed retract behind `/` with it on only, a
+program without `/` lines runs once as "both"), the tool check at the
 start runs only with block delete off, a fault program is found on its line, six programs with
 codes hsim does not model are refused on their line, and on `machines/test_vmc_inch.machine.json`
 (no `g53_ignores_length_offset`) the first G53 retract with G43 active is `cannot_verify`.

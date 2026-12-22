@@ -170,7 +170,7 @@ allows it; the interpreter then refuses the codes that depend on them ("cannot v
 | `g83_clearance` | > 0, <= 50 | G83 rapid back down to this distance above the last depth; `peckClearance` |
 | `g83_retract_above_r` | >= 0, <= 50 | Setting 52: each G83 chip-clearing retract goes this far above R; `peckRetractAboveR` |
 | `arc_radius_tolerance` | > 0, <= 1 | arc end-point mismatch allowed before the alarm; `arcRadiusTolerance` |
-| `block_delete` | bool | block delete switch as the shop runs; `blockDelete` |
+| `block_delete` | `true`, `false`, or `"either"` | The block delete switch as the shop runs it. `true` / `false`: a fixed switch (ON: lines starting with `/` are skipped), `blockDelete`; the program is checked in that position only. `"either"`: the operator runs it on some jobs and off on others (the shop's answer, 2026-12-22), `blockDeleteEither`: the web app and the test runners check the program **twice**, with the switch ON and with it OFF, when any text that runs (main program or a listed subprogram) has a block-delete line, and once when none has (both positions then run the same blocks, said in the assumptions). "verified" needs both runs to verify; every issue says the position it occurs in (`blockDelete` in the result, docs below). `buildSimulationInputs` refuses an `"either"` profile (it is two runs, not one): the caller picks each position with `withBlockDelete` (`prerun_check.h`, `blockDeleteRuns`). A block-delete line is one whose first character after comments are removed is `/`; a `/` later in a line is refused by the interpreter. `"either"` was added within version 3 (as `g53_ignores_length_offset` and `positioning_feed` were): a reader from before refuses it (fail closed), and `true` / `false` keep their meaning |
 | `max_subprogram_nesting` | integer 1..20 | M97/M98 nesting limit; `maxSubprogramNesting` |
 | `comp_max_non_plane_blocks` | integer 0..10 | blocks without XY motion allowed in comp; `compMaxNonPlaneBlocks` |
 | `dwell_p_without_decimal` | `unset`, `milliseconds`, `seconds` | how G04/G82 P without a decimal point is read (Setting 77 territory): `InterpOptions::dwellPUnits` (`milliseconds`: P with a decimal point is seconds, without one milliseconds; `seconds`: always seconds). Recorded on the dwell events only; it never changes the path |
@@ -398,13 +398,35 @@ cycle in the same block). It is unknown at the start of each text and after M30,
 ## Simulation inputs (`buildSimulationInputs`)
 
 Builds `InterpOptions` from the controller profile (peck clearance, chip-break retract, arc
-tolerance, block delete, nesting limit, D measure, comp start-up, non-plane block limit, dwell P
+tolerance, block delete (a fixed position; `"either"` is refused, see `block_delete`), nesting limit, D measure, comp start-up, non-plane block limit, dwell P
 units, Setting 27 `boringShift`, Setting 33 `coordinateSystem`, `g154SelectsWorkOffset`,
 `optionalStop`), the D table (geometry + wear per register), and the subprogram texts the caller
 loaded (exactly those listed in the job), plus the tool assembly for every T number. On an inch
 control it sets `controlInInch`; values stay in mm. `allowMachineCoordinateMoves` (G53) and
 `allowOffsetChanges` (G10, G52, G92) are always true: the machine model (V4,
 `engine/sim/machine/machine_sim.h`) places G53 moves and applies every offset change.
+
+## Block delete `"either"`: two runs
+
+With `block_delete: "either"` the product pipeline (`app/core_api/web/hsim_api.cc`, and
+`runToday` in `tests/hsim`) first scans every text that will run for block-delete lines
+(`ProgramUsage::blockDeleteLines`). `blockDeleteRuns` then gives the runs: `{on, off}` (always in
+this order) when there is one, `{both}` when there is none. Each run is the whole pipeline (pre-run
+checks, interpreter, cycle time, V4) on `withBlockDelete(setup, run)`. The result (C API revision
+4, `hsim_api.h`):
+
+- `status` is the worst of the runs: "verified" only when both runs verify;
+- every issue has `blockDelete`: `"on"` or `"off"` when found in that run only, `"both"` when the
+  same issue (stage, kind, severity, program, line, message) is found in both runs, or for the
+  one run of a program without `/` lines; input issues are `"both"`;
+- `blockDelete.runs` lists each run with its status, motion counts and cycle time;
+- the playback, scene, stock, `cycleTime` and issue places are those of one run, the switch OFF
+  run by default (every block of the file runs, so every line is in the playback); the app's
+  "Block delete" control shows the ON run instead (`hsim_set_block_delete_shown`). An issue found
+  only in the other run is listed without a place.
+
+A fixed switch (`true` / `false`) is one run, as before, and its issues carry no `blockDelete`.
+Checking twice doubles the time only for programs with `/` lines.
 
 ## Template for the shop
 
