@@ -33,6 +33,10 @@ Result<MachineSimResult> runText(const setup::Setup& setup, const std::string& p
 const Issue* findIssue(const MachineSimResult& r, IssueKind kind, int line);
 std::string describe(const MachineSimResult& r);
 
+// Benchmark program (machine_benchmark, machine_result_dump): T1 facing passes over the
+// vise_basic stock, feeds cutting the stock, with a retract and rapid every 50 moves.
+std::string syntheticProgram(long long motions);
+
 // Program text from lines: "%", then each line, then "%"; line numbers start at 1 with "%".
 std::string program(const std::vector<std::string>& lines);
 

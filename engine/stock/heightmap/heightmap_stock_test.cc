@@ -180,6 +180,53 @@ CAM_TEST(HeightMapStock, Errors) {
   CAM_EXPECT(!s.materialAtZ(base.value(), -1).ok());              // not implemented yet
 }
 
+CAM_TEST(HeightMapStock, ReleaseAndGridView) {
+  HeightMapStock s(0.5);
+  auto base = s.createBox(Box3{{0, 0, -5}, {10, 10, 0}});
+  CAM_ASSERT(base.ok());
+  auto cut = s.remove(base.value(), line({2, 5, -1}, {8, 5, -1}), flat10());
+  CAM_ASSERT(cut.ok());
+  auto view = s.snapshotGrid(cut.value().snapshot);
+  CAM_ASSERT(view.ok());
+  CAM_EXPECT(view.value()->nx == 20 && view.value()->ny == 20);
+  for (int j = 0; j < 20; ++j)
+    for (int i = 0; i < 20; ++i)
+      CAM_EXPECT(view.value()->at(i, j) == top(s, cut.value().snapshot, view.value()->center(i, j)));
+  CAM_EXPECT(s.release(base.value()).ok());
+  CAM_EXPECT(!s.topAt(base.value(), {5, 5}).ok());             // gone
+  CAM_EXPECT(!s.release(base.value()).ok());                   // twice: kNotFound
+  CAM_EXPECT(top(s, cut.value().snapshot, {5, 5}) == -1.0);    // the other snapshot is intact
+  CAM_EXPECT(s.remove(cut.value().snapshot, line({5, 1, -2}, {5, 9, -2}), flat10()).ok());
+}
+
+// Segments above the stock top skip the cell walk (holder cylinder and cutter); at and just
+// below the top the walk still runs and reports.
+CAM_TEST(HeightMapStock, SegmentsAboveTheTopChangeNothing) {
+  HeightMapStock s(0.5);
+  auto base = s.createBox(Box3{{0, 0, -5}, {40, 40, 0}});
+  CAM_ASSERT(base.ok());
+  ToolAssembly t = flat10();
+  t.stickOut = 20;
+  t.holder.profile = {{15, 0}, {15, 30}};
+  // Tip at Z-20 + stickOut 20: the holder bottom sits exactly on the top. No holder issue.
+  auto atTop = s.remove(base.value(), line({20, 5, -20}, {20, 35, -20}), t);
+  CAM_ASSERT(atTop.ok());
+  bool holder = false;
+  for (const auto& is : atTop.value().issues) holder = holder || is.kind == StockIssue::Kind::kHolderCollision;
+  CAM_EXPECT(!holder);
+  // 1 um lower: the holder enters the material and is reported.
+  auto below = s.remove(base.value(), line({20, 5, -20.001}, {20, 35, -20.001}), t);
+  CAM_ASSERT(below.ok());
+  holder = false;
+  for (const auto& is : below.value().issues) holder = holder || is.kind == StockIssue::Kind::kHolderCollision;
+  CAM_EXPECT(holder);
+  // A rapid with the tip exactly on the top removes nothing and reports nothing.
+  auto rapid = s.remove(base.value(), line({0, 0, 0}, {40, 40, 0}, MoveType::kRapid), t);
+  CAM_ASSERT(rapid.ok());
+  CAM_EXPECT(rapid.value().issues.empty());
+  CAM_EXPECT(top(s, rapid.value().snapshot, {20, 20}) == 0.0);
+}
+
 int main(int argc, char** argv) {
   conformance::registerStockModelSuite("heightmap", [] { return std::make_unique<HeightMapStock>(0.5); });
   return testing::runAllTests(argc, argv);

@@ -22,6 +22,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "engine/types/result.h"
@@ -32,7 +33,7 @@ struct BlockWords {
   int line = 0;                      // 1-based line in its program
   std::vector<double> g;             // G codes as written (43, 91, 28, ...)
   std::vector<double> m;
-  std::map<char, double> words;      // other letters
+  std::vector<std::pair<char, double>> words;   // other letters, in line order (each once)
   bool hasG(double code) const;
   bool hasM(int code) const;
   std::optional<double> get(char c) const;

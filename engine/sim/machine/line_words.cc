@@ -82,8 +82,8 @@ Result<std::optional<BlockWords>> parseBlockLine(std::string_view raw, int line,
     if (ch == 'G') b.g.push_back(v);
     else if (ch == 'M') b.m.push_back(v);
     else {
-      if (b.words.count(ch)) return located(program, line, std::string("word '") + ch + "' given twice");
-      b.words[ch] = v;
+      if (b.get(ch)) return located(program, line, std::string("word '") + ch + "' given twice");
+      b.words.push_back({ch, v});
     }
   }
   if (b.g.empty() && b.m.empty() && b.words.empty()) return std::optional<BlockWords>{};
@@ -97,9 +97,9 @@ bool BlockWords::hasM(int code) const {
   return std::any_of(m.begin(), m.end(), [code](double v) { return std::lround(v) == code; });
 }
 std::optional<double> BlockWords::get(char c) const {
-  auto it = words.find(c);
-  if (it == words.end()) return std::nullopt;
-  return it->second;
+  for (const auto& [letter, value] : words)
+    if (letter == c) return value;
+  return std::nullopt;
 }
 
 const BlockWords* ProgramLines::at(const std::string& program, int line) const {

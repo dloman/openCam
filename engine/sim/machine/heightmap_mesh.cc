@@ -312,13 +312,15 @@ Result<HeightGrid> readHeightGrid(const stock::HeightMapStock& stock, SnapshotId
       stock.topAt(snapshot, last + Vec2{0, cell}).ok() ||
       stock.topAt(snapshot, Vec2{box.min.x - 0.5 * cell, box.min.y + 0.5 * cell}).ok())
     return makeError(ErrorCode::kInternal, "stock mesh: height map cell layout is not the one this exporter reads");
-  g.h.resize(static_cast<std::size_t>(g.nx) * g.ny);
-  for (int j = 0; j < g.ny; ++j)
-    for (int i = 0; i < g.nx; ++i) {
-      auto t = stock.topAt(snapshot, Vec2{box.min.x + (i + 0.5) * cell, box.min.y + (j + 0.5) * cell});
-      if (!t.ok()) return t.error();
-      g.h[static_cast<std::size_t>(j) * g.nx + i] = t.value();
-    }
+  // Heights straight from the snapshot's grid (the same values topAt() returns at each cell
+  // centre), after checking it has the layout probed above.
+  auto view = stock.snapshotGrid(snapshot);
+  if (!view.ok()) return view.error();
+  const stock::HeightMapStock::Grid& sg = *view.value();
+  if (sg.nx != g.nx || sg.ny != g.ny || sg.cell != cell || sg.origin.x != box.min.x || sg.origin.y != box.min.y ||
+      sg.h.size() != static_cast<std::size_t>(g.nx) * g.ny)
+    return makeError(ErrorCode::kInternal, "stock mesh: height map grid is not the one this exporter reads");
+  g.h = sg.h;
   auto lines = [](double lo, double hi, int n, double c) {
     std::vector<double> v(static_cast<std::size_t>(n) + 1);
     for (int k = 0; k <= n; ++k) v[static_cast<std::size_t>(k)] = std::min(lo + k * c, hi);

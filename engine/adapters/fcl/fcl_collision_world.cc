@@ -60,6 +60,7 @@
 #include "fcl/geometry/bvh/BVH_model.h"
 #include "fcl/math/bv/OBBRSS.h"
 #include "fcl/narrowphase/collision.h"
+#include "fcl/narrowphase/detail/primitive_shape_algorithm/triangle_distance.h"
 #include "fcl/narrowphase/collision_object.h"
 #include "fcl/narrowphase/collision_request.h"
 #include "fcl/narrowphase/collision_result.h"
@@ -275,7 +276,88 @@ struct Body {
   Frame pose;
   Prepared mesh;                   // local coordinates
   std::shared_ptr<Model> model;    // local coordinates
+  std::vector<Box3> nodeBoxes;     // per BVH node: world box of its triangles at `pose`
 };
+
+Box3 unite(const Box3& a, const Box3& b);
+double boxDistance(const Box3& a, const Box3& b);
+
+// World boxes of every BVH node of b at b.pose, bottom-up from the triangles (our own boxes,
+// not FCL's fitted volumes): a leaf's box holds its triangle's posed vertices, a parent's the
+// union of its children. Recomputed whenever the pose or the geometry changes.
+void computeNodeBoxes(Body& b) {
+  const Model& m = *b.model;
+  const int n = m.getNumBVs();
+  b.nodeBoxes.assign(static_cast<std::size_t>(std::max(n, 0)), Box3{});
+  if (n <= 0) return;
+  std::vector<std::pair<int, bool>> stack{{0, false}};
+  while (!stack.empty()) {
+    auto [i, done] = stack.back();
+    stack.pop_back();
+    const auto& node = m.getBV(i);
+    if (node.isLeaf()) {
+      const ::fcl::Triangle& t = m.tri_indices[node.primitiveId()];
+      Box3 box;
+      for (int k = 0; k < 3; ++k) {
+        const ::fcl::Vector3d& q = m.vertices[t[k]];
+        const Vec3 w = b.pose.toParent(Vec3{q[0], q[1], q[2]});
+        box = k == 0 ? Box3{w, w} : unite(box, Box3{w, w});
+      }
+      b.nodeBoxes[static_cast<std::size_t>(i)] = box;
+    } else if (done) {
+      b.nodeBoxes[static_cast<std::size_t>(i)] = unite(b.nodeBoxes[static_cast<std::size_t>(node.leftChild())],
+                                                       b.nodeBoxes[static_cast<std::size_t>(node.rightChild())]);
+    } else {
+      stack.push_back({i, true});
+      stack.push_back({node.leftChild(), false});
+      stack.push_back({node.rightChild(), false});
+    }
+  }
+}
+
+// Fast path of the soup test (FclOptions::fastPaths): is any soup triangle (vertices v,
+// world coordinates) within distance c of any triangle of body o? For each soup triangle, o's
+// BVH is walked with the node boxes above, dropping a node only when its box is farther than
+// c + 1e-6 from the triangle's box (box distance is a lower bound on the distance of anything
+// inside; the 1e-6 mm covers the rounding between our posed vertices and FCL's), and it stops
+// at the first pair within c. Leaf distances use the very call fcl::distance makes for the
+// soup model against o (TriangleDistance::triDistance, soup triangle first at the identity,
+// o's triangle with o's transform), on the same coordinates. For review: fcl::distance's
+// result is <= c exactly when some pair is within c (it returns the least pair distance it
+// measured, and skips nodes only when their bound is not below its current least), so both
+// answer the same question; FCL's skipping can differ only by the rounding of its own node
+// bounds (~1e-12 mm), and no soup BVH has to be built.
+bool soupWithin(const std::vector<Vec3>& v, const std::vector<std::array<std::uint32_t, 3>>& t, const Body& o,
+                double c) {
+  const Model& m = *o.model;   // callers make sure o.nodeBoxes is filled
+  const ::fcl::Transform3d tfb = toFcl(o.pose);
+  const double reach = c + 1e-6;
+  std::vector<int> stack;
+  for (const auto& tri : t) {
+    const Vec3 &a = v[tri[0]], &b = v[tri[1]], &cc = v[tri[2]];
+    const Box3 tb{{std::min({a.x, b.x, cc.x}), std::min({a.y, b.y, cc.y}), std::min({a.z, b.z, cc.z})},
+                  {std::max({a.x, b.x, cc.x}), std::max({a.y, b.y, cc.y}), std::max({a.z, b.z, cc.z})}};
+    const ::fcl::Vector3d s0(a.x, a.y, a.z), s1(b.x, b.y, b.z), s2(cc.x, cc.y, cc.z);
+    stack.assign(1, 0);
+    while (!stack.empty()) {
+      const int j = stack.back();
+      stack.pop_back();
+      if (!(boxDistance(tb, o.nodeBoxes[static_cast<std::size_t>(j)]) <= reach)) continue;
+      const auto& node = m.getBV(j);
+      if (node.isLeaf()) {
+        const ::fcl::Triangle& ot = m.tri_indices[node.primitiveId()];
+        ::fcl::Vector3d p, q;
+        const double d = ::fcl::detail::TriangleDistance<double>::triDistance(
+            s0, s1, s2, m.vertices[ot[0]], m.vertices[ot[1]], m.vertices[ot[2]], tfb, p, q);
+        if (d <= c) return true;
+        continue;
+      }
+      stack.push_back(node.rightChild());
+      stack.push_back(node.leftChild());
+    }
+  }
+  return false;
+}
 
 Box3 worldBox(const Prepared& m, const Frame& pose) {
   Box3 b;
@@ -487,6 +569,8 @@ Error internal(const char* what) { return makeError(ErrorCode::kInternal, std::s
 
 class FclCollisionWorld final : public CollisionWorld {
  public:
+  explicit FclCollisionWorld(bool fastPaths) : fast_(fastPaths) {}
+
   Result<CollisionBodyId> addBody(const std::string& name, const CollisionGeometry& geometry, int group) override {
     if (name.empty()) return makeError(ErrorCode::kInvalidArgument, "body name is empty");
     for (const auto& b : bodies_)
@@ -495,6 +579,7 @@ class FclCollisionWorld final : public CollisionWorld {
     body.name = name;
     body.group = group;
     if (auto s = load(body, geometry); !s.ok()) return s.error();
+    computeNodeBoxes(body);
     bodies_.push_back(std::move(body));
     return CollisionBodyId{bodies_.size()};
   }
@@ -506,6 +591,7 @@ class FclCollisionWorld final : public CollisionWorld {
     if (auto s = load(fresh, geometry); !s.ok()) return s;
     b->mesh = std::move(fresh.mesh);
     b->model = std::move(fresh.model);
+    computeNodeBoxes(*b);
     return Status::Ok();
   }
 
@@ -514,6 +600,7 @@ class FclCollisionWorld final : public CollisionWorld {
     if (!b) return makeError(ErrorCode::kNotFound, "no such body");
     if (!validFrame(pose)) return makeError(ErrorCode::kInvalidArgument, "pose is not an orthonormal right-handed frame");
     b->pose = pose;
+    computeNodeBoxes(*b);
     return Status::Ok();
   }
 
@@ -632,7 +719,35 @@ class FclCollisionWorld final : public CollisionWorld {
     return toProximity(other, moving, pairDistance(o, o.pose, m, pose));
   }
 
+  // Fast path for "pairDistance(m at pose, o).distance <= c" (fastPaths). pairDistance is 0
+  // when FCL's surface distance is <= kContactEps or one solid holds a component of the other,
+  // else FCL's surface distance; so the answer is yes exactly when some triangle pair is within
+  // max(c, kContactEps) (soupWithin on m's posed triangles; same remark on rounding there) or
+  // the containment test of pairDistance (the same code, run when the surfaces are farther
+  // apart than kContactEps) finds a component inside.
+  static bool pairWithin(const Body& m, const Frame& pose, const Body& o, double c) {
+    std::vector<Vec3> v;
+    v.reserve(m.mesh.v.size());
+    for (const auto& p : m.mesh.v) v.push_back(pose.toParent(p));
+    if (soupWithin(v, m.mesh.t, o, std::max(c, kContactEps))) return true;
+    for (auto vi : m.mesh.componentVertex)
+      if (inside(o.mesh, o.pose.toLocal(pose.toParent(m.mesh.v[vi])))) return true;
+    for (auto vi : o.mesh.componentVertex)
+      if (inside(m.mesh, pose.toLocal(o.pose.toParent(o.mesh.v[vi])))) return true;
+    return false;
+  }
+
   // clean(ta, tb) of the proof in the file comment, for moving body m against other body o.
+  //
+  // Fast path inside clean() (fast_): soup triangles whose bounding box is farther than
+  // clearance + 1e-6 mm from o's world box (worldBox, padded for rounding) are left out of the
+  // soup model. Each left-out triangle is then farther than the clearance from every point of
+  // o, so the soup is within the clearance of o exactly when a kept triangle is, and the kept
+  // triangles have the same vertex coordinates as in the full soup (the distances FCL computes
+  // for them are the same numbers). If no triangle is kept, the distance part holds. The
+  // component-vertex part below is unchanged. Only the BVH built over the kept triangles
+  // differs, which can matter only for a soup distance within FCL's rounding (~1e-9 mm) of the
+  // clearance.
   bool clean(const Body& m, const Frame& from, Vec3 delta, double ta, double tb, const Body& o,
              double clearance) const {
     Frame poseA = from, poseB = from;
@@ -640,13 +755,37 @@ class FclCollisionWorld final : public CollisionWorld {
     poseB.origin = from.origin + delta * tb;
     const Vec3 step = delta * (tb - ta);
     if (norm(step) <= 1e-12) return pairDistance(m, poseA, o, o.pose).distance > clearance;
-    // Soup: body at ta (vertices 0..n-1), at tb (n..2n-1), and edge parallelograms.
-    const auto n = static_cast<std::uint32_t>(m.mesh.v.size());
     std::vector<Vec3> v;
+    std::vector<Tri> t;
+    soup(m, poseA, poseB, v, t);
+    if (fast_ && !o.nodeBoxes.empty()) {
+      const Box3 ob = worldBox(o.mesh, o.pose);
+      const double keep = clearance + 1e-6;
+      std::size_t kept = 0;
+      for (const auto& tri : t) {
+        const Vec3 &a = v[tri[0]], &b = v[tri[1]], &c = v[tri[2]];
+        const Box3 tb3{{std::min({a.x, b.x, c.x}), std::min({a.y, b.y, c.y}), std::min({a.z, b.z, c.z})},
+                       {std::max({a.x, b.x, c.x}), std::max({a.y, b.y, c.y}), std::max({a.z, b.z, c.z})}};
+        if (!(boxDistance(tb3, ob) > keep)) t[kept++] = tri;
+      }
+      t.resize(kept);
+      if (soupWithin(v, t, o, clearance)) return false;
+      return componentsOutside(m, poseA, step, o);
+    }
+    auto model = buildModel(v, t);
+    if (!model.ok()) throw std::runtime_error(model.error().message);  // caught in sweep()
+    const ::fcl::CollisionObjectd os(model.value(), ::fcl::Transform3d::Identity());
+    return cleanWithSoup(m, poseA, step, o, clearance, os);
+  }
+
+  // Soup: body at ta (vertices 0..n-1), at tb (n..2n-1), and edge parallelograms.
+  static void soup(const Body& m, const Frame& poseA, const Frame& poseB, std::vector<Vec3>& v, std::vector<Tri>& t) {
+    const auto n = static_cast<std::uint32_t>(m.mesh.v.size());
+    v.clear();
+    t.clear();
     v.reserve(2 * n);
     for (const auto& p : m.mesh.v) v.push_back(poseA.toParent(p));
     for (const auto& p : m.mesh.v) v.push_back(poseB.toParent(p));
-    std::vector<Tri> t;
     t.reserve(2 * m.mesh.t.size() + 2 * m.mesh.edges.size());
     for (const auto& tri : m.mesh.t) {
       t.push_back(tri);
@@ -656,9 +795,10 @@ class FclCollisionWorld final : public CollisionWorld {
       t.push_back({i, j, j + n});
       t.push_back({i, j + n, i + n});
     }
-    auto soup = buildModel(v, t);
-    if (!soup.ok()) throw std::runtime_error(soup.error().message);  // caught in sweep()
-    const ::fcl::CollisionObjectd os(soup.value(), ::fcl::Transform3d::Identity());
+  }
+
+  bool cleanWithSoup(const Body& m, const Frame& poseA, Vec3 step, const Body& o, double clearance,
+                     const ::fcl::CollisionObjectd& os) const {
     const ::fcl::CollisionObjectd oo(o.model, toFcl(o.pose));
     ::fcl::DistanceRequestd request(false);
     request.rel_err = 0;
@@ -666,8 +806,12 @@ class FclCollisionWorld final : public CollisionWorld {
     ::fcl::DistanceResultd result;
     ::fcl::distance(&os, &oo, request, result);
     if (result.min_distance <= clearance) return false;
-    // A component of o entirely inside the swept solid: its vertex q is in some m(s), i.e. the
-    // segment q - u * step (u in [0, 1]) meets m at ta.
+    return componentsOutside(m, poseA, step, o);
+  }
+
+  // A component of o entirely inside the swept solid: its vertex q is in some m(s), i.e. the
+  // segment q - u * step (u in [0, 1]) meets m at ta. True if no component is.
+  static bool componentsOutside(const Body& m, const Frame& poseA, Vec3 step, const Body& o) {
     const Vec3 dl = poseA.directionToLocal(step);
     for (auto vi : o.mesh.componentVertex) {
       const Vec3 q = poseA.toLocal(o.pose.toParent(o.mesh.v[vi]));
@@ -691,7 +835,8 @@ class FclCollisionWorld final : public CollisionWorld {
       if (other == moving || filtered(moving, other)) continue;
       const Body& o = bodies_[j - 1];
       if (boxDistance(sweptBox, worldBox(o.mesh, o.pose)) > clearance) continue;
-      if (pairDistance(m, from, o, o.pose).distance <= clearance) {
+      if (fast_ && !o.nodeBoxes.empty() ? pairWithin(m, from, o, clearance)
+                                        : pairDistance(m, from, o, o.pose).distance <= clearance) {
         best = 0.0;
         bestOther = other;
         break;  // lowest id with contact at t = 0
@@ -720,6 +865,7 @@ class FclCollisionWorld final : public CollisionWorld {
     return std::optional<SweepContact>{c};
   }
 
+  bool fast_ = true;
   std::vector<Body> bodies_;   // index = id - 1
   std::set<std::pair<std::uint64_t, std::uint64_t>> ignored_;
 };
@@ -780,6 +926,10 @@ Result<Mesh> tessellateRevolved(const std::vector<Vec2>& profile, double maxOver
   return m;
 }
 
-std::unique_ptr<CollisionWorld> makeFclCollisionWorld() { return std::make_unique<FclCollisionWorld>(); }
+std::unique_ptr<CollisionWorld> makeFclCollisionWorld() { return std::make_unique<FclCollisionWorld>(true); }
+
+std::unique_ptr<CollisionWorld> makeFclCollisionWorld(const FclOptions& options) {
+  return std::make_unique<FclCollisionWorld>(options.fastPaths);
+}
 
 }  // namespace cam::adapters
