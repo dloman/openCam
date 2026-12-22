@@ -4,11 +4,13 @@
 // Package V7: shop setup for hsim (decision 0009). Two versioned JSON files, specified in
 // docs/formats/hsim-setup.md:
 //
-//   machine file "hsim.machine/2"  the machine (MachineDefinition, RFC 0007), its controller
-//                                  profile, shop rules, and placeholder markers
-//   job file     "hsim.job/2"      work offsets, H and D tables, how H was measured (tool
-//                                  length reference), tools (cam.tools/1 entries), stock,
-//                                  do-not-cut fixtures, and placeholder markers for one job
+//   machine file "hsim.machine/3"  the machine (MachineDefinition, RFC 0007), its controller
+//                                  profile, timing for the cycle-time estimate, shop rules,
+//                                  and placeholder markers
+//   job file     "hsim.job/3"      work offsets, H and D tables, how H was measured (tool
+//                                  length reference), the G52 shift left on the control,
+//                                  tools (cam.tools/1 entries), stock, do-not-cut fixtures,
+//                                  and placeholder markers for one job
 //
 // Contract
 //   - Readers are strict (fail closed): unknown keys, missing required fields, duplicate keys,
@@ -43,8 +45,8 @@
 
 namespace cam::sim::setup {
 
-inline constexpr const char* kMachineSchema = "hsim.machine/2";
-inline constexpr const char* kJobSchema = "hsim.job/2";
+inline constexpr const char* kMachineSchema = "hsim.machine/3";
+inline constexpr const char* kJobSchema = "hsim.job/3";
 // mm per inch: inch job files are converted with exactly this factor.
 inline constexpr double kMmPerInch = 25.4;
 
@@ -93,6 +95,10 @@ enum class DwellPWithoutDecimal { kUnset, kMilliseconds, kSeconds };
 // machine model cannot know whether Z moved, so it treats Z as unknown afterwards (fail closed).
 enum class OnOffSetting { kUnset, kOff, kOn };
 
+// A yes/no fact about the control that the shop has to look up (e.g. from the software
+// version). kUnset: the interpreter refuses the code that depends on it.
+enum class YesNoSetting { kUnset, kNo, kYes };
+
 // Controller settings the program text does not show (Haas settings pages). Every field is
 // required in the file; "unset" values make the interpreter refuse the code that needs them.
 struct ControllerProfile {
@@ -110,6 +116,24 @@ struct ControllerProfile {
   int compMaxNonPlaneBlocks = 0;             // 0..10
   DwellPWithoutDecimal dwellPWithoutDecimal = DwellPWithoutDecimal::kUnset;
   OnOffSetting skipSameToolChange = OnOffSetting::kUnset;  // Setting 49
+  // Setting 27: direction G76/G77 shift the boring bar; InterpOptions::boringShift.
+  BoringShift g76G77Shift = BoringShift::kUnset;
+  // Setting 33: coordinate system style (what G52 and G92 do); InterpOptions::coordinateSystem.
+  CoordinateSystemStyle coordinateSystem = CoordinateSystemStyle::kUnset;
+  // G154 P1-P99 selects a work offset (Haas software 12.02 and later); before that it is a
+  // five-axis tapping cycle. InterpOptions::g154SelectsWorkOffset (true only for kYes).
+  YesNoSetting g154SelectsWorkOffset = YesNoSetting::kUnset;
+  // Optional Stop switch as the shop runs (M01); InterpOptions::optionalStop. Recorded only.
+  OnOffSetting optionalStop = OnOffSetting::kUnset;
+};
+
+// Machine timing for the cycle-time estimate (engine/sim/cycle_time CycleTimeModel). Never used
+// by the safety checks. 0 means "not given" (the cycle-time model then uses its stub).
+struct MachineTiming {
+  Vec3 axisAcceleration;                     // mm/s^2 per axis X, Y, Z, >= 0
+  double toolChangeSeconds = 0.0;            // M06, tool to tool, >= 0
+  double spindleStartSeconds = 0.0;          // M03/M04 from stop to speed, >= 0
+  double spindleStopSeconds = 0.0;           // M05 to stop, >= 0
 };
 
 // Shop rules checked before a run.
@@ -140,6 +164,7 @@ struct MachineFile {
   MachineDefinition machine;
   std::vector<BodySpec> bodies;              // same order as machine.bodies
   ControllerProfile profile;
+  MachineTiming timing;
   ShopRules shopRules;
   std::vector<Placeholder> placeholders;
 };
@@ -209,6 +234,11 @@ struct JobFile {
   // mm. For each H used with tool T, H.total() - S must equal T's gauge length within this.
   // 0 in memory (setups built in code) means exact agreement; the file requires > 0.
   double lengthCheckTolerance = 0.0;
+  // G52 shift in force on the control when the program starts (mm, added to every work offset).
+  // Under Setting 33 HAAS a G52 shift survives power-up, RESET and M30, so a program inherits
+  // whatever the last one left. nullopt ("unset" in the file): not read off the control; every
+  // run is "cannot verify" (machine_sim.h, fail closed).
+  std::optional<Vec3> g52AtStart;
   std::vector<Placeholder> placeholders;     // paths into the job file
 };
 

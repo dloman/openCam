@@ -10,9 +10,10 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <tuple>
 #include <utility>
 
-#include "engine/sim/machine/block_trace.h"
+#include "engine/sim/machine/line_words.h"
 #include "engine/sim/machine/heightmap_mesh.h"
 #include "engine/sim/machine/kinematics.h"
 #include "engine/sim/machine/tool_bodies.h"
@@ -286,6 +287,7 @@ struct Finding {
   BodyRole otherRole;
   double distance;
   Q at;
+  Vec3 pointMoving, pointOther;   // closest points, static link frame (CollisionWorld world frame)
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -298,47 +300,31 @@ class Simulator {
 
   Result<MachineSimResult> run() {
     res_.interpretedMotions = in_.interp->motions.size();
+    // Pass-through for the browser: what the interpreter said and recorded (machine_sim.h).
+    res_.interpreterWarnings = in_.interp->warnings;
+    res_.events = in_.interp->events;
+    res_.offsetChanges = in_.interp->offsetChanges;
     if (!prepare()) return finish();
-    auto trace = traceExecution(in_.mainText, in_.interpOptions->mainProgramName, in_.interpOptions->subprograms,
-                                in_.interpOptions->blockDelete, in_.interpOptions->maxSubprogramNesting,
-                                in_.interpOptions->maxBlocks);
-    if (!trace.ok()) {
-      setupIssue("cannot re-read the program to follow tool changes and offsets: " + trace.error().message);
+    // Single lines only (axis words of a motion's own block, G43/G49 blocks between motions);
+    // the program flow comes from the interpreter's motions and events.
+    auto lines = readProgramLines(in_.mainText, in_.interpOptions->mainProgramName, in_.interpOptions->subprograms,
+                                  in_.interpOptions->blockDelete);
+    if (!lines.ok()) {
+      setupIssue("cannot read the program's lines: " + lines.error().message);
       return finish();
     }
+    lines_ = std::move(lines).value();
     const auto& motions = in_.interp->motions;
-    std::size_t mi = 0;
-    for (const ExecutedBlock& e : trace.value().executed) {
-      const BlockWords& b = trace.value().block(e);
+    for (std::size_t mi = 0; mi < motions.size(); ++mi) {
       ++seq_;
-      if (b.get('T')) selectedTool_ = static_cast<int>(std::lround(*b.get('T')));
-      nextMotion_ = static_cast<long long>(mi);
-      modal(b, e.program);
-      std::size_t consumed = 0;
-      while (mi < motions.size() && motions[mi].program == e.program && motions[mi].line == b.line) {
-        const Motion& m = motions[mi];
-        if (consumed > 0) {
-          const Motion& prev = motions[mi - 1];
-          if (!(b.hasG(28) || m.fromCycle || m.cutterComp || prev.cutterComp)) break;
-        }
-        ++seq_;
-        motion(m, b, static_cast<long long>(mi));
-        ++mi;
-        ++consumed;
-      }
-      if (b.hasM(6)) {
-        ++seq_;
-        if (consumed > 0)
-          cannot(e.program, b.line, static_cast<long long>(mi) - 1,
-                 "M06 in a block that also moves: the order of the tool change and the motion is not modelled");
-        toolChange(b, e.program, static_cast<long long>(mi));
-      }
+      between(mi);
+      ++seq_;
+      motion(motions[mi], static_cast<long long>(mi));
     }
-    if (mi != motions.size())
-      cannot(mi < motions.size() ? motions[mi].program : "", mi < motions.size() ? motions[mi].line : 0,
-             static_cast<long long>(mi),
-             "the interpreter's motions could not be matched to the executed blocks (" + std::to_string(mi) + " of " +
-                 std::to_string(motions.size()) + ")");
+    ++seq_;
+    between(motions.size());  // tool changes and offset changes after the last motion
+    if (appliedChanges_ != in_.interp->offsetChanges.size() || nextEvent_ != in_.interp->events.size())
+      setupIssue("the interpreter's offset changes or events could not be placed between its motions");
     // Final V2 second check on whatever was not committed yet.
     if (stock_) commitStock();
     return finish();
@@ -418,6 +404,20 @@ class Simulator {
       return false;
     }
     setupOrigin_ = partZero(setupOffset->value);
+    // The control's offset tables as the program starts; G10 changes them during the run.
+    for (const auto& w : job_.workOffsets) wo_[w.code] = w.value;
+    for (const auto& [n, r] : job_.lengthOffsets) hRegs_[n] = r.total();
+    // G52 left on the control (Setting 33 HAAS keeps it through power-up, RESET and M30).
+    if (!job_.g52AtStart) {
+      setupIssue("the job does not say which G52 shift the control starts with (g52_at_start is \"unset\"); every "
+                 "position depends on it");
+    } else {
+      g52Start_ = *job_.g52AtStart;
+      if (g52Start_.x != 0 || g52Start_.y != 0 || g52Start_.z != 0)
+        assume("a G52 shift of X" + fmt(g52Start_.x) + " Y" + fmt(g52Start_.y) + " Z" + fmt(g52Start_.z) +
+               " is in force at program start (job g52_at_start) and is added to every work offset; stock and "
+               "fixtures stay where the setup work offset alone puts them");
+    }
     if (!machine_.toolChangePosition) assume("the machine file gives no tool-change position: every M06 is 'cannot verify'");
 
     // Stock.
@@ -649,7 +649,8 @@ class Simulator {
     is.tool = tool_;
     if (m) {
       is.workOffset = m->wcs;
-      if (const setup::WorkOffset* w = setup::findWorkOffset(job_, m->wcs)) is.workOffsetValue = w->value;
+      if (auto w = wo_.find(m->wcs); w != wo_.end()) is.workOffsetValue = w->second;  // as G10 left it
+      is.localShift = g52Start_ + m->localShift;
     }
     if (lengthComp_ && hKnown_) {
       is.lengthOffset = hRegister_;
@@ -670,60 +671,289 @@ class Simulator {
     addIssue(std::move(is));
   }
 
-  // ----- modal state from the block words -----------------------------------------------------
+  // ----- offset changes, events, and tool length state between motions --------------------
+  //
+  // The interpreter reports every motion with the modal state of its block (wcs, G90/G91,
+  // G43/H, tool, G28/G53 block, local shift) and, between motions, its events (tool changes,
+  // stops, ...) and offset changes (G10, G52, G92), each with the number of motions emitted
+  // before it. V4 replays those in order. Two facts are not on the motions (needed change, V6):
+  // which axis words a block names, and G43/G49 blocks that do not move Z. Both are read from
+  // single lines (line_words.h): the motion's own line, and the lines between two motions when
+  // the flow between them is plain sequential (same program, no M97/M98/M99 on the way).
 
-  void modal(const BlockWords& b, const std::string& program) {
-    if (b.hasG(90)) incremental_ = false;
-    if (b.hasG(91)) incremental_ = true;
-    const bool g43 = b.hasG(43), g49 = b.hasG(49);
-    const bool hasZ = b.get('Z').has_value();
-    if (g43 && g49) {
-      lengthUnknown(program, b.line, "G43 and G49 in one block");
-      return;
+  // Effective offset of a motion: work offset (as G10 left it) + G52 at start + G52/G92 shift.
+  // Axes of the work offset that are not known (NaN) are reported by machineOf() when placed.
+  bool offsetOf(const Motion& m, Vec3& out, std::string& why) const {
+    auto it = wo_.find(m.wcs);
+    if (it == wo_.end()) {
+      why = m.wcs + " is not set in the job";
+      return false;
     }
-    if (g43) {
-      auto h = b.get('H');
-      if (!h) {
-        lengthUnknown(program, b.line, "G43 without H: what the control uses is not modelled");
-        return;
-      }
-      const int reg = static_cast<int>(std::lround(*h));
-      double value = 0.0;
-      if (reg != 0) {
-        auto it = job_.lengthOffsets.find(reg);
-        if (it == job_.lengthOffsets.end()) {
-          lengthUnknown(program, b.line, "H" + std::to_string(reg) + " is not set in the job");
-          return;
+    out = it->second + g52Start_ + m.localShift;
+    return true;
+  }
+
+  // G10 L2/L20 (work offsets; NaN axis = untouched; incremental adds), G10 L10/L11 (H geometry /
+  // wear), G10 L12/L13 (D: the interpreter refuses any later use of a changed D, nothing to
+  // place), G52 / G92 (carried on every motion as Motion::localShift; refused here when the job
+  // starts with a non-zero G52, because the interpreter starts its G52 from zero). Nothing moves.
+  void applyOffsetChange(const OffsetChange& c, std::size_t nextMotion) {
+    const long long next = static_cast<long long>(nextMotion);
+    switch (c.kind) {
+      case OffsetChangeKind::kWorkOffset: {
+        auto it = wo_.find(c.target);
+        const bool had = it != wo_.end();
+        Vec3 v = had ? it->second : Vec3{kNaN, kNaN, kNaN};
+        double* comps[3] = {&v.x, &v.y, &v.z};
+        const double given[3] = {c.xyz.x, c.xyz.y, c.xyz.z};
+        for (int a = 0; a < 3; ++a) {
+          if (!known(given[a])) continue;
+          *comps[a] = c.incremental ? *comps[a] + given[a] : given[a];  // NaN stays NaN
         }
-        value = it->second.total();
+        if (!had || !allKnown({v.x, v.y, v.z}))
+          woWhy_[c.target] = "G10 at " + where(c.program, c.line) + " changed it, but the job does not give its old value";
+        wo_[c.target] = v;
+        assume("G10 work offset changes are applied as the interpreter records them (" + where(c.program, c.line) +
+               ": " + c.target + "); the part does not move, only where the program sends the tool");
+        break;
       }
-      lengthComp_ = true;
-      hKnown_ = true;
-      hRegister_ = reg;
-      hValue_ = value;
-      // In an M06 block the tool changes after this (see run()); V7's pre-run scan checks that
-      // pair with the new tool, so V4 does not compare H with the old one here.
-      if (!b.hasM(6)) checkToolLength(program, b.line);
-      if (!hasZ && !b.hasG(28)) zMayHaveMoved(program, b.line, "G43 without a Z word");
-      return;
+      case OffsetChangeKind::kToolLength:
+      case OffsetChangeKind::kToolLengthWear: {
+        const int reg = std::atoi(c.target.c_str() + 1);
+        auto jt = job_.lengthOffsets.find(reg);
+        if (jt == job_.lengthOffsets.end() || !known(c.value)) {
+          hRegs_.erase(reg);
+          hWhy_[reg] = "G10 at " + where(c.program, c.line) + " changed H" + std::to_string(reg) +
+                       ", but the job does not give its other part (geometry / wear)";
+          break;
+        }
+        // Keep geometry and wear apart, as the control does.
+        auto& r = hParts_.emplace(reg, jt->second).first->second;
+        double& part = c.kind == OffsetChangeKind::kToolLength ? r.geometry : r.wear;
+        part = c.incremental ? part + c.value : c.value;
+        hRegs_[reg] = r.total();
+        break;
+      }
+      case OffsetChangeKind::kDiameter:
+      case OffsetChangeKind::kDiameterWear:
+        break;
+      case OffsetChangeKind::kLocalShift:
+      case OffsetChangeKind::kG92Shift:
+        if (g52Start_.x != 0 || g52Start_.y != 0 || g52Start_.z != 0)
+          cannot(c.program, c.line, next,
+                 c.target + " while the job's G52 at start is not zero: the interpreter models G52 and G92 from a zero "
+                            "G52, so the shifts after this block are not known");
+        break;
     }
-    if (g49) {
-      const bool was = lengthComp_ && (!hKnown_ || hValue_ != 0.0);
+  }
+
+  // Tool length state as a G43 / G49 block leaves it (`words` holds G43 H or G49).
+  void setLengthFromBlock(const BlockWords& b, const std::string& program) {
+    if (b.hasG(49)) {
       lengthComp_ = false;
-      hKnown_ = true;
       hRegister_ = -1;
-      hValue_ = 0.0;
-      if (was && !hasZ && !b.hasG(28)) zMayHaveMoved(program, b.line, "G49 without a Z word");
+    } else if (b.hasG(43)) {
+      lengthComp_ = true;
+      hRegister_ = b.get('H') ? static_cast<int>(std::lround(*b.get('H'))) : -1;
+    }
+    lengthProgram_ = program;
+    lengthLine_ = b.line;
+    refreshH();
+  }
+
+  // H value of the current register from the (possibly G10-changed) table.
+  void refreshH() {
+    hKnown_ = true;
+    hValue_ = 0.0;
+    lengthWhy_.clear();
+    if (!lengthComp_ || hRegister_ == 0) return;
+    if (hRegister_ < 0) {
+      hKnown_ = false;
+      lengthWhy_ = "G43 without an H register";
       return;
     }
-    if (b.get('H') && lengthComp_) lengthUnknown(program, b.line, "H word without G43 while G43 is active");
+    auto it = hRegs_.find(hRegister_);
+    if (it == hRegs_.end()) {
+      hKnown_ = false;
+      auto w = hWhy_.find(hRegister_);
+      lengthWhy_ = w != hWhy_.end() ? w->second : "H" + std::to_string(hRegister_) + " is not set in the job";
+      return;
+    }
+    hValue_ = it->second;
+  }
+
+  // Effective H (0 when G49 or not known) for "did this change move Z?".
+  double hNow() const { return lengthComp_ && hKnown_ ? hValue_ : 0.0; }
+
+  // A G43 / G49 block without a Z move: the control may move Z to apply the change (not
+  // modelled), so Z is unknown afterwards unless nothing changes (G49 with no offset active).
+  void lengthBlockWithoutZ(const BlockWords& b, const std::string& program) {
+    const bool wasActive = lengthComp_ && (!hKnown_ || hValue_ != 0.0);
+    const bool g49 = b.hasG(49);
+    setLengthFromBlock(b, program);
+    if (g49 && !wasActive) return;
+    zMayHaveMoved(program, b.line, g49 ? "G49 without a Z word" : "G43 without a Z word");
+  }
+
+  // The motion's own block switches G43/G49 and places Z with it, so the change takes effect
+  // on this Z move (V4 assumption, stated): a straight G0/G1 with a Z word, G28 with Z (home
+  // ignores H), or G53 with Z (machine coordinates).
+  static bool ownBlockPlacesZ(const Motion& m, const BlockWords& b) {
+    if (m.machineCoords) return known(m.machineTo.z);
+    if (!b.get('Z')) return false;
+    if (m.g28Block) return true;
+    return (m.kind == MotionKind::kRapid || m.kind == MotionKind::kLinear) && !m.fromCycle && !m.cutterComp;
+  }
+
+  // Lines strictly between two motions when the control runs them in plain file order: same
+  // program, the earlier line before the later one, and no M97/M98/M99 on the earlier line or in
+  // between (M02/M30 end a trailing range). nullopt when the flow between them is not plain.
+  struct Gap {
+    std::string program;
+    int from = 0, to = 0;              // lines from+1 .. to-1
+  };
+  std::optional<Gap> sequentialGap(std::size_t k, const std::vector<const InterpEvent*>& evs) const {
+    const auto& motions = in_.interp->motions;
+    const std::string& mainName = in_.interpOptions->mainProgramName;
+    Gap g;
+    g.program = k > 0 ? motions[k - 1].program : mainName;
+    g.from = k > 0 ? motions[k - 1].line : 0;
+    const bool trailing = k >= motions.size();
+    if (!lines_.hasProgram(g.program)) return std::nullopt;
+    if (!trailing) {
+      const Motion& cur = motions[k];
+      if (cur.program != g.program) return std::nullopt;
+      g.to = cur.line;
+      if (g.to < g.from) return std::nullopt;
+      if (g.to == g.from) {
+        // Same line: one block that emitted several motions (cycle, G28, comp), else a loop.
+        const Motion& prev = motions[k - 1];
+        if (!(cur.fromCycle || cur.g28Block || cur.cutterComp || prev.cutterComp)) return std::nullopt;
+      }
+    } else {
+      g.to = lines_.lineCount(g.program) + 1;
+    }
+    auto flow = [](const BlockWords* b) { return b && (b->hasM(97) || b->hasM(98) || b->hasM(99)); };
+    if (k > 0 && g.to != g.from && flow(lines_.at(g.program, g.from))) return std::nullopt;
+    for (int l = g.from + 1; l < g.to; ++l) {
+      const BlockWords* b = lines_.at(g.program, l);
+      if (flow(b)) return std::nullopt;
+      if (trailing && b && (b->hasM(30) || b->hasM(2))) {
+        g.to = l + 1;
+        break;
+      }
+    }
+    // Events between the two motions come from blocks after the earlier motion (its own block
+    // included: M codes act after the motion) and before the later one.
+    for (const InterpEvent* e : evs)
+      if (e->program != g.program || e->line < g.from || (e->line >= g.to && e->line != g.from)) return std::nullopt;
+    return g;
+  }
+
+  // Everything the control does between motion k-1 and motion k (k == motions.size(): after the
+  // last motion), in program order.
+  void between(std::size_t k) {
+    const auto& motions = in_.interp->motions;
+    const Motion* cur = k < motions.size() ? &motions[k] : nullptr;
+    const long long next = static_cast<long long>(k);
+    // 1. Offset changes before motion k. They move nothing; order against the events below does
+    //    not matter (M06 moves in machine coordinates).
+    const auto& changes = in_.interp->offsetChanges;
+    while (appliedChanges_ < changes.size() && changes[appliedChanges_].motionIndex <= k)
+      applyOffsetChange(changes[appliedChanges_++], k);
+    if (cur && cur->offsetChanges != appliedChanges_)
+      cannot(cur->program, cur->line, next, "the interpreter's offset changes are out of step with its motions", cur);
+
+    // 2. Events, and G43/G49 blocks without motion, between the two motions.
+    const auto& events = in_.interp->events;
+    std::vector<const InterpEvent*> evs;
+    while (nextEvent_ < events.size() && events[nextEvent_].motionIndex <= k) evs.push_back(&events[nextEvent_++]);
+    const std::optional<Gap> gap = sequentialGap(k, evs);
+    if (gap) {
+      // Plain file order: interleave G43/G49 lines and events by line. A G43/G49 in a block that
+      // also holds the event (e.g. "T2 M06 G43 H2") acts first (M codes act after the block).
+      struct Item {
+        int line;
+        int order;                     // 0: G43/G49 line, 1: event
+        std::size_t index;
+      };
+      std::vector<Item> items;
+      for (int l = gap->from + 1; l < gap->to; ++l)
+        if (const BlockWords* b = lines_.at(gap->program, l); b && (b->hasG(43) || b->hasG(49)))
+          items.push_back({l, 0, 0});
+      for (std::size_t i = 0; i < evs.size(); ++i) items.push_back({evs[i]->line, 1, i});
+      std::stable_sort(items.begin(), items.end(), [](const Item& x, const Item& y) {
+        return x.line != y.line ? x.line < y.line : x.order < y.order;
+      });
+      for (const Item& it : items) {
+        if (it.order == 0) lengthBlockWithoutZ(*lines_.at(gap->program, it.line), gap->program);
+        else handleEvent(*evs[it.index], next);
+      }
+    } else {
+      // The flow between the two motions goes through M97/M98/M99: the blocks in between are
+      // not read here. A change of the tool length state is then seen on the next motion only;
+      // if a tool change happened in the same stretch, their order is not known.
+      const bool changed = cur && (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_);
+      const BlockWords* own = cur ? lines_.at(cur->program, cur->line) : nullptr;
+      const bool explained = changed && own && (own->hasG(43) || own->hasG(49)) && ownBlockPlacesZ(*cur, *own);
+      bool toolChange = false;
+      for (const InterpEvent* e : evs) toolChange = toolChange || e->kind == EventKind::kToolChange;
+      if (changed && !explained && toolChange) {
+        for (const InterpEvent* e : evs)
+          if (e->kind == EventKind::kToolChange)
+            cannot(e->program, e->line, next,
+                   "the tool length offset (G43/G49) changed between two motions across a subprogram call or jump "
+                   "that also holds this tool change; their order is not known");
+        zMayHaveMoved(cur->program, cur->line, "G43/G49 somewhere before this tool change");
+      }
+      for (const InterpEvent* e : evs) handleEvent(*e, next);
+      if (changed && !explained) {
+        lengthComp_ = cur->lengthComp;
+        hRegister_ = cur->hRegister;
+        lengthProgram_ = cur->program;
+        lengthLine_ = cur->line;
+        refreshH();
+        zMayHaveMoved(cur->program, cur->line,
+                      "the tool length offset changed (G43/G49) in a block without a Z move before this motion");
+      }
+    }
+    if (!cur) return;
+
+    // 3. The motion's own block.
+    const BlockWords* own = lines_.at(cur->program, cur->line);
+    if (own && (own->hasG(43) || own->hasG(49)) && (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_ ||
+                                                    !ownBlockPlacesZ(*cur, *own))) {
+      if (ownBlockPlacesZ(*cur, *own)) setLengthFromBlock(*own, cur->program);
+      else lengthBlockWithoutZ(*own, cur->program);
+    }
+    // 4. Safety net: the state V4 followed must be the interpreter's.
+    if (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_) {
+      cannot(cur->program, cur->line, next,
+             "the tool length state (G43/G49, H) followed by the machine model differs from the interpreter's (" +
+                 std::string(cur->lengthComp ? "G43 H" + std::to_string(cur->hRegister) : "G49") + ")",
+             cur);
+      lengthComp_ = cur->lengthComp;
+      hRegister_ = cur->hRegister;
+      refreshH();
+      zMayHaveMoved(cur->program, cur->line, "tool length state not followed");
+    }
+  }
+
+  void handleEvent(const InterpEvent& e, long long nextMotion) {
+    if (e.kind == EventKind::kToolChange) toolChange(e.tool, e.program, e.line, nextMotion);
+    // Stops, dwells, coolant, orient and notes do not move the machine; they are passed through
+    // in MachineSimResult::events.
   }
 
   // H - S must equal the real gauge length of the tool in the spindle (the same rule as V7's
   // tool_length_mismatch, checked here too so a direct simulateOnMachine() caller can never get
-  // "verified" with a wrong H). With no known tool the motions are refused anyway.
-  void checkToolLength(const std::string& program, int line) {
-    if (tool_ == 0 || hRegister_ <= 0) return;
+  // "verified" with a wrong H). Checked once per (tool, H) pair when a motion first places Z
+  // with that H, and reported on the line that set the H. With no known tool the motions are
+  // refused anyway.
+  void checkToolLength(const Motion& m, long long mi) {
+    if (tool_ == 0 || hRegister_ <= 0 || !lengthComp_ || !hKnown_) return;
+    if (lengthChecked_.count({tool_, hRegister_, hValue_})) return;
+    lengthChecked_.insert({tool_, hRegister_, hValue_});
     auto it = in_.assemblies->find(tool_);
     if (it == in_.assemblies->end()) return;  // reported by setTool
     const double s0 = job_.toolLengthReference.offset();
@@ -733,26 +963,18 @@ class Simulator {
     Issue is;
     is.kind = IssueKind::kToolLengthMismatch;
     is.severity = Severity::kError;
-    is.program = program;
-    is.line = line;
-    is.motionIndex = nextMotion_;
+    is.program = lengthLine_ > 0 ? lengthProgram_ : m.program;
+    is.line = lengthLine_ > 0 ? lengthLine_ : m.line;
+    is.motionIndex = mi;
     is.axes = axes(q_);
-    fillContext(is, nullptr);
-    is.workOffset = lastWcs_;
-    if (const setup::WorkOffset* w = setup::findWorkOffset(job_, lastWcs_)) is.workOffsetValue = w->value;
+    fillContext(is, &m);
     is.value = implied;
     is.limit = real;
-    is.message = where(program, line) + ": H" + std::to_string(hRegister_) + " " + fmt(hValue_) +
+    is.message = where(is.program, is.line) + ": H" + std::to_string(hRegister_) + " " + fmt(hValue_) +
                  (s0 != 0.0 ? " minus setter top Z " + fmt(s0) : std::string()) + " gives tool length " + fmt(implied) +
                  " mm, but T" + std::to_string(tool_) + " has gauge length " + fmt(real) + " mm (tolerance " +
                  fmt(job_.lengthCheckTolerance) + " mm)";
     addIssue(std::move(is));
-  }
-
-  void lengthUnknown(const std::string& program, int line, const std::string& why) {
-    lengthComp_ = true;
-    hKnown_ = false;
-    lengthWhy_ = where(program, line) + ": " + why;
   }
 
   void zMayHaveMoved(const std::string& program, int line, const std::string& why) {
@@ -764,8 +986,8 @@ class Simulator {
 
   // ----- tool change ---------------------------------------------------------------------------
 
-  void toolChange(const BlockWords& b, const std::string& program, long long nextMotion) {
-    const int newTool = selectedTool_;
+  // M06 (InterpEvent kToolChange) loading `newTool`, before motion `nextMotion`.
+  void toolChange(int newTool, const std::string& program, int line, long long nextMotion) {
     using setup::OnOffSetting;
     const OnOffSetting skipSame = setup_.machine.profile.skipSameToolChange;
     const bool sameTool = tool_ != 0 && tool_ == newTool;  // only when the spindle tool is known
@@ -773,13 +995,13 @@ class Simulator {
       // Haas Setting 49 ON: the control ignores an M06 for the tool already in the spindle.
       // Nothing moves and the tool stays; state carries on unchanged.
       assume("Setting 49 (skip same tool change) is ON: M06 of the tool already in the spindle does not move (" +
-             where(program, b.line) + ")");
+             where(program, line) + ")");
       return;
     }
     if (!machine_.toolChangePosition) {
-      cannot(program, b.line, nextMotion, "M06 but the machine file has no tool-change position");
+      cannot(program, line, nextMotion, "M06 but the machine file has no tool-change position");
       q_ = {kNaN, kNaN, kNaN};
-      setTool(0, program, b.line, nextMotion);
+      setTool(0, program, line, nextMotion);
       return;
     }
     const Vec3 tc = *machine_.toolChangePosition;
@@ -790,28 +1012,30 @@ class Simulator {
       Motion pseudo;
       pseudo.kind = MotionKind::kRapid;
       pseudo.program = program;
-      pseudo.line = b.line;
+      pseudo.line = line;
       pseudo.tool = tool_;
       pseudo.wcs = lastWcs_;
+      pseudo.localShift = lastShift_;
       std::vector<Seg> segs = rapidSegments(q_, to);
-      limits(to, program, b.line, nextMotion, &pseudo);
+      limits(to, program, line, nextMotion, &pseudo);
       sweepAll(segs, true, pseudo, nextMotion, "M06 move to the tool-change position");
       addStock(nextMotion, {q_, to}, true);
       ++res_.toolChangeMoves;
+      recordPath(nextMotion, PathKind::kToolChangeMove, program, line, {q_, to}, segs, false);
       q_ = to;
     } else {
-      assume("the move to the tool-change position at the first M06 (" + where(program, b.line) +
+      assume("the move to the tool-change position at the first M06 (" + where(program, line) +
              ") starts from an unknown position and is not checked");
       q_[2] = tc.z;
     }
     if (sameTool && skipSame == OnOffSetting::kOff)
       assume("Setting 49 (skip same tool change) is OFF: M06 of the tool already in the spindle moves Z to the "
-             "tool-change position (" + where(program, b.line) + ")");
+             "tool-change position (" + where(program, line) + ")");
     q_[2] = tc.z;
     // Setting 49 not known: the move above was swept in case it happens, but Z may as well have
     // stayed where it was, so it is unknown from here (fail closed).
     if (sameTool && skipSame == OnOffSetting::kUnset)
-      zMayHaveMoved(program, b.line, "M06 of the tool already in the spindle with Setting 49 (skip same tool change) "
+      zMayHaveMoved(program, line, "M06 of the tool already in the spindle with Setting 49 (skip same tool change) "
                                      "not set in the machine file");
     switch (opt_.toolChangeXY) {
       case ToolChangeXY::kUnknown: q_[0] = q_[1] = kNaN; break;
@@ -824,7 +1048,7 @@ class Simulator {
     // Stock: cut what the old tool did, refresh the mesh.
     commitStock();
     refreshStockIfChanged("tool change", nextMotion - 1);
-    setTool(newTool, program, b.line, nextMotion);
+    setTool(newTool, program, line, nextMotion);
   }
 
   void setTool(int number, const std::string& program, int line, long long nextMotion) {
@@ -982,9 +1206,16 @@ class Simulator {
   // ----- motion --------------------------------------------------------------------------------
 
   // Machine coordinate of axis a for program value p in the motion's work offset.
+  // `offset` is the motion's effective offset (offsetOf); NaN on an axis whose work offset value
+  // is not known (G10 on an offset the job does not give).
   bool machineOf(int a, double p, Vec3 offset, double& out, std::string& why) const {
     if (!known(p)) {
       why = std::string("the interpreter does not know the ") + kAxisName[a] + " position";
+      return false;
+    }
+    if (!known(comp(offset, a))) {
+      auto w = woWhy_.find(curWcs_);
+      why = curWcs_ + " " + kAxisName[a] + " is not known (" + (w == woWhy_.end() ? std::string("?") : w->second) + ")";
       return false;
     }
     out = p + comp(offset, a);
@@ -994,6 +1225,7 @@ class Simulator {
         return false;
       }
       out += hValue_;
+      usedH_ = true;
     }
     return true;
   }
@@ -1161,21 +1393,32 @@ class Simulator {
     }
   }
 
-  void motion(const Motion& m, const BlockWords& b, long long mi) {
+  void motion(const Motion& m, long long mi) {
     motionSeq_[mi] = seq_;
     lastWcs_ = m.wcs;
+    lastShift_ = m.localShift;
+    curWcs_ = m.wcs;
+    usedH_ = false;
     auto fail = [&](const std::string& why) { cannot(m.program, m.line, mi, why, &m); };
+    // Axis words of the motion's own block (an axis the block does not name does not move).
+    const BlockWords* b = lines_.at(m.program, m.line);
+    if (!b) return fail("the block of this motion cannot be read back from the program text");
+    const bool cmd[3] = {b->get('X').has_value(), b->get('Y').has_value(), b->get('Z').has_value()};
+    const bool incremental = m.incremental;
     if (tool_ == 0) {
-      // "G91 G28 Z0." before the first M06 (a common program start): the spindle goes straight
-      // up to machine Z home with whatever tool is in it. Accepted with a stated assumption;
-      // every other motion without a known tool cannot be verified.
-      const bool zHome = b.hasG(28) && incremental_ && b.get('Z').has_value() && *b.get('Z') == 0.0 &&
-                         !b.get('X').has_value() && !b.get('Y').has_value();
-      if (zHome && (m.kind == MotionKind::kHome || m.kind == MotionKind::kRapid)) {
-        if (m.kind == MotionKind::kHome) {
-          q_[2] = 0.0;
-          assume("a Z-only G28 retract before the first M06 moves an unknown tool straight up to machine Z home; "
-                 "nothing may hang over the tool at program start");
+      // "G91 G28 Z0." or "G53 Z<top of travel>" before the first M06 (a common program start):
+      // the spindle goes straight up to machine Z home with whatever tool is in it. Accepted
+      // with a stated assumption; every other motion without a known tool cannot be verified.
+      const bool zHome = m.g28Block && incremental && cmd[2] && *b->get('Z') == 0.0 && !cmd[0] && !cmd[1];
+      const bool zTop = m.machineCoords && known(m.machineTo.z) && !known(m.machineTo.x) && !known(m.machineTo.y) &&
+                        m.machineTo.z >= jointMax_[2] - kLimitTol && m.machineTo.z <= jointMax_[2] + kLimitTol;
+      if ((zHome && (m.kind == MotionKind::kHome || m.kind == MotionKind::kRapid)) || zTop) {
+        if (m.kind == MotionKind::kHome || zTop) {
+          q_[2] = zTop ? m.machineTo.z : 0.0;
+          assume("a Z-only G28 / G53 retract to the top of Z travel before the first M06 moves an unknown tool "
+                 "straight up; nothing may hang over the tool at program start");
+          recordPath(mi, zTop ? PathKind::kMachineCoordinates : PathKind::kHome, m.program, m.line,
+                     {{kNaN, kNaN, kNaN}, q_}, {}, true);
         }
         ++res_.simulatedMotions;
         return;
@@ -1183,45 +1426,66 @@ class Simulator {
       return fail("no tool is known in the spindle (no M06 before this motion)");
     }
     if (m.tool != tool_)
-      return fail("the interpreter has T" + std::to_string(m.tool) + " in the spindle, the block trace T" +
+      return fail("the interpreter has T" + std::to_string(m.tool) + " in the spindle, the machine model T" +
                   std::to_string(tool_));
     if (!toolOk_) return fail(toolWhy_);
-    const setup::WorkOffset* w = setup::findWorkOffset(job_, m.wcs);
-    if (!w) return fail(m.wcs + " is not set in the job");
-    const Vec3 off = w->value;
+    Vec3 off;
     std::string why;
-    const bool g28 = b.hasG(28);
-    const bool cmd[3] = {b.get('X').has_value(), b.get('Y').has_value(), b.get('Z').has_value()};
+    if (!offsetOf(m, off, why)) return fail(why);
 
     // Machine path (joint space) and whether it is a rapid.
     std::vector<Q> path{q_};
+    std::vector<std::vector<Q>> extraPaths;   // other paths the control may take (swept too)
     bool rapid = m.kind == MotionKind::kRapid || m.kind == MotionKind::kHome;
     double extra = 0.0;
-    std::vector<Seg> segs;
-    if (g28) {
-      if (!cmd[0] && !cmd[1] && !cmd[2])
-        return fail("G28 without axis words homes every axis on the control, but the interpreter does not model it");
-      if (m.kind == MotionKind::kRapid && g28ViaDone_) return fail("unexpected second G28 intermediate motion");
-      // Intermediate point.
-      Q via = q_;
-      for (int a = 0; a < 3; ++a) {
-        if (!cmd[a]) continue;
-        const double word = *b.get(kAxisName[a][0]);
-        if (incremental_ && word == 0.0) continue;  // G91 X0: through the current position
-        if (incremental_ && !consistent(a, m, off, why)) return fail(why);
-        const double viaProg = m.kind == MotionKind::kHome ? comp(m.from, a) : comp(m.to, a);
-        if (!machineOf(a, viaProg, off, via[a], why)) return fail(why);
-      }
-      if (m.kind == MotionKind::kRapid) {
-        g28ViaDone_ = true;
-        path.push_back(via);
-      } else {
-        if (!g28ViaDone_ && via != q_) path.push_back(via);
-        Q home = via;
-        for (int a = 0; a < 3; ++a)
-          if (cmd[a]) home[a] = 0.0;
+    PathKind kind = m.kind == MotionKind::kArc ? PathKind::kArc : m.kind == MotionKind::kLinear ? PathKind::kFeed
+                                                                                                 : PathKind::kRapid;
+    if (m.machineCoords) {
+      // G53: machine coordinates, tool length offset not applied; an axis without a word stays.
+      // The interpreter refuses G53 Z while G43 is active and G53 in G91 or in a cycle.
+      if (m.kind != MotionKind::kRapid) return fail("G53 that is not a rapid");
+      Q to = q_;
+      const double mt[3] = {m.machineTo.x, m.machineTo.y, m.machineTo.z};
+      for (int a = 0; a < 3; ++a)
+        if (known(mt[a])) to[a] = mt[a];
+      path.push_back(to);
+      kind = PathKind::kMachineCoordinates;
+      assume("G53 moves are rapids to the given machine coordinates (no tool length offset), straight and dog-leg "
+             "paths both swept");
+    } else if (m.g28Block) {
+      kind = PathKind::kHome;
+      if (!cmd[0] && !cmd[1] && !cmd[2]) {
+        // G28 without axis words: every axis straight to machine zero [WB p.47]. The order in
+        // which the axes move is not confirmed, so Z-first is swept too (stated).
+        if (m.kind != MotionKind::kHome) return fail("unexpected motion in a G28 block without axis words");
+        Q home{0.0, 0.0, 0.0};
         path.push_back(home);
-        g28ViaDone_ = false;
+        extraPaths.push_back({q_, Q{q_[0], q_[1], 0.0}, home});
+        assume("G28 without axis words moves X, Y and Z to machine zero together (straight and dog-leg paths), or Z "
+               "first: all three paths are swept");
+      } else {
+        if (m.kind == MotionKind::kRapid && g28ViaDone_) return fail("unexpected second G28 intermediate motion");
+        // Intermediate point.
+        Q via = q_;
+        for (int a = 0; a < 3; ++a) {
+          if (!cmd[a]) continue;
+          const double word = *b->get(kAxisName[a][0]);
+          if (incremental && word == 0.0) continue;  // G91 X0: through the current position
+          if (incremental && !consistent(a, m, off, why)) return fail(why);
+          const double viaProg = m.kind == MotionKind::kHome ? comp(m.from, a) : comp(m.to, a);
+          if (!machineOf(a, viaProg, off, via[a], why)) return fail(why);
+        }
+        if (m.kind == MotionKind::kRapid) {
+          g28ViaDone_ = true;
+          path.push_back(via);
+        } else {
+          if (!g28ViaDone_ && via != q_) path.push_back(via);
+          Q home = via;
+          for (int a = 0; a < 3; ++a)
+            if (cmd[a]) home[a] = 0.0;
+          path.push_back(home);
+          g28ViaDone_ = false;
+        }
       }
     } else if (m.kind == MotionKind::kHome) {
       return fail("home motion outside a G28 block");
@@ -1230,7 +1494,7 @@ class Simulator {
       if (m.plane == Plane::kXZ) { u = 2; v = 0; wax = 1; }
       if (m.plane == Plane::kYZ) { u = 1; v = 2; wax = 0; }
       if (!consistent(u, m, off, why) || !consistent(v, m, off, why)) return fail(why);
-      if ((cmd[wax] && incremental_) || m.cutterComp)
+      if ((cmd[wax] && incremental) || m.cutterComp)
         if (!consistent(wax, m, off, why)) return fail(why);
       std::vector<Q> pts;
       const bool helixKnown = cmd[wax] || consistent(wax, m, off, why);
@@ -1246,27 +1510,35 @@ class Simulator {
       const bool all = m.fromCycle || m.cutterComp;
       Q to = q_;
       for (int a = 0; a < 3; ++a) {
-        const bool dep = all || (cmd[a] && incremental_);
+        const bool dep = all || (cmd[a] && incremental);
         if (dep && !consistent(a, m, off, why)) return fail((m.fromCycle ? "canned cycle: " : m.cutterComp ? "cutter compensation: " : "G91: ") + why);
         if (all || cmd[a])
           if (!machineOf(a, comp(m.to, a), off, to[a], why)) return fail(why);
       }
       path.push_back(to);
     }
+    if (usedH_) checkToolLength(m, mi);
 
     // Unknown start or end positions: vertical separation or cannot verify.
     bool unknownPos = false;
     for (const auto& p : path) unknownPos = unknownPos || !allKnown(p);
+    for (const auto& ep : extraPaths)
+      for (const auto& p : ep) unknownPos = unknownPos || !allKnown(p);
     // Travel at every path point; the start is skipped when the previous motion's end checked it.
     for (std::size_t k = 0; k < path.size(); ++k) {
       if (k == 0 && path.size() > 1 && path[0] == lastLimitCheck_) continue;
       limits(path[k], m.program, m.line, mi, &m);
     }
+    for (const auto& ep : extraPaths)
+      for (std::size_t k = 1; k + 1 < ep.size(); ++k) limits(ep[k], m.program, m.line, mi, &m);
     lastLimitCheck_ = path.back();
     if (unknownPos) {
-      if (!verticallySeparated(path, why)) return fail(why);
+      std::vector<Q> all = path;
+      for (const auto& ep : extraPaths) all.insert(all.end(), ep.begin(), ep.end());
+      if (!verticallySeparated(all, why)) return fail(why);
       assume("motions from an unknown X/Y position are accepted only when every tool and machine body stays " +
              fmt(opt_.nearMissClearance) + " mm or more above or below everything it could reach");
+      recordPath(mi, kind, m.program, m.line, path, {}, true);
       q_ = path.back();
       ++res_.simulatedMotions;
       return;
@@ -1288,15 +1560,19 @@ class Simulator {
       }
     }
 
+    std::vector<Seg> segs;
     for (std::size_t k = 0; k + 1 < path.size(); ++k) {
       if (rapid) {
-        for (auto& s : rapidSegments(path[k], path[k + 1])) segs.push_back(s);
+        for (auto& sg : rapidSegments(path[k], path[k + 1])) segs.push_back(sg);
       } else {
         segs.push_back({path[k], path[k + 1], extra});
       }
     }
+    for (const auto& ep : extraPaths)
+      for (std::size_t k = 0; k + 1 < ep.size(); ++k) segs.push_back({ep[k], ep[k + 1], 0.0});
     if (path.size() == 1) segs.push_back({q_, q_, extra});
     sweepAll(segs, rapid, m, mi, "");
+    recordPath(mi, kind, m.program, m.line, path, segs, false, extraPaths);
     addStock(mi, path, rapid);
     q_ = path.back();
     ++res_.simulatedMotions;
@@ -1307,6 +1583,43 @@ class Simulator {
         if (v.ok() && stock_->meshVolume() - v.value() >= opt_.stockRefreshVolume) refreshStock("volume", mi);
       }
     }
+  }
+
+  // Result path of one motion (or tool-change move) as swept: the main polyline, and every other
+  // polyline swept for it (the dog-leg of each rapid leg, Z-first for G28 without axis words).
+  void recordPath(long long mi, PathKind kind, const std::string& program, int line, const std::vector<Q>& path,
+                  const std::vector<Seg>& segs, bool fromUnknown, const std::vector<std::vector<Q>>& extra = {}) {
+    SweptPath p;
+    p.motionIndex = mi;
+    p.kind = kind;
+    p.program = program;
+    p.line = line;
+    p.tool = tool_;
+    p.fromUnknown = fromUnknown;
+    auto v = [](const Q& q) { return Vec3{q[0], q[1], q[2]}; };
+    for (const auto& q : path) p.joints.push_back(v(q));
+    // Dog-leg: the segments rapidSegments() added after each straight leg, chained.
+    if (!fromUnknown && (kind == PathKind::kRapid || kind == PathKind::kHome ||
+                         kind == PathKind::kMachineCoordinates || kind == PathKind::kToolChangeMove)) {
+      std::vector<Vec3> dog;
+      for (std::size_t k = 0; k + 1 < path.size(); ++k) {
+        const auto legs = rapidSegments(path[k], path[k + 1]);
+        if (legs.size() < 2) {
+          dog.push_back(v(path[k]));
+          continue;
+        }
+        for (std::size_t j = 1; j < legs.size(); ++j) dog.push_back(v(legs[j].a));
+      }
+      if (!path.empty()) dog.push_back(v(path.back()));
+      if (dog != p.joints) p.alternates.push_back(dog);
+    }
+    (void)segs;
+    for (const auto& ep : extra) {
+      std::vector<Vec3> e;
+      for (const auto& q : ep) e.push_back(v(q));
+      p.alternates.push_back(e);
+    }
+    res_.sweptPaths.push_back(std::move(p));
   }
 
   // Every moving-vs-static body set of every world stays vertically apart by more than the
@@ -1451,6 +1764,8 @@ class Simulator {
         f.other = ob ? ob->name : "?";
         f.otherRole = ob ? ob->role : BodyRole::kMachineBody;
         f.distance = c.at.distance;
+        f.pointMoving = c.at.first == wb.id ? c.at.pointOnFirst : c.at.pointOnSecond;
+        f.pointOther = c.at.first == wb.id ? c.at.pointOnSecond : c.at.pointOnFirst;
         for (int a = 0; a < 3; ++a) f.at[a] = s.a[a] + (s.b[a] - s.a[a]) * c.t;
         if (isContact) {
           f.kind = classify(w, wb, f.otherRole, rapid);
@@ -1608,6 +1923,21 @@ class Simulator {
     is.axes = axes(f.at);
     fillContext(is, &m);
     if (f.otherRole == BodyRole::kStock) is.stockSnapshot = stockState;
+    // Contact point: from the static link frame to the machine (base) frame at the contact
+    // pose, and to the motion's work coordinates (part zero of its work offset plus shifts).
+    {
+      const auto ps = poses(f.at);
+      const Frame& st = ps[static_cast<std::size_t>(w.staticLink)];
+      const Frame wpInv = inverse(ps[static_cast<std::size_t>(wp_)]);
+      Vec3 off;
+      std::string why;
+      const Vec3 zero = offsetOf(m, off, why) ? partZero(off) : Vec3{kNaN, kNaN, kNaN};
+      is.hasContactPoint = true;
+      is.contactMachine = st.toParent(f.pointOther);
+      is.contactWork = wpInv.toParent(is.contactMachine) - zero;
+      is.movingPointMachine = st.toParent(f.pointMoving);
+      is.movingPointWork = wpInv.toParent(is.movingPointMachine) - zero;
+    }
     is.message = where(m.program, m.line) + ": " + issueKindName(f.kind) + ": " + wb.name + " / " + f.other +
                  (f.kind == IssueKind::kNearMiss ? " within " + fmt(f.distance) + " mm" : "") + " at X" + fmt(f.at[0]) +
                  " Y" + fmt(f.at[1]) + " Z" + fmt(f.at[2]) + " (" + m.wcs +
@@ -1668,20 +1998,36 @@ class Simulator {
   double erosion_ = 0.0;
   std::string sweepError_;
 
+  // Program text, single lines (line_words.h).
+  ProgramLines lines_;
+  std::size_t appliedChanges_ = 0;    // InterpResult::offsetChanges applied so far
+  std::size_t nextEvent_ = 0;         // next InterpResult::events entry
+
+  // Control tables as the run changes them (G10). NaN axis / missing register: not known.
+  std::map<std::string, Vec3> wo_;
+  std::map<std::string, std::string> woWhy_;
+  std::map<int, double> hRegs_;       // H register -> geometry + wear
+  std::map<int, setup::OffsetRegister> hParts_;
+  std::map<int, std::string> hWhy_;
+  Vec3 g52Start_;                     // job g52_at_start (zero when unset: a setup issue then)
+
   // Machine state.
   Q q_{kNaN, kNaN, kNaN};
   Q lastLimitCheck_{kNaN, kNaN, kNaN};
-  bool incremental_ = false;
   bool lengthComp_ = false, hKnown_ = true;
   int hRegister_ = -1;
   double hValue_ = 0.0;
   std::string lengthWhy_, zWhy_;
-  int selectedTool_ = 0, tool_ = 0;
+  std::string lengthProgram_;         // where the current G43/G49 state was set
+  int lengthLine_ = 0;
+  std::set<std::tuple<int, int, double>> lengthChecked_;  // (tool, H, value) checked
+  mutable bool usedH_ = false;        // the current motion placed Z with H
+  int tool_ = 0;
   bool toolOk_ = false, hasShank_ = false;
   std::string toolWhy_;
   ToolAssembly assembly_;
-  std::string lastWcs_ = "G54";
-  long long nextMotion_ = -1;         // index of the next interpreted motion (for block issues)
+  std::string lastWcs_ = "G54", curWcs_ = "G54";
+  Vec3 lastShift_;
   bool g28ViaDone_ = false;
 
   // Stock.
@@ -1812,6 +2158,18 @@ const char* runStatusName(RunStatus s) {
     case RunStatus::kVerified: return "verified";
     case RunStatus::kIssuesFound: return "issues_found";
     case RunStatus::kCannotVerify: return "cannot_verify";
+  }
+  return "?";
+}
+
+const char* pathKindName(PathKind k) {
+  switch (k) {
+    case PathKind::kFeed: return "feed";
+    case PathKind::kArc: return "arc";
+    case PathKind::kRapid: return "rapid";
+    case PathKind::kHome: return "home";
+    case PathKind::kMachineCoordinates: return "machine_coordinates";
+    case PathKind::kToolChangeMove: return "tool_change_move";
   }
   return "?";
 }

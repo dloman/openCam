@@ -366,8 +366,37 @@ ControllerProfile readProfile(Reader& r, const Node& obj, const std::string& pat
   p.compMaxNonPlaneBlocks = r.integer(obj, path, "comp_max_non_plane_blocks", 0, 10);
   p.dwellPWithoutDecimal = static_cast<DwellPWithoutDecimal>(r.choice(obj, path, "dwell_p_without_decimal", kDwell));
   p.skipSameToolChange = static_cast<OnOffSetting>(r.choice(obj, path, "skip_same_tool_change", kOnOff));
+  // Version 3 (machine profile keys that map to interpreter options).
+  static const char* const kShift[] = {"unset", "x_plus", "x_minus", "y_plus", "y_minus"};
+  p.g76G77Shift = static_cast<BoringShift>(r.choice(obj, path, "g76_g77_shift", kShift));
+  static const char* const kCoord[] = {"unset", "fanuc", "haas", "yasnac"};
+  static const CoordinateSystemStyle kCoordValue[] = {CoordinateSystemStyle::kUnset, CoordinateSystemStyle::kFanuc,
+                                                      CoordinateSystemStyle::kHaas, CoordinateSystemStyle::kYasnac};
+  p.coordinateSystem = kCoordValue[r.choice(obj, path, "coordinate_system", kCoord)];
+  // true, false, or "unset" (depends on the software version).
+  if (const Node* g = r.member(obj, path, "g154_selects_work_offset", true)) {
+    if (g->isBool()) p.g154SelectsWorkOffset = g->boolean() ? YesNoSetting::kYes : YesNoSetting::kNo;
+    else if (g->isString() && g->string() == "unset") p.g154SelectsWorkOffset = YesNoSetting::kUnset;
+    else r.fail(ErrorCode::kParse, at(path, "g154_selects_work_offset"), "expected true, false, or \"unset\"");
+  }
+  p.optionalStop = static_cast<OnOffSetting>(r.choice(obj, path, "optional_stop", kOnOff));
   r.noUnknownKeys(obj, path);
   return p;
+}
+
+// "timing": cycle-time values (not used by the safety checks). 0 = not given.
+MachineTiming readTiming(Reader& r, const Node& obj, const std::string& path) {
+  MachineTiming t;
+  if (const Node* a = r.member(obj, path, "axis_acceleration", true)) {
+    t.axisAcceleration = r.vec3Value(*a, at(path, "axis_acceleration"), 1.0e6);
+    if (r.ok() && (t.axisAcceleration.x < 0 || t.axisAcceleration.y < 0 || t.axisAcceleration.z < 0))
+      r.fail(ErrorCode::kInvalidArgument, at(path, "axis_acceleration"), "must be >= 0 (mm/s^2; 0 = not given)");
+  }
+  t.toolChangeSeconds = r.number(obj, path, "tool_change_seconds", 0.0, 600.0);
+  t.spindleStartSeconds = r.number(obj, path, "spindle_start_seconds", 0.0, 600.0);
+  t.spindleStopSeconds = r.number(obj, path, "spindle_stop_seconds", 0.0, 600.0);
+  r.noUnknownKeys(obj, path);
+  return t;
 }
 
 // --- job file ------------------------------------------------------------------------------------
@@ -665,6 +694,7 @@ Result<MachineFile> parseMachineFile(std::string_view json) {
   }
 
   if (const Node* p = r.object(root, "", "controller_profile")) f.profile = readProfile(r, *p, "controller_profile");
+  if (const Node* t = r.object(root, "", "timing")) f.timing = readTiming(r, *t, "timing");
   if (const Node* s = r.object(root, "", "shop_rules")) {
     f.shopRules.hMustMatchT = r.boolean(*s, "shop_rules", "h_must_match_t");
     f.shopRules.dMustMatchT = r.boolean(*s, "shop_rules", "d_must_match_t");
@@ -840,6 +870,12 @@ Result<JobFile> parseJobFile(std::string_view json) {
     r.noUnknownKeys(*t, tp);  // setter_top_z with "tool_length" is an unknown key
   }
   if (r.ok()) j.lengthCheckTolerance = r.positive(root, "", "length_check_tolerance", 10.0);
+  // G52 left on the control: [x, y, z] (a length, scaled in inch files) or "unset".
+  if (const Node* g = r.ok() ? r.member(root, "", "g52_at_start", true) : nullptr) {
+    if (g->isString() && g->string() == "unset") j.g52AtStart.reset();
+    else if (g->isArray()) j.g52AtStart = r.vec3Value(*g, "g52_at_start");
+    else r.fail(ErrorCode::kParse, "g52_at_start", "expected [x, y, z] or \"unset\"");
+  }
   if (r.ok()) j.placeholders = readPlaceholders(r, root);
   r.noUnknownKeys(root, "");
   if (!r.ok()) return r.error();

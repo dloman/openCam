@@ -71,11 +71,13 @@ CYCLE_TIME=(engine/sim/cycle_time/calibration.cc engine/sim/cycle_time/cycle_tim
 build cycle_time_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" "${SETUP[@]}" "${CYCLE_TIME[@]}" \
   engine/sim/cycle_time/cycle_time_test.cc
 # Machine simulation (V4): fake CollisionWorld tests only (the FCL tests need Bazel).
-MACHINE=(engine/sim/machine/block_trace.cc engine/sim/machine/heightmap_mesh.cc engine/sim/machine/kinematics.cc
+MACHINE=(engine/sim/machine/block_trace.cc engine/sim/machine/line_words.cc engine/sim/machine/heightmap_mesh.cc
+         engine/sim/machine/kinematics.cc
          engine/sim/machine/machine_sim.cc engine/sim/machine/tool_bodies.cc)
 build machine_fake_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" \
   "${SETUP[@]}" "${HEIGHTMAP[@]}" engine/fakes/fake_collision_world.cc "${MACHINE[@]}" engine/sim/machine/test_setup.cc \
-  engine/sim/machine/kinematics_test.cc engine/sim/machine/machine_sim_fake_test.cc
+  engine/sim/machine/kinematics_test.cc engine/sim/machine/machine_sim_fake_test.cc \
+  engine/sim/machine/machine_sim_state_test.cc
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0

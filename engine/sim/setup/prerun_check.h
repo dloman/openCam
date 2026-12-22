@@ -64,8 +64,9 @@ struct ProgramUsage {
 // does (comments in parentheses or after ';', '%' lines, block delete per `blockDelete`). The
 // tool in the spindle follows T ... M6 in file order. It is unknown (0) at the start of every
 // text (the control keeps whatever tool the last program left) and again after M30, M2, or M99,
-// because blocks after those run only from M97 / M98 calls. Macro syntax (#, [ ]), G10, G154
-// without P1..P99, and work offset codes other than G54-G59 / G154 P are recorded as problems.
+// because blocks after those run only from M97 / M98 calls. Macro syntax (#, [ ]), G154 without
+// P1..P99, and non-integer work offset codes are recorded as problems. G110-G129 are recorded as
+// G154 P1-P20. G10 is not a problem: the machine model applies offset changes (machine_sim.h).
 ProgramUsage scanProgramUsage(std::string_view text, const std::string& program, bool blockDelete);
 void mergeUsage(ProgramUsage& into, const ProgramUsage& more);
 
@@ -91,6 +92,7 @@ enum class IssueKind {
   kWorkOffsetOutsideTravel,   // work offset X/Y, or Z0 with an H, outside machine travel; carries
                               // the line where the program first selects that work offset
   kProgramScan,               // the program scan could not read a line
+  kG52AtStartUnset,           // the job does not say which G52 shift the control starts with
 };
 
 struct Issue {
@@ -117,9 +119,17 @@ struct SimulationInputs {
 };
 
 // Builds what the interpreter and the machine model need. `subprogramTexts` must hold exactly
-// the job's subprograms (O number -> text). Errors: kUnsupported when the profile asks for
-// behaviour the interpreter does not model (power-up in inch), kNotFound / kInvalidArgument
-// when subprogram texts are missing or not listed in the job.
+// the job's subprograms (O number -> text). Errors: kNotFound / kInvalidArgument when
+// subprogram texts are missing or not listed in the job.
+//
+// Profile -> InterpOptions: power_up_units -> controlInInch, g83/g73 values, arc tolerance,
+// block delete, nesting, D measure, comp start-up (Fanuc style only), non-plane blocks,
+// dwell_p_without_decimal -> dwellPUnits (milliseconds -> kDecimalSecondsIntegerMilliseconds,
+// seconds -> kSeconds), g76_g77_shift -> boringShift (Setting 27), coordinate_system ->
+// coordinateSystem (Setting 33), g154_selects_work_offset -> g154SelectsWorkOffset (true only
+// when the file says true), optional_stop -> optionalStop. allowOffsetChanges and
+// allowMachineCoordinateMoves are true: the machine model (V4) places G53 moves and applies
+// G10 / G52 / G92 changes (machine_sim.h).
 Result<SimulationInputs> buildSimulationInputs(const Setup& setup,
                                                const std::map<int, std::string>& subprogramTexts);
 

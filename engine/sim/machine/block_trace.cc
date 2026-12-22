@@ -15,59 +15,6 @@ Error located(const std::string& program, int line, const std::string& msg) {
                    (program.empty() ? "" : program + " ") + "line " + std::to_string(line) + ": " + msg);
 }
 
-// Same rules as engine/sim/interp parseLine(). Returns nullopt for blank / skipped lines.
-Result<std::optional<BlockWords>> parseLine(std::string_view raw, int line, bool blockDelete,
-                                            const std::string& program) {
-  std::string s;
-  int paren = 0;
-  for (char c : raw) {
-    if (c == '(') { ++paren; continue; }
-    if (c == ')') { if (paren == 0) return located(program, line, "unbalanced ')'"); --paren; continue; }
-    if (paren) continue;
-    if (c == ';') break;
-    s += c;
-  }
-  if (paren) return located(program, line, "unterminated comment");
-  std::size_t i = 0;
-  while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
-  if (i < s.size() && s[i] == '%') return std::optional<BlockWords>{};
-  if (i < s.size() && s[i] == '/') {
-    if (blockDelete) return std::optional<BlockWords>{};
-    ++i;
-  }
-  BlockWords b;
-  b.line = line;
-  static const std::string kLetters = "GMNOTSFHDLXYZIJKRQP";
-  while (i < s.size()) {
-    const char ch = static_cast<char>(std::toupper(static_cast<unsigned char>(s[i])));
-    if (std::isspace(static_cast<unsigned char>(ch))) { ++i; continue; }
-    if (kLetters.find(ch) == std::string::npos) return located(program, line, std::string("unsupported word '") + s[i] + "'");
-    ++i;
-    while (i < s.size() && s[i] == ' ') ++i;
-    std::size_t j = i;
-    if (j < s.size() && (s[j] == '+' || s[j] == '-')) ++j;
-    while (j < s.size() && (std::isdigit(static_cast<unsigned char>(s[j])) || s[j] == '.')) ++j;
-    if (j == i) return located(program, line, std::string("letter '") + ch + "' without a number");
-    std::string num(s.substr(i, j - i));
-    if (!num.empty() && num[0] == '+') num.erase(0, 1);
-    if (!num.empty() && num.back() == '.') num += '0';
-    if (!num.empty() && (num[0] == '.' || (num[0] == '-' && num.size() > 1 && num[1] == '.')))
-      num.insert(num[0] == '-' ? 1 : 0, "0");
-    double v = 0.0;
-    auto [p, ec] = std::from_chars(num.data(), num.data() + num.size(), v);
-    if (ec != std::errc() || p != num.data() + num.size()) return located(program, line, "bad number '" + num + "'");
-    i = j;
-    if (ch == 'G') b.g.push_back(v);
-    else if (ch == 'M') b.m.push_back(v);
-    else {
-      if (b.words.count(ch)) return located(program, line, std::string("word '") + ch + "' given twice");
-      b.words[ch] = v;
-    }
-  }
-  if (b.g.empty() && b.m.empty() && b.words.empty()) return std::optional<BlockWords>{};
-  return std::optional<BlockWords>{std::move(b)};
-}
-
 Result<std::vector<BlockWords>> parseProgram(std::string_view text, const std::string& name, bool blockDelete) {
   std::vector<BlockWords> out;
   int line = 0;
@@ -78,7 +25,7 @@ Result<std::vector<BlockWords>> parseProgram(std::string_view text, const std::s
     std::string_view raw = text.substr(start, end - start);
     if (!raw.empty() && raw.back() == '\r') raw.remove_suffix(1);
     ++line;
-    auto b = parseLine(raw, line, blockDelete, name);
+    auto b = parseBlockLine(raw, line, blockDelete, name);
     if (!b.ok()) return b.error();
     if (b.value()) out.push_back(std::move(*b.value()));
     if (end == text.size()) break;
@@ -90,18 +37,6 @@ Result<std::vector<BlockWords>> parseProgram(std::string_view text, const std::s
 bool isInteger(double v) { return std::fabs(v - std::round(v)) < 1e-9 && std::fabs(v) < 1e9; }
 
 }  // namespace
-
-bool BlockWords::hasG(double code) const {
-  return std::any_of(g.begin(), g.end(), [code](double v) { return std::lround(v * 10) == std::lround(code * 10); });
-}
-bool BlockWords::hasM(int code) const {
-  return std::any_of(m.begin(), m.end(), [code](double v) { return std::lround(v) == code; });
-}
-std::optional<double> BlockWords::get(char c) const {
-  auto it = words.find(c);
-  if (it == words.end()) return std::nullopt;
-  return it->second;
-}
 
 Result<BlockTrace> traceExecution(std::string_view mainText, const std::string& mainName,
                                   const std::map<int, std::string>& subprograms, bool blockDelete, int maxNesting,

@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/2",
+  "schema": "hsim.job/3",
   "units": "inch",
   "description": "TEMPLATE for a job on the shop's Haas (classic control in INCH). Every number is a PLACEHOLDER to be replaced with the values on the control's screens, in inch, exactly as shown: work offsets from the WORK ZERO OFFSET page (G54 found on the stock with the Haimer), H values from the TOOL OFFSET page (lengths measured with TOOL OFFSET MESUR on the tool setter on the table), D values from the same page (Setting 40: diameter), the setter top Z, and each tool's real gauge length (gauge line to tip) and holder. Copy this file per job, fill it in, delete each value's entry from placeholders, and hsim stops reporting 'cannot verify' for it. Until then every run is 'cannot verify'. See docs/formats/hsim-setup.md.",
   "machine_id": "shop-haas-vmc",
@@ -42,7 +42,9 @@
   "subprograms": [],
   "tool_length_reference": {"kind": "table_setter", "setter_top_z": -21.0},
   "length_check_tolerance": 0.002,
+  "g52_at_start": "unset",
   "placeholders": [
+    {"field": "g52_at_start", "note": "G52 shift on the control's work offset page (kept through power-up, RESET and M30 with Setting 33 HAAS); enter [x, y, z] in inch, usually [0, 0, 0]"},
     {"field": "tool_length_reference.setter_top_z", "note": "machine Z of the tool setter top: jog the spindle gauge line (no tool) or a gauge tool of known length down onto the setter and read machine Z (subtract the gauge tool length), in inch"},
     {"field": "work_offsets.G54", "note": "G54 X, Y, Z from the WORK ZERO OFFSET page (Haimer on the stock; Z measured from the setter top)"},
     {"field": "length_offsets.1", "note": "H1 geometry and wear from the TOOL OFFSET page"},

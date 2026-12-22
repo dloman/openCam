@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/2",
+  "schema": "hsim.job/3",
   "units": "mm",
   "description": "100 x 60 x 50 block in a vise on 10 mm parallels. Jaws clamp in Y; jaw tops 10 mm below the part top. Converted from tests/hsim/setups/vise_tall.json (V9); all G-code and numbers are test data, not measurements of the shop's machine.",
   "machine_id": "test-vmc-synthetic",
@@ -43,5 +43,6 @@
   "subprograms": [],
   "tool_length_reference": {"kind": "tool_length"},
   "length_check_tolerance": 0.05,
+  "g52_at_start": [0, 0, 0],
   "placeholders": []
 }
