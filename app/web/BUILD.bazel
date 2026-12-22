@@ -10,18 +10,36 @@ filegroup(
         "app.js",
         "hsim_call.js",
         "index.html",
+        "machine_model.js",
         "path_model.js",
         "playback.js",
         "program_view.js",
         "renderer.js",
+        "result_model.js",
         "style.css",
         "worker.js",
     ],
 )
 
-# Examples in the site come from //fixtures/hsim:files (machine and job files) and //fixtures:gcode.
+# Licence notices served by the About panel (verbatim copies of the third-party licence files of
+# the libraries linked into the WebAssembly engine, and openCam's AGPL). three.js's LICENSE ships
+# with it under vendor/three.
+filegroup(
+    name = "licenses",
+    srcs = glob(["licenses/*.txt"]),
+)
+
+# Example programs for the bundled examples menu (hand-written test data for the test machine;
+# not proof that any program is safe). Others come from //fixtures/hsim:files and //fixtures:gcode.
+filegroup(
+    name = "examples",
+    srcs = glob(["examples/*.nc"]),
+)
+
 exports_files([
     "hsim_call.js",
+    "machine_model.js",
     "path_model.js",
     "playback.js",
+    "result_model.js",
 ])

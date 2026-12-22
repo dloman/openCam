@@ -24,41 +24,29 @@
 <body>
   <header class="toolbar">
     <strong class="brand">hsim</strong>
-    <label class="button" title="Machine file (hsim.machine/1)">Open machine…<input id="open-machine" type="file" accept=".json,application/json" hidden></label>
+    <label class="button" title="Machine file (hsim.machine/1)">Machine…<input id="open-machine" type="file" accept=".json,application/json" hidden></label>
     <span id="machine-name" class="filename">no machine</span>
-    <label class="button" title="Job file (hsim.job/1): offsets, tools, stock, fixtures">Open job…<input id="open-job" type="file" accept=".json,application/json" hidden></label>
+    <label class="button" title="Job file (hsim.job/1): offsets, tools, stock, fixtures">Job…<input id="open-job" type="file" accept=".json,application/json" hidden></label>
     <span id="job-name" class="filename">no job</span>
-    <label class="button" title="Main NC program">Open program…<input id="open-program" type="file" accept=".nc,.tap,.txt,.ngc,.cnc,text/plain" hidden></label>
+    <label class="button" title="Main NC program">Program…<input id="open-program" type="file" accept=".nc,.tap,.txt,.ngc,.cnc,text/plain" hidden></label>
     <span id="program-name" class="filename">no program</span>
-    <label class="button" title="Subprogram files the job lists (M98); select several at once">Open subprograms…<input id="open-subprograms" type="file" accept=".nc,.tap,.txt,.ngc,.cnc,text/plain" multiple hidden></label>
+    <label class="button" title="Subprogram files the job lists (M98); select several at once">Subprograms…<input id="open-subprograms" type="file" accept=".nc,.tap,.txt,.ngc,.cnc,text/plain" multiple hidden></label>
     <span id="subprogram-names" class="filename">no subprograms</span>
-    <select id="example" title="Load a fixture program with an example machine and job">
+    <select id="example" title="Load a bundled example: fixture program with an example machine and job">
       <option value="">Examples…</option>
-      <option value="contour">Simple contour (O1001), test machine</option>
-      <option value="peck">Peck drill (O1002), test machine</option>
+      <option value="contour">Simple contour (O1001), test machine: clean</option>
+      <option value="peck">Peck drill (O1002), test machine: clean</option>
+      <option value="crash">Rapid into the vise jaw, test machine: fixture contact</option>
+      <option value="nolength">Missing G43 (tool length), test machine: holder crash</option>
+      <option value="unknown">Unknown code, test machine: cannot verify</option>
       <option value="placeholder">Simple contour on the shop Haas (PLACEHOLDER machine)</option>
     </select>
     <span class="spacer"></span>
-    <button id="rewind" title="Back to start">|◀</button>
-    <button id="back" title="Previous block (←)">◀ Block</button>
-    <button id="play" title="Play / pause (space)">Play</button>
-    <button id="step" title="Single block (→)">Block ▶</button>
-    <label>Speed
-      <select id="speed">
-        <option value="1">1x</option>
-        <option value="2">2x</option>
-        <option value="5">5x</option>
-        <option value="10">10x</option>
-        <option value="25">25x</option>
-        <option value="50">50x</option>
-        <option value="100">100x</option>
-        <option value="max">max</option>
-      </select>
-    </label>
-    <button id="next-issue" title="Jump to the next issue">Next issue</button>
+    <span class="hint">or drop files anywhere</span>
+    <button id="about-open" title="Licences, source code, and what hsim checks">About</button>
   </header>
 
-  <div id="banner" class="banner banner-idle">
+  <div id="banner" class="banner banner-idle" role="status" aria-live="polite">
     <span id="banner-title">Open a machine file, a job file, and an NC program</span>
     <span id="banner-detail"></span>
   </div>
@@ -69,6 +57,14 @@
       <div id="program"></div>
     </section>
     <section class="panel view-panel">
+      <div class="view-tools">
+        <label><input type="checkbox" id="show-machine" checked> machine</label>
+        <label><input type="checkbox" id="show-fixtures" checked> fixtures</label>
+        <label><input type="checkbox" id="show-stock" checked> stock</label>
+        <label><input type="checkbox" id="show-path" checked> path</label>
+        <label><input type="checkbox" id="show-tool" checked> tool</label>
+        <button id="frame" title="Fit the view to the work area">Fit</button>
+      </div>
       <div id="viewport"></div>
       <div class="legend">
         <span><i style="background:#e5484d"></i>rapid</span>
@@ -76,12 +72,38 @@
         <span><i style="background:#0091ff"></i>arc</span>
         <span><i style="background:#8e4ec6"></i>cycle feed</span>
         <span><i style="background:#f76b15"></i>cycle rapid</span>
+        <span><b class="dot dot-error"></b>contact</span>
+        <span><b class="dot dot-warning"></b>near miss</span>
+        <span><b class="dot dot-cannot_verify"></b>cannot verify</span>
+      </div>
+      <div class="transport">
+        <button id="rewind" title="Back to start (Home)">|◀</button>
+        <button id="back" title="Previous block (←)">◀ Block</button>
+        <button id="play" title="Play / pause (space)">Play</button>
+        <button id="step" title="Single block (→)">Block ▶</button>
+        <label title="Accelerated time: machine seconds per second">Speed
+          <select id="speed">
+            <option value="1">1x</option>
+            <option value="2">2x</option>
+            <option value="5">5x</option>
+            <option value="10" selected>10x</option>
+            <option value="25">25x</option>
+            <option value="50">50x</option>
+            <option value="100">100x</option>
+            <option value="max">max</option>
+          </select>
+        </label>
+        <input id="scrub" type="range" min="0" max="10000" value="0" step="1" title="Scrub through the program">
+        <span id="clock" class="clock">0.0 / 0.0 s</span>
+        <button id="prev-issue" title="Previous issue (P)">◀ Issue</button>
+        <button id="next-issue" title="Next issue (N)">Issue ▶</button>
       </div>
       <div id="readout" class="readout"></div>
     </section>
     <section class="panel issues-panel">
-      <h2>Issues <span id="issue-count" class="count">0</span></h2>
+      <h2>Issues <span id="issue-count" class="count">0</span> <span id="issue-breakdown" class="breakdown"></span></h2>
       <div id="setup-info" class="setup-info"></div>
+      <div id="tool-info" class="tool-info"></div>
       <div id="placeholders" class="placeholders" hidden>
         <strong>PLACEHOLDER machine file.</strong> These values are not measurements of the machine, so
         hsim cannot verify any program with it until each is measured and the file is reviewed:
@@ -89,12 +111,47 @@
       </div>
       <ol id="issues"></ol>
       <details>
-        <summary>What "verified" covers in this version</summary>
+        <summary>What the result depends on (assumptions)</summary>
         <ul id="assumptions"></ul>
       </details>
+      <details id="display-notes-box" hidden>
+        <summary>Display notes</summary>
+        <ul id="display-notes"></ul>
+      </details>
       <p class="caution">hsim narrows risk; it does not replace care. Prove out first runs with single
-        block and feed and rapid override (decision 0009).</p>
+        block and feed and rapid override (decision 0009). Times are display pacing, not a cycle-time
+        estimate.</p>
     </section>
   </main>
+
+  <dialog id="about">
+    <h2>About hsim</h2>
+    <p>hsim checks NC programs for the shop's Haas mill on this computer: the engine is compiled to
+      WebAssembly and runs in this browser. Programs, machine and job files are never uploaded.</p>
+    <p><strong>hsim is free software</strong>, part of openCam, licensed under the
+      <a href="licenses/openCam-AGPL-3.0-LICENSE.txt" target="_blank">GNU Affero General Public License,
+      version 3 or later</a>, with NO WARRANTY. Copyright (C) 2026 The cam contributors.</p>
+    <p><strong>Corresponding source.</strong> As the AGPL requires, the complete source code of this
+      program (engine, WebAssembly build, and this web app) is available from
+      <a id="source-link" href="https://github.com/dloman/openCam" target="_blank" rel="noopener">the
+      openCam repository</a>; this site is built by <code>tools/wasm/serve.sh</code>
+      (<code>//tools/wasm:hsim_site</code>). If you received a copy of this site, you are entitled to
+      the source of the version you received from whoever gave it to you.</p>
+    <h3>Third-party software in this site</h3>
+    <table class="licenses">
+      <tr><th>Component</th><th>Version</th><th>Licence</th><th>Notice</th></tr>
+      <tr><td>three.js (3D viewer)</td><td>0.188.0</td><td>MIT</td><td><a href="vendor/three/LICENSE" target="_blank">LICENSE</a></td></tr>
+      <tr><td>FCL, Flexible Collision Library (contact checks)</td><td>0.7.0</td><td>BSD-3-Clause</td><td><a href="licenses/fcl-0.7.0-LICENSE.txt" target="_blank">LICENSE</a></td></tr>
+      <tr><td>Eigen (used by FCL)</td><td>3.4.1</td><td>MPL-2.0 (some files Apache-2.0, BSD-3-Clause)</td><td><a href="licenses/eigen-3.4.1-COPYING.MPL2.txt" target="_blank">MPL-2.0</a>, <a href="licenses/eigen-3.4.1-COPYING.APACHE.txt" target="_blank">Apache</a>, <a href="licenses/eigen-3.4.1-COPYING.BSD.txt" target="_blank">BSD</a>, <a href="licenses/eigen-3.4.1-COPYING.README.txt" target="_blank">README</a>. Source: <a href="https://gitlab.com/libeigen/eigen/-/tree/3.4.1" target="_blank" rel="noopener">gitlab.com/libeigen/eigen</a></td></tr>
+      <tr><td>libccd (used by FCL)</td><td>2.1</td><td>BSD-3-Clause</td><td><a href="licenses/libccd-2.1-BSD-LICENSE.txt" target="_blank">BSD-LICENSE</a></td></tr>
+      <tr><td>Emscripten runtime (JavaScript glue, libc wrappers)</td><td>7.0.5</td><td>MIT (Emscripten is MIT or NCSA)</td><td><a href="licenses/emscripten-7.0.5-LICENSE.txt" target="_blank">LICENSE</a></td></tr>
+      <tr><td>musl libc (as bundled in Emscripten)</td><td>7.0.5</td><td>MIT</td><td><a href="licenses/emscripten-musl-COPYRIGHT.txt" target="_blank">COPYRIGHT</a></td></tr>
+      <tr><td>libc++, libc++abi, compiler-rt, libunwind (as bundled in Emscripten)</td><td>7.0.5</td><td>Apache-2.0 WITH LLVM-exception</td><td><a href="licenses/emscripten-llvm-runtimes-LICENSE.txt" target="_blank">LICENSE.TXT</a></td></tr>
+      <tr><td>dlmalloc (as bundled in Emscripten)</td><td>7.0.5</td><td>CC0-1.0 (public domain)</td><td><a href="licenses/emscripten-dlmalloc-NOTICE.txt" target="_blank">notice</a></td></tr>
+    </table>
+    <p class="muted">Registered in <code>tools/deps_registry/registry.yaml</code>. Licence files are
+      served from this site, so they work offline.</p>
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
 </body>
 </html>

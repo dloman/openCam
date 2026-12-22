@@ -6,7 +6,8 @@
 // {ok: false}, which the UI shows as "cannot verify". Nothing leaves the machine.
 //
 // Message in:  {id, machine, job, program, subprograms: [{name, text}]}  (all strings)
-// Message out: {id, ok: true, result} or {id, ok: false, error}
+// Message out: {id, ok: true, header, data} (header: parsed result JSON; data: the binary blob as
+//              a transferred ArrayBuffer) or {id, ok: false, error}
 import createHsimEngine from "./engine/hsim_engine.js";
 import { callHsimRun } from "./hsim_call.js";
 
@@ -21,8 +22,8 @@ self.onmessage = async (event) => {
   const { id, machine, job, program, subprograms } = event.data;
   try {
     const mod = await engine();
-    const json = callHsimRun(mod, machine, job, program, subprograms || []);
-    self.postMessage({ id, ok: true, result: JSON.parse(json) });
+    const { json, data } = callHsimRun(mod, machine, job, program, subprograms || []);
+    self.postMessage({ id, ok: true, header: JSON.parse(json), data }, [data]);
   } catch (err) {
     // An abort leaves the module unusable: start a fresh instance next time.
     enginePromise = null;

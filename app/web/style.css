@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
    Copyright (C) 2026 The cam contributors */
-/* hsim layout: toolbar, status banner, three panels (program, 3D view, issues). */
+/* hsim layout: toolbar, status banner, three panels (program, machine view, issues), About dialog.
+   Colours: red = contact / error, amber = near miss / warning, violet = cannot verify. */
 :root {
   --bg: #111316; --panel: #1b1e23; --text: #e6e8eb; --muted: #9aa1ab; --line: #2b3038;
-  --ok: #1f7a4a; --issues: #a33b1d; --cannot: #8a5a00; --error: #ff6b6b; --warn: #f5d90a; --cv: #ffb224;
+  --ok: #1f7a4a; --issues: #a33b1d; --cannot: #6b4a9e; --error: #ff6b6b; --warn: #ffb224; --cv: #c39bff;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
@@ -63,3 +64,28 @@ details { padding: 6px 10px; border-top: 1px solid var(--line); color: var(--mut
 .placeholders ul { margin: 4px 0 0; padding-left: 18px; }
 .placeholders code { color: var(--cv); }
 .panel h2 select { margin-left: 8px; padding: 0 4px; font-size: 12px; text-transform: none; }
+.hint { color: var(--muted); font-size: 12px; }
+body.dropping { outline: 3px dashed #4a90d9; outline-offset: -6px; }
+.view-tools { display: flex; gap: 12px; align-items: center; padding: 4px 10px; font-size: 12px; color: var(--muted);
+  border-bottom: 1px solid var(--line); }
+.view-tools label { cursor: pointer; }
+.legend { top: 36px; flex-wrap: wrap; pointer-events: none; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+.dot-error { background: #ff3b3b; } .dot-warning { background: #ffb224; } .dot-cannot_verify { background: #c39bff; }
+.transport { display: flex; gap: 6px; align-items: center; padding: 4px 10px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.transport #scrub { flex: 1; min-width: 120px; }
+.clock { font: 12px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); min-width: 13ch; text-align: right; }
+.issue-selected { background: #2a3140; }
+.issue-near { border-left-color: var(--warn); }
+.breakdown { font-size: 11px; text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.tool-info { font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.tool-info:empty { display: none; }
+.tool-row { padding: 2px 10px; }
+.tool-mismatch { color: var(--warn); }
+dialog#about { max-width: 820px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+dialog#about::backdrop { background: rgba(0, 0, 0, .6); }
+dialog#about a { color: #7ab7ff; }
+dialog#about h2 { margin-top: 0; }
+.licenses { border-collapse: collapse; font-size: 12px; width: 100%; }
+.licenses th, .licenses td { border-bottom: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
+.muted { color: var(--muted); font-size: 12px; }

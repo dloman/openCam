@@ -1,22 +1,28 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 The cam contributors
-# Task A4: hsim C API (hsim_api.h) over the V7 setup files and pre-run checks, the V1/V6
-# interpreter, V2 height-map stock and V3 posted-program check. Built natively for tests and to
-# WebAssembly for the browser (//tools/wasm).
+# Task A4: hsim C API version 3 (hsim_api.h) over the V7 setup files and pre-run checks, the V1/V6
+# interpreter and the V4 machine simulation (FCL CollisionWorld), plus the display data of
+# hsim_scene.h. Built natively for tests and to WebAssembly for the browser (//tools/wasm).
 package(default_visibility = ["//visibility:public"])
 
 cc_library(
     name = "hsim_api",
-    srcs = ["hsim_api.cc"],
+    srcs = [
+        "hsim_api.cc",
+        "hsim_scene.cc",
+        "hsim_scene.h",
+        "json_write.h",
+    ],
     hdrs = ["hsim_api.h"],
     # WebAssembly builds use wasm exception handling so hsim_run() can turn an exception (out of
     # memory, or one escaping a library such as FCL when V4 is linked) into "cannot verify"
     # instead of aborting the module. Ignored by native toolchains.
     features = ["wasm_exceptions"],
     deps = [
+        "//engine/adapters/fcl",
         "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/machine",
         "//engine/sim/setup",
-        "//engine/sim/verify:posted_program_check",
         "//engine/stock/heightmap:heightmap_stock",
         "//engine/types",
     ],
