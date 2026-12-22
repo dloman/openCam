@@ -276,7 +276,17 @@ class Simulator {
  public:
   Simulator(const MachineSimInput& in, const CollisionWorldFactory& factory, const SimOptions& opt)
       : in_(in), setup_(*in.setup), job_(in.setup->job), machine_(in.setup->machine.machine), factory_(factory),
-        opt_(opt) {}
+        opt_(opt) {
+    // The machine file's tool_change_xy decides the M06 X/Y move when it is set; the SimOptions
+    // value is used only while the machine file says "unset" (machine_sim.h).
+    switch (setup_.machine.profile.toolChangeXY) {
+      case setup::ToolChangeXYSetting::kUnset: break;
+      case setup::ToolChangeXYSetting::kStay: opt_.toolChangeXY = ToolChangeXY::kStay; break;
+      case setup::ToolChangeXYSetting::kToolChangePosition:
+        opt_.toolChangeXY = ToolChangeXY::kMoveToToolChangePosition;
+        break;
+    }
+  }
 
   Result<MachineSimResult> run() {
     res_.interpretedMotions = in_.interp->motions.size();
@@ -853,6 +863,18 @@ class Simulator {
     const auto& motions = in_.interp->motions;
     const Motion* cur = k < motions.size() ? &motions[k] : nullptr;
     const long long next = static_cast<long long>(k);
+    ownBlockLengthChange_ = false;
+    // 0. G28 cancels G43 when the machine file says so (g28_cancels_length_offset true), after
+    //    the G28 block's own moves: the same rule as the interpreter (InterpOptions::
+    //    g28LengthOffset). Nothing moves; Z is placed by machine position after G28.
+    if (k > 0 && motions[k - 1].g28Block && motions[k - 1].kind == MotionKind::kHome &&
+        setup_.machine.profile.g28CancelsLengthOffset == setup::YesNoSetting::kYes && lengthComp_) {
+      lengthComp_ = false;
+      hRegister_ = -1;
+      lengthProgram_ = motions[k - 1].program;
+      lengthLine_ = motions[k - 1].line;
+      refreshH();
+    }
     // 1. Offset changes before motion k. They move nothing; order against the events below does
     //    not matter (M06 moves in machine coordinates).
     const auto& changes = in_.interp->offsetChanges;
@@ -920,8 +942,19 @@ class Simulator {
     const BlockWords* own = lines_.at(cur->program, cur->line);
     if (own && (own->hasG(43) || own->hasG(49)) && (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_ ||
                                                     !ownBlockPlacesZ(*cur, *own))) {
-      if (ownBlockPlacesZ(*cur, *own)) setLengthFromBlock(*own, cur->program);
-      else lengthBlockWithoutZ(*own, cur->program);
+      if (ownBlockPlacesZ(*cur, *own)) {
+        // The interpreter's start Z of this motion is where the tool stood under the H in force
+        // before the block (it keeps the program position when H changes); keep that H for
+        // consistent() on Z. The block's own H applies to the end of the move.
+        ownBlockLengthChange_ = true;
+        prevLengthComp_ = lengthComp_;
+        prevHKnown_ = hKnown_;
+        prevHValue_ = hValue_;
+        prevLengthWhy_ = lengthWhy_;
+        setLengthFromBlock(*own, cur->program);
+      } else {
+        lengthBlockWithoutZ(*own, cur->program);
+      }
     }
     // 4. Safety net: the state V4 followed must be the interpreter's.
     if (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_) {
@@ -1356,7 +1389,23 @@ class Simulator {
       why = std::string(kAxisName[a]) + " machine position unknown" + (a == 2 && !zWhy_.empty() ? " (" + zWhy_ + ")" : "");
       return false;
     }
-    if (!machineOf(a, comp(m.from, a), offset, mq, why)) return false;
+    if (a == 2 && ownBlockLengthChange_) {
+      // G43 H / G49 in this block with a G91 Z word: the start Z is mapped with the H in force
+      // before the block (see between(), step 3). The end is mapped with the new H by machineOf,
+      // so the move is the increment plus the change of H, as the control moves it.
+      if (!known(m.from.z)) {
+        why = "the interpreter does not know the Z position";
+        return false;
+      }
+      if (!known(offset.z)) return machineOf(a, m.from.z, offset, mq, why);  // reports the unknown offset
+      if (prevLengthComp_ && !prevHKnown_) {
+        why = "tool length offset before this block unknown (" + prevLengthWhy_ + ")";
+        return false;
+      }
+      mq = m.from.z + offset.z + (prevLengthComp_ ? prevHValue_ : 0.0);
+    } else if (!machineOf(a, comp(m.from, a), offset, mq, why)) {
+      return false;
+    }
     if (std::fabs(mq - q_[a]) > kSyncTol) {
       why = std::string("the interpreter's ") + kAxisName[a] + " start (" + fmt(comp(m.from, a)) +
             ") is not where the machine is (machine " + kAxisName[a] + fmt(q_[a]) +
@@ -2294,6 +2343,11 @@ class Simulator {
   std::string lastWcs_ = "G54", curWcs_ = "G54";
   Vec3 lastShift_;
   bool g28ViaDone_ = false;
+  // The current motion's own block changed G43/G49 and places Z with it: the tool length state
+  // before the block (for consistent() on Z).
+  bool ownBlockLengthChange_ = false, prevLengthComp_ = false, prevHKnown_ = true;
+  double prevHValue_ = 0.0;
+  std::string prevLengthWhy_;
 
   // Stock.
   std::unique_ptr<StockTracker> stock_;

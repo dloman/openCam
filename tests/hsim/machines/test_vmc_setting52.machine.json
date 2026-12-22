@@ -45,7 +45,10 @@
     "g76_g77_shift": "x_minus",
     "coordinate_system": "haas",
     "g154_selects_work_offset": true,
-    "optional_stop": "on"
+    "optional_stop": "on",
+    "g28_cancels_length_offset": true,
+    "tool_change_xy": "stay",
+    "circular_pocket_path": "semicircle_lead_in"
   },
   "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2, "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
   "shop_rules": {"h_must_match_t": true, "d_must_match_t": true},

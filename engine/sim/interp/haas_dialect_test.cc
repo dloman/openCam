@@ -773,6 +773,107 @@ CAM_TEST(HaasHome, G28IncrementalBothOrders) {
                 "G28 while a canned cycle is active", 3);
 }
 
+// Machine home in program coordinates after G28 (InterpOptions::homeWorkOffsets,
+// homeG52AtStart, g28LengthOffset). G54 = (-350, -200, -400), H1 = 95, H2 = 90, G52 at start 0.
+// Program position of machine zero: 0 - G54 = (350, 200, 400) without H; Z 400 - 95 = 305 with H1.
+InterpOptions homeOptions(G28LengthOffset g28) {
+  InterpOptions o;
+  o.homeWorkOffsets = {{"G54", {-350, -200, -400}}};
+  o.homeG52AtStart = Vec3{0, 0, 0};
+  o.homeLengthOffsets = {{1, 95.0}, {2, 90.0}};
+  o.g28LengthOffset = g28;
+  return o;
+}
+
+CAM_TEST(HaasHome, G28PlacesMachineHomeInProgramCoordinates) {
+  const std::string prog = "G90 G54 G0 X10 Y20 Z5\nG91 G28 Z0.\nG28 X0. Y0.\nG0 X5. Y-5. Z-10.\nM30\n";
+  auto r = interpret(prog, homeOptions(G28LengthOffset::kCancels));
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 4);
+  CAM_EXPECT(m[1].kind == MotionKind::kHome && nearlyEqual(m[1].to, Vec3{10, 20, 400}, 1e-12));
+  CAM_EXPECT(m[2].kind == MotionKind::kHome && nearlyEqual(m[2].to, Vec3{350, 200, 400}, 1e-12));
+  // G91 words after G28 are placed from machine home.
+  CAM_EXPECT(nearlyEqual(m[3].from, Vec3{350, 200, 400}, 1e-12) && nearlyEqual(m[3].to, Vec3{355, 195, 390}, 1e-12));
+  // G28 without axis words: every axis; G52 at start and a G52 shift are part of the mapping.
+  InterpOptions o = homeOptions(G28LengthOffset::kCancels);
+  o.homeG52AtStart = Vec3{1, 2, 3};
+  o.coordinateSystem = CoordinateSystemStyle::kHaas;
+  o.allowOffsetChanges = true;
+  auto all = interpret("G90 G54 G0 X10 Y20 Z5\nG52 X10.\nG28\nM30\n", o);
+  CAM_ASSERT(all.ok());
+  CAM_EXPECT(nearlyEqual(all.value().motions.back().to, Vec3{350 - 1 - 10, 200 - 2, 400 - 3}, 1e-12));
+  // G10 L2 on the active work offset is applied before G28 (absolute, then incremental).
+  InterpOptions g10 = homeOptions(G28LengthOffset::kCancels);
+  g10.allowOffsetChanges = true;
+  auto c = interpret("G90 G54 G0 X10 Y20 Z5\nG10 L2 P1 Z-410.\nG91 G10 L2 P1 Z5.\nG28 Z0.\nM30\n", g10);
+  CAM_ASSERT(c.ok());
+  CAM_EXPECT_NEAR(c.value().motions.back().to.z, 405.0, 1e-12);
+  // Without the job values the home position stays unknown, as before.
+  auto none = interpret(prog);
+  CAM_ASSERT(none.ok());
+  CAM_EXPECT(isNaN(none.value().motions[1].to.z) && isNaN(none.value().motions.back().to.x));
+  InterpOptions noG52 = homeOptions(G28LengthOffset::kCancels);
+  noG52.homeG52AtStart.reset();
+  auto u = interpret(prog, noG52);
+  CAM_ASSERT(u.ok());
+  CAM_EXPECT(isNaN(u.value().motions[1].to.z));
+  InterpOptions otherWcs = homeOptions(G28LengthOffset::kCancels);
+  auto w = interpret("G90 G55 G0 X10 Y20 Z5\nG91 G28 Z0.\nM30\n", otherWcs);
+  CAM_ASSERT(w.ok());
+  CAM_EXPECT(isNaN(w.value().motions.back().to.z));  // G55 not given
+}
+
+// g28LengthOffset: G28 with G43 active. kCancels: G43 is off after the G28 block (the home motion
+// keeps it). kKeeps: H stays in the Z mapping. kUnset: Z after G28 is not known, and nothing
+// that places Z runs until G43 or G49 sets the state again.
+CAM_TEST(HaasHome, G28AndToolLengthOffset) {
+  const std::string prog = "G90 G54 G0 X10 Y20\nG43 H01 Z5.\nG91 G28 Z0.\nG43 H02 Z5.\nM30\n";
+  auto c = interpret(prog, homeOptions(G28LengthOffset::kCancels));
+  CAM_ASSERT(c.ok());
+  const auto& m = c.value().motions;
+  CAM_ASSERT(m.size() == 4);
+  CAM_EXPECT(m[2].kind == MotionKind::kHome && m[2].lengthComp && m[2].hRegister == 1);
+  CAM_EXPECT_NEAR(m[2].to.z, 400.0, 1e-12);
+  CAM_EXPECT(m[3].lengthComp && m[3].hRegister == 2);
+  CAM_EXPECT_NEAR(m[3].from.z, 400.0, 1e-12);
+  CAM_EXPECT_NEAR(m[3].to.z, 405.0, 1e-12);
+  auto afterCancel = interpret("G90 G54 G0 X10 Y20\nG43 H01 Z5.\nG91 G28 Z0.\nG90 G0 X0.\nM30\n",
+                               homeOptions(G28LengthOffset::kCancels));
+  CAM_ASSERT(afterCancel.ok());
+  CAM_EXPECT(!afterCancel.value().motions.back().lengthComp && afterCancel.value().motions.back().hRegister == -1);
+
+  // G28 X/Y only, G43 H1 cancelled: Z did not move, so its program Z is H1 (95) higher.
+  auto xy = interpret("G90 G54 G0 X10 Y20\nG43 H01 Z5.\nG28 X0.\nG91 G0 Z1.\nM30\n",
+                      homeOptions(G28LengthOffset::kCancels));
+  CAM_ASSERT(xy.ok());
+  CAM_EXPECT_NEAR(xy.value().motions.back().from.z, 100.0, 1e-12);
+  CAM_EXPECT_NEAR(xy.value().motions.back().to.z, 101.0, 1e-12);
+
+  auto k = interpret(prog, homeOptions(G28LengthOffset::kKeeps));
+  CAM_ASSERT(k.ok());
+  CAM_EXPECT_NEAR(k.value().motions[2].to.z, 305.0, 1e-12);  // 400 - H1 95
+  CAM_EXPECT(k.value().motions[3].lengthComp);
+
+  // kUnset: Z unknown after G28 Z; a Z move before G43/G49 is refused; X/Y moves are not.
+  auto u = interpret(prog, homeOptions(G28LengthOffset::kUnset));
+  CAM_ASSERT(u.ok());
+  CAM_EXPECT(isNaN(u.value().motions[2].to.z) && isNaN(u.value().motions[3].to.z));
+  expectRefused("G90 G54 G0 X10 Y20\nG43 H01 Z5.\nG91 G28 Z0.\nG90 G0 X0.\nZ10.\n",
+                homeOptions(G28LengthOffset::kUnset), RefusalKind::kNeedsMachineSetting,
+                "g28_cancels_length_offset", 5);
+  expectRefused("G90 G54 G0 X10 Y20\nG43 H01 Z5.\nG28 X0.\nG81 X1. Y1. Z-1. R1. F100.\n",
+                homeOptions(G28LengthOffset::kUnset), RefusalKind::kNeedsMachineSetting,
+                "g28_cancels_length_offset", 4);
+  auto g49 = interpret("G90 G54 G0 X10 Y20\nG43 H01 Z5.\nG91 G28 Z0.\nG49\nG90 G0 Z10.\nM30\n",
+                       homeOptions(G28LengthOffset::kUnset));
+  CAM_ASSERT(g49.ok());
+  // Without G43 active G28 changes nothing about the length state, so home is known.
+  auto noH = interpret("G90 G54 G0 X10 Y20 Z5.\nG91 G28 Z0.\nM30\n", homeOptions(G28LengthOffset::kUnset));
+  CAM_ASSERT(noH.ok());
+  CAM_EXPECT_NEAR(noH.value().motions.back().to.z, 400.0, 1e-12);
+}
+
 // G53: non-modal machine-coordinate rapid [WB p.48], reported with machineCoords; refused
 // until the caller says the machine simulator places it.
 CAM_TEST(HaasHome, G53MachineCoordinates) {
@@ -1438,7 +1539,8 @@ CAM_TEST(HaasState, HoleBottomDwellCarriesCycle) {
   CAM_EXPECT(ev[1].kind == EventKind::kDwell && ev[1].cycleCode == 0 && ev[1].dwellP == 1.0);
 }
 
-// The interference alarm has its own refusal kind; other comp refusals keep kCutterComp.
+// The interference alarm (including an inside arc smaller than the comp radius, a gouge) has its
+// own refusal kind; other comp refusals keep kCutterComp.
 CAM_TEST(HaasState, CutterCompInterferenceKind) {
   const char* square =
       "G90 G17 G21 G0 X5 Y5 Z-1\nG42 D1 G1 X0 Y0 F100\nY10\nX10\nY0\nX0\nG40 X5 Y5\nM30\n";
@@ -1447,7 +1549,8 @@ CAM_TEST(HaasState, CutterCompInterferenceKind) {
   expectRefused("G90 G17 G0 X0 Y0 Z1\nG41 D1 G2 X5 Y5 R5 F100\n", compOptions(CompStartup::kTypeA),
                 RefusalKind::kCutterComp, "G41/G42 must be on a G0/G1 block", 2);
   expectRefused("G90 G17 G0 X-10 Y0 Z-1\nG41 D1 G1 X0 Y0 F100\nG3 X0 Y4 R2\nG40 G1 X-10 Y4\nM30\n",
-                compOptions(CompStartup::kTypeA, 10.0), RefusalKind::kCutterComp, "not larger than the cutter compensation radius", 3);
+                compOptions(CompStartup::kTypeA, 10.0), RefusalKind::kCutterCompInterference,
+                "not larger than the cutter compensation radius", 3);
   CAM_EXPECT(std::string(refusalKindName(RefusalKind::kCutterCompInterference)) == "cutter_comp_interference");
   CAM_EXPECT(std::string(refusalKindName(RefusalKind::kToolLengthNoH)) == "tool_length_no_h");
 }

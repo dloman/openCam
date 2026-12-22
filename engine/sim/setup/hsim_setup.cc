@@ -380,6 +380,16 @@ ControllerProfile readProfile(Reader& r, const Node& obj, const std::string& pat
     else r.fail(ErrorCode::kParse, at(path, "g154_selects_work_offset"), "expected true, false, or \"unset\"");
   }
   p.optionalStop = static_cast<OnOffSetting>(r.choice(obj, path, "optional_stop", kOnOff));
+  // true, false, or "unset" (what the shop's control does is not documented for its generation).
+  if (const Node* g = r.member(obj, path, "g28_cancels_length_offset", true)) {
+    if (g->isBool()) p.g28CancelsLengthOffset = g->boolean() ? YesNoSetting::kYes : YesNoSetting::kNo;
+    else if (g->isString() && g->string() == "unset") p.g28CancelsLengthOffset = YesNoSetting::kUnset;
+    else r.fail(ErrorCode::kParse, at(path, "g28_cancels_length_offset"), "expected true, false, or \"unset\"");
+  }
+  static const char* const kToolChangeXY[] = {"unset", "stay", "tool_change_position"};
+  p.toolChangeXY = static_cast<ToolChangeXYSetting>(r.choice(obj, path, "tool_change_xy", kToolChangeXY));
+  static const char* const kPocketPath[] = {"unset", "semicircle_lead_in"};
+  p.circularPocketPath = static_cast<CircularPocketPath>(r.choice(obj, path, "circular_pocket_path", kPocketPath));
   r.noUnknownKeys(obj, path);
   return p;
 }

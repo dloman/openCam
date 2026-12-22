@@ -214,10 +214,17 @@ Status CutterComp::add(const Motion& m, std::vector<Motion>& out) {
       return locatedError(m.program, m.line, "cutter compensation outside G17 (cannot verify)");
     const Ent e = entOf(m);
     const double rp = offsetRadius(e, s_.side * s_.radius);
-    if (rp <= kLenTol)
+    if (rp <= kLenTol) {
+      // The tool cannot follow an inside arc whose radius is not larger than the comp radius
+      // without cutting past it (a gouge). Fanuc-style controls stop with the interference
+      // ("overcutting") alarm at the start of this block; Haas runs Fanuc-style comp (Setting
+      // 58), so it is classed as the interference alarm (RefusalKind kCutterCompInterference).
+      // ASSUMPTION for the machinist: the classic control's alarm number and text for this case.
+      interference_ = true;
       return locatedError(m.program, m.line,
                           "arc radius " + fmt(e.radius) + " is not larger than the cutter compensation radius " +
                               fmt(s_.radius) + " on the inside of the arc");
+    }
   }
   Element next{m, false};
   if (auto st = resolve(next, false, out); !st.ok()) return st;

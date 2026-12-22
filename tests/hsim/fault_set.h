@@ -61,27 +61,40 @@ inline const std::vector<std::string> kAvailableCards = {"V1",
                                                          "V6.plane_words",
                                                          "V6.units",
                                                          "V6.length_comp",
+                                                         "V6.comp_interference",
+                                                         "V6.machine_home",
                                                          "V7.boring_shift",
+                                                         "V7.circular_pocket_path",
                                                          "V7.offset_changes",
+                                                         "V7.tool_change_xy",
                                                          "V4.boring_insert"};
 // Every card a case may name, and the card parts. Parts:
+//   V6.comp_interference     a comp gouge (inside arc not larger than the comp radius, offset path
+//                            reversing, no inside corner) is RefusalKind kCutterCompInterference
+//                            (available; F11)
+//   V6.machine_home          the interpreter places machine home after G28 in program coordinates
+//                            (InterpOptions::homeWorkOffsets / homeG52AtStart from the job) and
+//                            follows machine-file g28_cancels_length_offset (available; F14)
 //   V7.boring_shift          machine-file g76_g77_shift (Setting 27) -> InterpOptions::boringShift (available)
-//   V7.circular_pocket_path  machine-file key for the G12/G13 path -> InterpOptions::circularPocketPath
-//                            (not available: no key yet)
+//   V7.circular_pocket_path  machine-file circular_pocket_path -> InterpOptions::circularPocketPath
+//                            (available; F27, C09)
 //   V7.offset_changes        machine-file coordinate_system (Setting 33), G10/G52/G92 enabled through
 //                            buildSimulationInputs and applied by V4 (available)
+//   V7.tool_change_xy        machine-file tool_change_xy -> V4's M06 X/Y move (SimOptions::toolChangeXY)
+//                            (available; F14)
 //   V4.boring_insert         V4 models a boring bar's one-sided insert (job boring_bars), oriented
 //                            by M19 / the G76/G77 spindle stop, instead of a full round cutter
 //                            (available; C10, F28, F35)
 inline const std::vector<std::string> kKnownCards = {"V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "A4"};
-inline const std::vector<std::string> kKnownCardParts = {"V6.subprograms",    "V6.plane_words",
-                                                         "V6.units",          "V6.length_comp",
-                                                         "V7.boring_shift",   "V7.circular_pocket_path",
-                                                         "V7.offset_changes", "V4.boring_insert"};
+inline const std::vector<std::string> kKnownCardParts = {
+    "V6.subprograms",       "V6.plane_words",  "V6.units",          "V6.length_comp",
+    "V6.comp_interference", "V6.machine_home", "V7.boring_shift",   "V7.circular_pocket_path",
+    "V7.offset_changes",    "V7.tool_change_xy", "V4.boring_insert"};
 
 // Issue kinds the pipeline can report (see runToday).
 inline const std::vector<std::string> kTodayKinds = {
     "program_error", "cannot_verify", "subprogram_not_found", "arc_plane_words", "units_mismatch",
+    "comp_interference",
     // V7 pre-run kinds (engine/sim/setup issueKindName).
     "machine_invalid", "machine_mismatch", "placeholder_data", "unsupported_profile", "unknown_tool",
     "tool_number_out_of_range", "flute_length_missing", "tool_geometry_missing", "missing_length_offset",
@@ -93,7 +106,7 @@ inline const std::vector<std::string> kTodayKinds = {
     "spindle_contact", "fixture_contact", "machine_contact", "near_miss", "heightmap_rapid_into_stock",
     "heightmap_holder_contact", "heightmap_shank_contact"};
 // Issue kinds the finished hsim reports that no linked card reports yet (provisional).
-inline const std::vector<std::string> kFutureKinds = {"wrong_diameter_offset", "comp_interference"};
+inline const std::vector<std::string> kFutureKinds = {"wrong_diameter_offset"};
 
 // A manifest kind that today's pipeline reports under another name. Explicit so a reviewer sees
 // every equivalence the runner accepts:

@@ -99,6 +99,11 @@ enum class OnOffSetting { kUnset, kOff, kOn };
 // version). kUnset: the interpreter refuses the code that depends on it.
 enum class YesNoSetting { kUnset, kNo, kYes };
 
+// Where X and Y go at M06 (machine file "tool_change_xy"). Z always goes to
+// tool_change_position.z. kUnset: not confirmed; the machine model treats X/Y as unknown after
+// M06 (fail closed). kStay: only Z moves. kToolChangePosition: X and Y go to tool_change_position.
+enum class ToolChangeXYSetting { kUnset, kStay, kToolChangePosition };
+
 // Controller settings the program text does not show (Haas settings pages). Every field is
 // required in the file; "unset" values make the interpreter refuse the code that needs them.
 struct ControllerProfile {
@@ -125,6 +130,14 @@ struct ControllerProfile {
   YesNoSetting g154SelectsWorkOffset = YesNoSetting::kUnset;
   // Optional Stop switch as the shop runs (M01); InterpOptions::optionalStop. Recorded only.
   OnOffSetting optionalStop = OnOffSetting::kUnset;
+  // Version 3, later keys (machine behaviour the program text does not show; all fail closed).
+  // G28 cancels tool length compensation (G43) or keeps it; InterpOptions::g28LengthOffset, and
+  // the machine model (V4) follows the same rule.
+  YesNoSetting g28CancelsLengthOffset = YesNoSetting::kUnset;
+  // X/Y at M06; the machine model's tool-change move (V4 SimOptions::toolChangeXY when unset).
+  ToolChangeXYSetting toolChangeXY = ToolChangeXYSetting::kUnset;
+  // G12/G13 tool path (the lead-in is not documented); InterpOptions::circularPocketPath.
+  CircularPocketPath circularPocketPath = CircularPocketPath::kUnset;
 };
 
 // Machine timing for the cycle-time estimate (engine/sim/cycle_time CycleTimeModel). Never used

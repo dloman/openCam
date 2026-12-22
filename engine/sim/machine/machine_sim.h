@@ -71,15 +71,23 @@
 //     left it) unless SimOptions::initialPosition is set, and no tool is known.
 //   - M06 (InterpEvent kToolChange, before the motion at its motionIndex): Z moves to
 //     tool_change_position.z with the old tool (simulated as a rapid; skipped
-//     with a stated assumption while the start position is unknown), then X/Y as
-//     SimOptions::toolChangeXY says. The tool bodies are swapped and the stock is refreshed.
+//     with a stated assumption while the start position is unknown), then X/Y as the machine
+//     file's tool_change_xy says (controller profile; "unset" falls back to
+//     SimOptions::toolChangeXY, whose default kUnknown makes X/Y unknown afterwards). The tool bodies are swapped and the stock is refreshed.
 //     M06 asking for the tool already in the spindle (spindle tool known) follows Haas
 //     Setting 49 (controller profile skip_same_tool_change): ON, nothing moves; OFF, the full
 //     move above; unset, the move is swept in case it happens and Z is unknown afterwards.
 //   - G28 (Haas: return to machine zero): rapid to the intermediate point (G91: current plus
 //     the increment; G90: work coordinates), then the named axes to joint value 0. G28 with no
 //     axis word: every axis to joint value 0, swept straight, dog-leg, and Z first (the order
-//     the control moves the axes in is not confirmed).
+//     the control moves the axes in is not confirmed). With the machine file's
+//     g28_cancels_length_offset true, G43 is cancelled after the G28 block's moves (the same
+//     rule as the interpreter's InterpOptions::g28LengthOffset, so the safety net below holds);
+//     the interpreter then knows machine home in program coordinates (from the job's work
+//     offsets), and G91 words after G28 are placed.
+//   - G43 H / G49 in a block that also has a G91 Z word: the interpreter keeps its program Z
+//     when H changes, so its start Z is checked against the machine with the H in force before
+//     the block, and the end with the new H: the move is the increment plus the change of H.
 //   - Motions that depend on where the interpreter thinks the tool is (G91 words, arcs, canned
 //     cycles, cutter compensation) are "cannot verify" unless the interpreter's start point,
 //     mapped through the current offset and H, equals the machine position (1e-6 mm). This
@@ -222,7 +230,8 @@ namespace cam::sim::machine {
 
 using CollisionWorldFactory = std::function<std::unique_ptr<CollisionWorld>()>;
 
-// Where X and Y go at M06. The machine file's tool_change_position gives all three axes, but
+// Where X and Y go at M06 (used while the machine file says tool_change_xy "unset"; a set value
+// in the machine file replaces this). The machine file's tool_change_position gives all three axes, but
 // many Haas mills move only Z for a tool change; until the shop confirms, the default treats
 // X/Y as unknown after M06 (see "Unknown start position").
 enum class ToolChangeXY { kUnknown, kStay, kMoveToToolChangePosition };

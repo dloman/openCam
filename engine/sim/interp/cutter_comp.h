@@ -57,7 +57,8 @@ class CutterComp {
   // The G40 block's programmed motion (G0/G1 with XY motion): flushes everything and ends comp.
   Status cancel(const Motion& programmed, std::vector<Motion>& out);
   // True when the last error of start/add/cancel was the control's interference alarm (offset
-  // path running backwards on a block, or offset elements not meeting at an inside corner).
+  // path running backwards on a block, offset elements not meeting at an inside corner, or an
+  // inside arc whose radius is not larger than the comp radius: a gouge).
   bool lastErrorWasInterference() const { return interference_; }
 
  private:

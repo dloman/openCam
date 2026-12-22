@@ -67,6 +67,15 @@ shop rule (D must equal the tool), not by a model of the gouge; F21-F23 by the t
 against the table setter. F28 is detected, but V4 models the boring bar as a round cutter, so it
 would flag any G76 shift (see C10). See the status table in `tests/hsim/README.md`.
 
+Status (2026-12-22, pending cases closed): **35 of 35** detected on their line, none pending.
+F11 is the interpreter's comp interference alarm (`comp_interference`, the inside arc smaller
+than the comp radius); F14 the Z over-travel on line 23 (machine home after G28 and
+`g28_cancels_length_offset`, `tool_change_xy` in the test machine file); F27 the G13 pocket into
+the fixed jaw (`circular_pocket_path`). The three keys are `"unset"` placeholders in the shop's
+machine file until the machinist answers (`docs/hsim/shop-haas-settings.md`, questions 4-6);
+with them unset the same programs stay "cannot verify" on their lines (runner test
+`UnsetMachineKeysFailClosed`).
+
 7. Interpreter refusals are classified by the interpreter's stable `RefusalKind`, not by its
    message text (one documented exception until V6 adds a kind: G43 without H).
 
@@ -81,8 +90,8 @@ setup (offsets, tools, workholding) entered through V7.
 - Each clean program must report no issues and no "cannot verify" (V4 near-miss and feed
   warnings are shown but do not fail it). A clean program hsim cannot verify yet is listed as
   pending with the card it waits for; it must fail closed until then and blocks the release like
-  a pending fault case. Today: 14 of 16 verify; C09 (G13, no path key) and C10 (G76: a false
-  rapid-into-stock because V4 models the boring bar as a round cutter) are pending.
+  a pending fault case. Today (2026-12-22): 16 of 16 verify, none pending (C09 with the test
+  machine's assumed G12/G13 path; C10 since V4 models the boring bar's insert).
 - A false issue is not waived. It is explained (hsim bug, wrong setup data, a control setting
   missing from the machine profile), fixed, and the program re-run. The explanation goes in the
   release record.
@@ -208,14 +217,14 @@ Checklist (extend it whenever a card adds a feature):
 | A6 | Subprograms M98/M97/M99 | modelled, or "cannot verify" when not loaded | V6 models M97/M98/M99; an M98 program the job does not supply stops on its line (F19 detected). Web app: a job subprogram whose file is not opened is "cannot verify"; any M97/M98 call makes the run "cannot verify" because G43/H is not tracked through calls yet | | |
 | A7 | Block delete `/` | the switch state is part of the setup and shown in the result | read from the machine file (`block_delete`); not yet shown in the result | | |
 | A8 | Optional stop M01, program stop M00 | no effect on motion; justified | ignored | | |
-| A9 | Positions unknown after power-up or G28 | motions from an unknown position are modelled (machine home known, V7) or "cannot verify" | V4: every axis is unknown at program start and after M06 X/Y; a motion from an unknown position is simulated only when vertical separation proves it clear, otherwise "cannot verify" (F14 fails closed on line 21) | | |
+| A9 | Positions unknown after power-up or G28 | motions from an unknown position are modelled (machine home known, V7) or "cannot verify" | V4: every axis is unknown at program start and after M06 X/Y; a motion from an unknown position is simulated only when vertical separation proves it clear, otherwise "cannot verify" (F14: with the machine file's `tool_change_xy` and `g28_cancels_length_offset` set, machine home after G28 is placed and the over-travel on line 23 is detected; unset, it fails closed on line 21) | | |
 | A10 | G28 / home motions | modelled through the intermediate point to machine home | V4 sweeps G28 through the intermediate point to machine zero (straight, dog-leg, and Z first for G28 without axis words) | | |
 | A11 | Tool not in the setup | stops before the run (V7) | V7 pre-run `unknown_tool` error on the T line; the web app then says "cannot verify" | | |
 | A12 | H or D register missing or not matching the tool | stops before the run (V7) | V7 pre-run: H/D register not set or zero, H and D not equal to the spindle tool (shop rules; F10 detected), work offset Z0 with each H outside Z travel (F07 refused on the G43 line), and H minus the table setter top compared with the tool's gauge length (`tool_length_mismatch`: F21 wrong H, F22 mistyped H, F23 setter height forgotten, all detected) | | |
 | A13 | G43 without H; G49 / no length comp when moving | profile behaviour, flagged | interpreter refuses G43 without H on its line (F09 detected as `missing_length_offset`). Web app: a Z move without G43 or with H not equal to the tool is "cannot verify" (lexical check, main program without calls) | | |
-| A14 | Cutter compensation | modelled as the control does it, alarms reproduced | V6 models G41/G42 with Setting 40 and the start-up type from the machine file; the inside-arc interference alarm stops on line 18 of F11 (kind not yet `comp_interference`) | | |
+| A14 | Cutter compensation | modelled as the control does it, alarms reproduced | V6 models G41/G42 with Setting 40 and the start-up type from the machine file; the inside-arc interference alarm stops on line 18 of F11 (`comp_interference`, RefusalKind kCutterCompInterference) | | |
 | A15 | Arcs outside XY, helices | modelled or "cannot verify" | V2 refuses non-XY arcs, which fails closed | | |
-| A16 | Motions outside the stock box | checked against fixtures and machine bodies (V4) | V4 checks every tool part and the spindle bodies against the job's fixtures and the machine bodies (F02, F03, F06, F18, F26 detected); G12/G13 refused until the path key exists (F27) | | |
+| A16 | Motions outside the stock box | checked against fixtures and machine bodies (V4) | V4 checks every tool part and the spindle bodies against the job's fixtures and the machine bodies (F02, F03, F06, F18, F26 detected); G12/G13 checked with the machine file's `circular_pocket_path` (F27 detected; the shop file leaves it unset) | | |
 | A17 | Non-flute contact (shank, holder profile, spindle nose) | V4 contact with the real geometry | V4 checks shank, holder profile and spindle nose against the stock mesh (F04, F05 detected; F06 spindle nose against the vise). A boring bar is modelled as a full round cutter, so a G76/G77 shift shows as a gouge (C10 false alarm, pending) | | |
 | A18 | Axis travel in machine coordinates | V4 with V7 offsets | V4 checks travel on every motion in machine coordinates (F07, F08 detected; F25 too); V7 pre-run refuses offsets outside travel first | | |
 | A19 | Work coordinate changes G10, G52, G92, G53, G54.1/G154, G51, G68 | modelled or "cannot verify" | V4 applies G53 (machine coordinates), G10 L2/L20/L10-L13, G52 and G92 (Setting 33 HAAS from the machine file); F31-F34 detected, C13-C16 verify. G51/G68 refused; V7 pre-run marks G154 without P "cannot verify" | | |
@@ -229,7 +238,7 @@ Checklist (extend it whenever a card adds a feature):
 | A27 | Height-map limits (cell size, bottom of stock) | stated in the result; no false "verified" from resolution | cell size (0.5 mm) stated in the web app's assumptions; the stock-bottom artifact is fixed in V2 | | |
 | A28 | Machine data that is not measured | every run "cannot verify" until each value is measured and reviewed | V7 `placeholders` give one `placeholder_data` issue each; the web app shows the list and "cannot verify" for the shop Haas file | | |
 | A29 | Machine bodies from STL files | loaded and checked, or "cannot verify" | the web app has no STL reader yet: any STL body is "cannot verify" | | |
-| A30 | Haas cycles that need a setting (G12/G13 lead-in, G76/G77 Setting 27, G72 first hole) | "cannot verify" until the machine file gives the value | G76/G77 read Setting 27 from the machine file (F28 detected; C10 pending on the boring insert model); G12/G13 still refused (`kNeedsMachineSetting`, no path key: F27, C09) | | |
+| A30 | Haas cycles that need a setting (G12/G13 lead-in, G76/G77 Setting 27, G72 first hole) | "cannot verify" until the machine file gives the value | G76/G77 read Setting 27 from the machine file (F28 detected; C10 pending on the boring insert model); G12/G13 read `circular_pocket_path` from the machine file (F27 detected, C09 verifies on the test machine; `"unset"` in the shop file: cannot verify) | | |
 
 ## 6. Determinism across browsers (G5)
 

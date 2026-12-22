@@ -46,8 +46,9 @@ is no longer used: V4 runs V2's height-map check itself as a second check (`heig
 
 - A fault case is **available** when every entry in its `needs` is linked into the runner
   (`kAvailableCards` in `fault_set.h`, today `V1`, `V4`, `V7`, and the card parts
-  `V6.subprograms`, `V6.plane_words`, `V6.units`, `V6.length_comp`, `V7.boring_shift`,
-  `V7.offset_changes`, `V4.boring_insert`). An available case **must** report `expect.kind` (or its alias, below) on
+  `V6.subprograms`, `V6.plane_words`, `V6.units`, `V6.length_comp`, `V6.comp_interference`,
+  `V6.machine_home`, `V7.boring_shift`, `V7.circular_pocket_path`, `V7.offset_changes`,
+  `V7.tool_change_xy`, `V4.boring_insert`). An available case **must** report `expect.kind` (or its alias, below) on
   `expect.line`, with the expectation's `bodies` and `axis`, and no blocking finding on an
   earlier program line (setup issues on line 0 may precede it), or the test fails.
 - Every other case is **pending** and is printed as `PENDING ... needs ...`, with what the
@@ -126,12 +127,13 @@ The pipeline reports:
 
 | kind | meaning |
 |---|---|
+| `comp_interference` | the interpreter stopped at the control's cutter comp interference alarm (V6, `kCutterCompInterference`: inside arc not larger than the comp radius, offset path reversing, no inside corner) |
 | `program_error` | the interpreter stopped at the line: a control alarm, a syntax error, an unsupported code or word, an unused word, arc geometry, cutter comp, subprogram flow, runaway (RefusalKind, see below) |
 | `subprogram_not_found` | the interpreter stopped at an M98 whose program the job does not supply (V6, `kSubprogramNotFound`) |
 | `arc_plane_words` | the interpreter stopped at an arc with a centre word along the plane normal (V6, `kArcPlaneWords`) |
 | `units_mismatch` | the interpreter stopped at G20 on an mm control or G21 on an inch control (V6, `kUnitsMismatch`) |
 | `missing_length_offset` | G43 without an H word, refused by the interpreter (F09), or an H register not set (V7 pre-run) |
-| `cannot_verify` | the interpreter refused a block it cannot check with these inputs (`kNeedsMachineSetting`, `kNotEnabled`, `kCannotVerify`, `kUnknownPosition`: G12/G13 without the path key, ...); V4 could not model a motion (unknown position, ...); the simulation inputs could not be built; the simulation failed or did not simulate every motion |
+| `cannot_verify` | the interpreter refused a block it cannot check with these inputs (`kNeedsMachineSetting`, `kNotEnabled`, `kCannotVerify`, `kUnknownPosition`: G12/G13 with `circular_pocket_path` unset, a Z move after G28 with `g28_cancels_length_offset` unset, ...); V4 could not model a motion (unknown position, ...); the simulation inputs could not be built; the simulation failed or did not simulate every motion |
 | `rapid_into_stock`, `shank_contact`, `holder_contact`, `spindle_contact`, `fixture_contact`, `machine_contact` | V4 contacts (`sim::machine::IssueKind`); V4 names a contact by what was hit, so the spindle nose against a vise jaw is `fixture_contact` with a `spindle_body` role |
 | `axis_overtravel` | V4: an axis past its travel (the finding carries the axis) |
 | `spindle_off_feed` | V4: a feed move with the spindle stopped |
@@ -146,7 +148,7 @@ Interpreter refusals are mapped by `RefusalKind` (`interpret(program, options, &
 H word) is `missing_length_offset` and `kCutterCompInterference` is `comp_interference`.
 
 Kinds the finished hsim adds (provisional, for the cards that will report them):
-`wrong_diameter_offset`, `comp_interference` (V6, with V7 where offsets are involved).
+`wrong_diameter_offset` (V7 alias today, see below).
 
 Matching rules (`matches()` in `fault_set.cc`, each listed for review):
 - Aliases (`kKindAliases`): `wrong_diameter_offset` is satisfied by V7's
@@ -156,17 +158,21 @@ Matching rules (`matches()` in `fault_set.cc`, each listed for review):
 - `bodies`: each named body must be among the finding's bodies (spaces and underscores are the
   same; `tool` means any of flutes, shank, holder). `axis`: must equal the finding's axis.
 
-Card parts (named in `needs`, listed in `fault_set.h`): available `V7.boring_shift` (machine-file
-`g76_g77_shift`, Setting 27) and `V7.offset_changes` (`coordinate_system`, Setting 33; G10/G52/G92
-applied by V4); not available `V7.circular_pocket_path` (a key for the confirmed G12/G13
-lead-in); available `V4.boring_insert` (V4 models a boring bar's one-sided insert from the job's
-`boring_bars`, oriented by M19 and the G76/G77 stop).
+Card parts (named in `needs`, listed in `fault_set.h`), all available: `V7.boring_shift`
+(machine-file `g76_g77_shift`, Setting 27), `V7.offset_changes` (`coordinate_system`, Setting 33;
+G10/G52/G92 applied by V4), `V7.circular_pocket_path` (machine-file `circular_pocket_path`, the
+G12/G13 lead-in), `V7.tool_change_xy` (machine-file `tool_change_xy`, the M06 X/Y move),
+`V6.comp_interference` (the comp gouge alarm has its own RefusalKind), `V6.machine_home` (machine
+home after G28 placed in program coordinates; machine-file `g28_cancels_length_offset`),
+`V4.boring_insert` (V4 models a boring bar's one-sided insert from the job's `boring_bars`,
+oriented by M19 and the G76/G77 stop).
 
 ## Setups
 
 Machine and job files are V7's (`docs/formats/hsim-setup.md`, readers in `engine/sim/setup`):
 `fixtures/hsim/machines/test_vmc.machine.json` (synthetic machine, no placeholders, shop rules
-H = T and D = T on) and the jobs `vise_basic` (100 x 60 x 20 part in a vise on parallels),
+H = T and D = T on; `g28_cancels_length_offset` true, `tool_change_xy` stay,
+`circular_pocket_path` semicircle_lead_in: chosen values for the test machine, not the shop's) and the jobs `vise_basic` (100 x 60 x 20 part in a vise on parallels),
 `vise_tall` (100 x 60 x 50 block), `clamps_plate` (plate under two strap clamps on the table).
 
 Owned here (`tests/hsim/`), all synthetic:
@@ -196,7 +202,7 @@ Machine position, Haas convention (to be confirmed against the shop's control):
 `machine Z = work.z + H + Z`. With a table tool setter (H = S + L) part zero is at machine Z
 `work.z + S`. The tool tip is at program `Z`.
 
-## Status (2026-12-22: runner on the V4 pipeline since 2026-12-21; boring bar insert)
+## Status (2026-12-22: runner on the V4 pipeline since 2026-12-21; boring bar insert; pending cases closed)
 
 | id | fault | needs | result |
 |---|---|---|---|
@@ -210,10 +216,10 @@ Machine position, Haas convention (to be confirmed against the shop's control):
 | F08 | X over-travel from a wrong G54 | V4 + V7 | **detected**, line 11 (`axis_overtravel` X) |
 | F09 | G43 without H | V6.length_comp | detected, line 13 (`missing_length_offset`) |
 | F10 | wrong D on cutter comp | V7 | detected, line 16 (`diameter_offset_not_tool`, shop rule D = T) |
-| F11 | comp gouge on a small inside corner | V6 + V7 | **pending**; fails closed: `program_error` on line 18 (RefusalKind `kCutterComp`), the case wants `comp_interference` |
+| F11 | comp gouge on a small inside corner | V6.comp_interference + V7 | **detected**, line 18 (`comp_interference`: the R3 inside arc is not larger than the 5 mm comp radius) |
 | F12 | spindle off while feeding | V4 | **detected**, line 15 (`spindle_off_feed`) |
 | F13 | feed missing | V1 | detected, line 14 |
-| F14 | G91 left on | V4 + V6 + V7 | **pending**; fails closed: `cannot_verify` on line 21 (X/Y unknown after M06), then 23-25 (Z unknown after G91 G28) |
+| F14 | G91 left on | V4 + V6.machine_home + V7 + V7.tool_change_xy | **detected**, line 23 (`axis_overtravel` Z: from machine home, G91 Z5. plus H02 = +95); with the keys unset (shop file) `cannot_verify` on line 21 |
 | F15 | arc in the wrong plane (end point alarm) | V6.plane_words | detected, line 17 |
 | F16 | arc in the wrong plane (valid in G18) | V6.plane_words | detected, line 18 |
 | F17 | inch program on a metric setup | V6.units + V7 | detected, line 9 |
@@ -226,7 +232,7 @@ Machine position, Haas convention (to be confirmed against the shop's control):
 | F24 | G21 on an inch control | V6.units + V7 | detected, line 9 (`units_mismatch`) |
 | F25 | inch job file with mm numbers | V7 | detected, line 12 (`work_offset_outside_travel`; V4 over-travel too) |
 | F26 | G70 bolt-hole circle into a clamp | V4 + V7 | **detected**, line 15 (flutes / left clamp) |
-| F27 | G13 circular pocket into a vise jaw | V4 + V7.circular_pocket_path | **pending**; fails closed: `cannot_verify` on line 14 (no G12/G13 path key) |
+| F27 | G13 circular pocket into a vise jaw | V4 + V7.circular_pocket_path | **detected**, line 14 (`fixture_contact` flutes / fixed jaw); `circular_pocket_path` unset (shop file): `cannot_verify` on line 14 |
 | F28 | G76 shift into the bore wall | V4 + V7.boring_shift + V4.boring_insert | **detected**, line 14 (`rapid_into_stock`, boring bar / stock): the 5 mm shift puts the bar into the wall, while C10's 0.5 mm shift with the same bar verifies |
 | F29 | G83 R below the top (Setting 52) | V4 + V7 | detected, line 15 (was V3) |
 | F30 | feed after M06 without M03 | V4 | **detected**, line 25 (`spindle_off_feed`) |
@@ -236,11 +242,12 @@ Machine position, Haas convention (to be confirmed against the shop's control):
 | F34 | G92 shifts Z | V4 + V7.offset_changes | **detected**, line 15 |
 | F35 | G76 with the insert pointing the way it shifts | V4 + V7.boring_shift + V4.boring_insert | **detected**, line 14 (`rapid_into_stock`, insert / stock) |
 
-32 of 35 detected on their line; 3 pending (F11, F14, F27), each failing closed on a stated line.
-No fault passes silently.
+35 of 35 detected on their line; none pending. No fault passes silently. With the three new
+machine-file keys "unset", as in the shop's machine file, F14, F27 and C09 stay `cannot_verify`
+on their lines (`HsimFaultSet.UnsetMachineKeysFailClosed`).
 
-Clean set: C01-C08 and C10-C16 (15 programs) verify with no issue (no warnings either). Pending:
-C09 (G13: `cannot_verify` on line 13 until the path key exists). C10 (G76 fine bore) verifies
+Clean set: C01-C16 (16 programs) verify with no issue (no warnings either); none pending. C09
+(G13) verifies since 2026-12-22 with the test machine's `circular_pocket_path`. C10 (G76 fine bore) verifies
 since V4 models the boring bar's one-sided insert (2026-12-22); it was a false
 `rapid_into_stock` on line 12 while V4 modelled the bar as a full round cutter.
 
@@ -256,11 +263,13 @@ since V4 models the boring bar's one-sided insert (2026-12-22); it was a false
 - Machinist: which way the insert of each boring bar points when the spindle is oriented (M19,
   G76/G77), as `insert_direction_deg`; until then the shop's jobs say `"unset"` and every G76/G77
   shift is `cannot_verify`.
-- V6 (`engine/sim/interp`): done 3cbfdc1: `kToolLengthNoH` (F09) and `kCutterCompInterference`
-  (F11). Still needed: machine home after G28
-  (so G91 words after `G91 G28 Z0.` can be placed; F14).
-- V7 (`engine/sim/setup`): a machine-file key for the G12/G13 lead-in path (F27, C09) and for
-  the tool-change X/Y move (`SimOptions::toolChangeXY`, F14). `dwell_p_without_decimal` is not
+- V6 (`engine/sim/interp`): done 3cbfdc1: `kToolLengthNoH` (F09) and `kCutterCompInterference`;
+  done 2026-12-22: the inside arc smaller than the comp radius is `kCutterCompInterference` (F11),
+  and machine home after G28 is placed in program coordinates (F14).
+- Machinist: `g28_cancels_length_offset`, `tool_change_xy`, `circular_pocket_path` for the shop's
+  control (questions 4-6 in `docs/hsim/shop-haas-settings.md`).
+- V7 (`engine/sim/setup`): done 2026-12-22: machine-file keys `circular_pocket_path` (F27, C09),
+  `tool_change_xy` (F14) and `g28_cancels_length_offset` (F14). `dwell_p_without_decimal` is not
   passed to `InterpOptions::dwellPUnits` yet. A `table_setter` reference with `setter_top_z`
   exactly 0 is almost surely forgotten (F23): a dedicated message would help the operator.
 - `tools/dev/smoke_build.sh` does not build this test yet (not owned here). It needs

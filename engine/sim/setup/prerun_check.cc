@@ -487,6 +487,17 @@ Result<SimulationInputs> buildSimulationInputs(const Setup& setup, const std::ma
     case OnOffSetting::kOff: o.optionalStop = OptionalStopSwitch::kOff; break;
     case OnOffSetting::kOn: o.optionalStop = OptionalStopSwitch::kOn; break;
   }
+  o.circularPocketPath = p.circularPocketPath;                          // G12/G13 lead-in
+  switch (p.g28CancelsLengthOffset) {
+    case YesNoSetting::kUnset: o.g28LengthOffset = G28LengthOffset::kUnset; break;
+    case YesNoSetting::kNo: o.g28LengthOffset = G28LengthOffset::kKeeps; break;
+    case YesNoSetting::kYes: o.g28LengthOffset = G28LengthOffset::kCancels; break;
+  }
+  // Machine home in program coordinates after G28 (so G91 words after G28 can be placed): the
+  // job's work offsets, G52 at start (unset: home stays unknown) and H values (geometry + wear).
+  for (const WorkOffset& w : setup.job.workOffsets) o.homeWorkOffsets[w.code] = w.value;
+  o.homeG52AtStart = setup.job.g52AtStart;
+  for (const auto& [n, r] : setup.job.lengthOffsets) o.homeLengthOffsets[n] = r.total();
   // V4 places G53 moves (machine coordinates) and applies G10 / G52 / G92 offset changes.
   o.allowMachineCoordinateMoves = true;
   o.allowOffsetChanges = true;

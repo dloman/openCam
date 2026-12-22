@@ -371,6 +371,7 @@ class Machine {
       lengthComp_ = false;
       hRegister_ = -1;
     }
+    if (g43 || g49) lengthUnknownAfterG28_ = false;  // the block sets the tool length state again
 
     if (auto d = b.get('D')) {
       if (!isInteger(*d) || *d < 0) return err(K::kControlAlarm, "D must be a non-negative integer");
@@ -501,6 +502,12 @@ class Machine {
       if (comp_.active() || compRequest) return err(K::kCutterComp, "G28 with cutter compensation active");
       return doHome(b);
     }
+    // G28 with G43 active and g28LengthOffset unset: whether the tool length offset still applies
+    // is not known, so nothing that places Z may run until G43 or G49 sets it again.
+    if (lengthUnknownAfterG28_ && (pocket || pattern || b.get('Z') || (isCycle(motion_) && (hasAxis || definingCycle))))
+      return err(K::kNeedsMachineSetting, "Z move after G28 with G43 active: whether G28 cancels the tool length offset "
+                                          "is not set (machine file g28_cancels_length_offset); program G43 H or G49 "
+                                          "again first (cannot verify)");
     if (pocket) return doPocket(b, pocket);
     if (pattern) return doPattern(b, pattern, definingCycle);
 
@@ -777,24 +784,69 @@ class Machine {
   Status doHome(const Block& b) {
     if (isCycle(motion_)) return err(K::kCannotVerify, "G28 while a canned cycle is active (cannot verify)");
     blockG28_ = true;
-    if (!b.get('X') && !b.get('Y') && !b.get('Z')) {
-      // No axis words: every axis straight to machine zero [WB p.47].
-      emit(MotionKind::kHome, pos_, nanVec());
-      pos_ = nanVec();
-      return Status::Ok();
-    }
+    const bool all = !b.get('X') && !b.get('Y') && !b.get('Z');
     // G28 with axis words: through the intermediate point (current point for G91 X0 / Z0),
-    // then those axes to machine home, whose WCS position is unknown here. G28 ignores the tool
-    // length offset [WB p.47]: the machine sim places the home move by machine position.
-    Vec3 via = targetOf(b);
-    if (!(via == pos_)) emit(MotionKind::kRapid, pos_, via);
+    // then those axes to machine home. G28 without axis words: every axis straight to machine
+    // zero [WB p.47]. G28 ignores the tool length offset [WB p.47]: the machine sim places the
+    // home move by machine position. The interpreter's `to` on a homed axis is the program
+    // position of machine zero (homeProgram), NaN when the options do not give it.
+    Vec3 via = pos_;
+    if (!all) {
+      via = targetOf(b);
+      if (!(via == pos_)) emit(MotionKind::kRapid, pos_, via);
+    }
+    // Tool length state after G28 (InterpOptions::g28LengthOffset). The home motion itself keeps
+    // the state it started with; the change applies to the motions after it.
+    const bool hadLength = lengthComp_;
+    if (hadLength && opt_.g28LengthOffset == G28LengthOffset::kUnset) lengthUnknownAfterG28_ = true;
+    const bool cancels = hadLength && opt_.g28LengthOffset == G28LengthOffset::kCancels;
     Vec3 to = via;
-    if (b.get('X')) to.x = kNaN;
-    if (b.get('Y')) to.y = kNaN;
-    if (b.get('Z')) to.z = kNaN;
+    if (all || b.get('X')) to.x = homeProgram(0, false);
+    if (all || b.get('Y')) to.y = homeProgram(1, false);
+    if (all || b.get('Z')) to.z = homeProgram(2, hadLength && !cancels);
     emit(MotionKind::kHome, via, to);
     pos_ = to;
+    if (cancels) {
+      // Z did not move, but without H the same machine Z is H higher in program Z. Unknown when
+      // Z was not homed and the H value is not given.
+      if (!(all || b.get('Z'))) {
+        auto it = opt_.homeLengthOffsets.find(hRegister_);
+        const bool hKnown = hRegister_ == 0 || (it != opt_.homeLengthOffsets.end() && !hChanged_.count(hRegister_));
+        pos_.z = hKnown && known(pos_.z) ? pos_.z + (hRegister_ == 0 ? 0.0 : it->second) : kNaN;
+      }
+      lengthComp_ = false;
+      hRegister_ = -1;
+    }
     return Status::Ok();
+  }
+
+  // Program coordinate (mm) of machine zero on axis a (0 X, 1 Y, 2 Z) in the active work offset,
+  // or NaN when the options do not give what is needed (see InterpOptions::homeWorkOffsets).
+  // withLength: G43 stays active after the G28, so H is part of the mapping on Z.
+  double homeProgram(int a, bool withLength) const {
+    auto pick = [a](const Vec3& v) { return a == 0 ? v.x : a == 1 ? v.y : v.z; };
+    if (a == 2 && withLength) {
+      if (opt_.g28LengthOffset != G28LengthOffset::kKeeps) return kNaN;  // kUnset: not known
+      if (hRegister_ < 0 || hChanged_.count(hRegister_)) return kNaN;
+    }
+    if (!opt_.homeG52AtStart) return kNaN;
+    double wo = kNaN;
+    if (auto it = opt_.homeWorkOffsets.find(wcs_); it != opt_.homeWorkOffsets.end()) wo = pick(it->second);
+    // G10 L2/L20 changes the program made to this work offset, in order (NaN: axis not given).
+    for (const OffsetChange& c : out_->offsetChanges) {
+      if (c.kind != OffsetChangeKind::kWorkOffset || c.target != wcs_) continue;
+      const double v = pick(c.xyz);
+      if (!known(v)) continue;
+      wo = c.incremental ? wo + v : v;
+    }
+    if (!known(wo)) return kNaN;
+    double h = 0.0;
+    if (a == 2 && withLength && hRegister_ > 0) {
+      auto it = opt_.homeLengthOffsets.find(hRegister_);
+      if (it == opt_.homeLengthOffsets.end()) return kNaN;
+      h = it->second;
+    }
+    return 0.0 - (wo + pick(*opt_.homeG52AtStart) + pick(g52_ + g92_)) - h;
   }
 
   Status doG53(const Block& b) {
@@ -1411,6 +1463,7 @@ class Machine {
   int tool_ = 0, selectedTool_ = 0;
   bool lengthComp_ = false;
   int hRegister_ = -1;
+  bool lengthUnknownAfterG28_ = false;  // G28 with G43 active and g28LengthOffset unset
   bool returnToInitial_ = true;
   std::string wcs_ = "G54";
   Vec3 g52_{}, g92_{};

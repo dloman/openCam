@@ -49,7 +49,10 @@
     "g76_g77_shift": "x_minus",
     "coordinate_system": "haas",
     "g154_selects_work_offset": "unset",
-    "optional_stop": "unset"
+    "optional_stop": "unset",
+    "g28_cancels_length_offset": "unset",
+    "tool_change_xy": "unset",
+    "circular_pocket_path": "unset"
   },
   "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2, "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
   "shop_rules": {"h_must_match_t": true, "d_must_match_t": true},
@@ -91,6 +94,9 @@
     {"field": "timing.tool_change_seconds", "note": "M06 tool-to-tool time in seconds (stopwatch); cycle time only, guess 4.2"},
     {"field": "timing.spindle_start_seconds", "note": "M03 from stop to speed in seconds; cycle time only, guess 2.0"},
     {"field": "timing.spindle_stop_seconds", "note": "M05 to stop in seconds; cycle time only, guess 1.5"},
-    {"field": "shop_rules.d_must_match_t", "note": "shop rule to confirm: is D always the tool number?"}
+    {"field": "shop_rules.d_must_match_t", "note": "shop rule to confirm: is D always the tool number?"},
+    {"field": "controller_profile.g28_cancels_length_offset", "note": "does G28 cancel G43 on this control? Test: G43 H<n> active, G91 G28 Z0, then check whether the position page still shows the tool length offset (or MDI G90 G00 Z<safe> and see where Z goes)"},
+    {"field": "controller_profile.tool_change_xy", "note": "what X and Y do at M06: stay where they are, or go to the tool-change position? Watch the machine X/Y readout across one tool change"},
+    {"field": "controller_profile.circular_pocket_path", "note": "G12/G13 lead-in path: run G13 I15. D0 F200. in graphics mode and compare with docs/hsim (half-circle lead-in from the centre to +X, full circle, half-circle back)"}
   ]
 }
