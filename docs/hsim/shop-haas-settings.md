@@ -61,9 +61,9 @@ are deliberately not recorded here.
 | Model | VF-3 (plate says "3"; confirmed by the founder 2026-12-22) | travel and rapid placeholders use the VF-3 catalogue (40 x 20 x 25 in, 710 in/min rapid, 500 in/min feed) until the parameter pages arrive |
 | Built | 3/97 | the control is a classic Haas of that era: 1996-1998 manuals are the authority |
 | Software | 9.24F; MON30 12-16-96; floppy 1.09; MoCon ROM 6.08 | `controller_profile.control` (answers question 3) |
-| Spindle | CAT40 (founder, 2026-12-22; the checklist was misread as 50 taper / BT at first); 10,000 rpm (10K HT option); 15/20 hp | `max_spindle_rpm` 10000; holders are CAT40 (template), spindle nose body still to measure |
-| Tool changer | not the 32-pocket option | `tool_capacity` still a placeholder: count the pockets |
-| Options | brushless servos, rigid tap, macros, coordinate rotation/scaling, through-spindle coolant, programmable coolant, quick code, 1000 blocks/s, floppy, 1 MB memory; no 4th or 5th axis; not probe ready | rigid tap: G84 is modelled as rigid; macros: the shop's touch-off macro (question 1). Macro programs (#variables, G65) are refused by hsim today |
+| Spindle | CAT40 (founder, 2026-12-22; the checklist was misread as 50 taper / BT at first); 10,000 rpm (10K option, confirmed by the founder); 15/20 hp | `max_spindle_rpm` 10000; holders are CAT40 (template), spindle nose body still to measure |
+| Tool changer | 20 pockets (founder, 2026-12-22) | `tool_capacity` 20 |
+| Options | brushless servos, rigid tap, macros, coordinate rotation/scaling, through-spindle coolant, programmable coolant, quick code, 1000 blocks/s, floppy, 1 MB memory; no high-speed machining (so no G187 smoothing); a 4th-axis drive is fitted but no 4th axis is enabled; not probe ready (all confirmed by the founder 2026-12-22) | rigid tap: G84 is modelled as rigid; macros: the shop's touch-off macro (question 1). Macro programs (#variables, G65) are refused by hsim today. hsim models 3 axes: any A or B word is refused ("cannot verify") |
 
 ## Questions for the machinist
 

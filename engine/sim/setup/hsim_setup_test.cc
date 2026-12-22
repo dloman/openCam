@@ -267,7 +267,7 @@ CAM_TEST(HsimSetup, ShopMachinePlaceholdersAndControlSettings) {
   for (const char* field : {"links[1].joint.min", "links[1].joint.max", "links[2].joint.min", "links[2].joint.max",
                             "links[3].joint.min", "links[3].joint.max", "bodies[0].min", "bodies[0].max",
                             "bodies[1].radius", "bodies[1].length", "bodies[2].min", "bodies[2].max",
-                            "tool_change_position", "tool_capacity"}) {
+                            "tool_change_position"}) {
     bool found = false;
     for (const Placeholder& p : f.placeholders) found = found || p.field == field;
     if (!found) testing::reportFailure(__FILE__, __LINE__, std::string("not marked PLACEHOLDER: ") + field);
@@ -275,8 +275,10 @@ CAM_TEST(HsimSetup, ShopMachinePlaceholdersAndControlSettings) {
   // From the ID plate and the data checklist in the cabinet (photos 2026-12-22): no longer
   // placeholders.
   CAM_EXPECT(f.machine.maxSpindleRpm == 10000.0);
+  CAM_EXPECT(f.machine.toolCapacity == 20);
   for (const Placeholder& p : f.placeholders)
-    CAM_EXPECT(p.field != "max_spindle_rpm" && p.field != "name" && p.field != "controller_profile.control");
+    CAM_EXPECT(p.field != "max_spindle_rpm" && p.field != "name" && p.field != "controller_profile.control" &&
+               p.field != "tool_capacity");
 }
 
 CAM_TEST(HsimSetup, ConvertedV9JobsLoad) {

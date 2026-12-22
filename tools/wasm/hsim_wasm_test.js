@@ -527,7 +527,7 @@ async function main() {
     assert.equal(leafText(machine, "links[2].joint.rapid_rate"), "710.0");
     // tool_change_xy was answered (stay); g28_cancels_length_offset is still a placeholder.
     assert.deepEqual(se.findLeaf(machine, "controller_profile.g28_cancels_length_offset").options, ["unset", "true", "false"]);
-    assert.equal(se.findLeaf(machine, "tool_capacity").kind, "integer");
+    assert.equal(se.findLeaf(machine, "controller_profile.max_subprogram_nesting").kind, "integer");  // tool_capacity answered (20)
     // Nothing edited: the written files read back unchanged (placeholders and values).
     const jb = se.buildFile(job);
     assert.deepEqual(jb.errors, []);
