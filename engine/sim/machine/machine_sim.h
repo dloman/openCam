@@ -21,11 +21,25 @@
 //   - The physical tool hangs from the spindle gauge point by the tool's REAL gauge length
 //     (ToolAssembly::gaugeLength), not by H: a wrong H puts the real tool where the control
 //     sends it, which is what crashes.
+//   - Part zero (where the stock and fixtures of the setup work offset sit) depends on how the
+//     shop measured H (JobFile::toolLengthReference). H = S + L, with L the real gauge length
+//     and S = 0 for "tool_length" or the machine Z of the setter top for "table_setter" (tool
+//     lengths touched off on a setter mounted on the table; G54 Z measured from the setter
+//     top). The control puts the gauge line at Zprog + offset.z + H, so the real tip is at
+//     Zprog + offset.z + S: part zero is where the gauge point stands at machine
+//     (offset.x, offset.y, offset.z + S). Same formula for every work offset. With S = 0 this
+//     is the old H = L rule.
+//   - Tool length check: at every G43 H with a known spindle tool, H - S must equal its gauge
+//     length within JobFile::lengthCheckTolerance, else kToolLengthMismatch (error, with both
+//     numbers). V7's pre-run check reports the same before the run.
 //   - Program start: every axis position is unknown (the control is wherever the last program
 //     left it) unless SimOptions::initialPosition is set, and no tool is known.
 //   - M06: Z moves to tool_change_position.z with the old tool (simulated as a rapid; skipped
 //     with a stated assumption while the start position is unknown), then X/Y as
 //     SimOptions::toolChangeXY says. The tool bodies are swapped and the stock is refreshed.
+//     M06 asking for the tool already in the spindle (spindle tool known) follows Haas
+//     Setting 49 (controller profile skip_same_tool_change): ON, nothing moves; OFF, the full
+//     move above; unset, the move is swept in case it happens and Z is unknown afterwards.
 //   - G28 (Haas: return to machine zero): rapid to the intermediate point (G91: current plus
 //     the increment; G90: work coordinates), then the named axes to joint value 0. G28 with no
 //     axis word is "cannot verify" (the interpreter does not home there).
@@ -150,6 +164,7 @@ enum class IssueKind {
   kHeightMapRapidIntoStock,   // V2 second check
   kHeightMapHolderContact,    // V2 second check (conservative holder cylinder)
   kHeightMapShankContact,     // V2 second check
+  kToolLengthMismatch,        // G43 H: H - S differs from the spindle tool's gauge length
 };
 
 enum class BodyRole { kFlutes, kShank, kHolder, kSpindleBody, kMachineBody, kFixture, kStock };

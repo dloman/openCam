@@ -1,9 +1,9 @@
 {
-  "schema": "hsim.machine/1",
+  "schema": "hsim.machine/2",
   "units": "mm",
   "id": "shop-haas-vmc",
   "name": "Shop Haas VMC (PLACEHOLDER: model and measurements not yet supplied)",
-  "description": "Machine file for the shop's Haas mill. Structure is final (table carries X on the saddle, saddle carries Y, head carries Z, decision 0009). The controller profile comes from photos of the control's settings pages (2026-12-21; classic Haas control, settings 1-118): the control is in INCH (Setting 9), and every value below is in mm, converted from the inch values on the screen (the conversions are in the notes and in docs/hsim/shop-haas-settings.md). Travels, rates, and body geometry are still PLACEHOLDERS until the founder supplies the model and measurements (see the placeholders list); hsim reports 'cannot verify' while any placeholder remains. Not modelled and recorded here only: Setting 85 max corner rounding 0.0100 in (0.254 mm) lets the control cut inside programmed corners by up to that much, which the 2 mm near-miss band covers; Setting 49 skip same tool change is ON (M06 with the tool already in the spindle does nothing).",
+  "description": "Machine file for the shop's Haas mill. Structure is final (table carries X on the saddle, saddle carries Y, head carries Z, decision 0009). The controller profile comes from photos of the control's settings pages (2026-12-21; classic Haas control, settings 1-118): the control is in INCH (Setting 9), and every value below is in mm, converted from the inch values on the screen (the conversions are in the notes and in docs/hsim/shop-haas-settings.md). Travels, rates, and body geometry are still PLACEHOLDERS until the founder supplies the model and measurements (see the placeholders list); hsim reports 'cannot verify' while any placeholder remains. Not modelled and recorded here only: Setting 85 max corner rounding 0.0100 in (0.254 mm) lets the control cut inside programmed corners by up to that much, which the 2 mm near-miss band covers. Setting 49 skip same tool change is ON and modelled (skip_same_tool_change): an M06 asking for the tool already in the spindle does nothing.",
   "controller": "haas",
   "max_spindle_rpm": 8100,
   "tool_capacity": 20,
@@ -44,7 +44,8 @@
     "block_delete": true,
     "max_subprogram_nesting": 4,
     "comp_max_non_plane_blocks": 1,
-    "dwell_p_without_decimal": "unset"
+    "dwell_p_without_decimal": "unset",
+    "skip_same_tool_change": "on"
   },
   "shop_rules": {"h_must_match_t": true, "d_must_match_t": true},
   "placeholders": [

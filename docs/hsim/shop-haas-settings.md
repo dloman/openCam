@@ -25,6 +25,7 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
 | 43 Cutter comp type | A | `comp_startup: type_a` | The tool enters and leaves comp perpendicular to the first and last contour element |
 | 52 G83 retract above R | 0.0051 in | `g83_retract_above_r: 0.12954` | Each G83 chip-clearing retract goes 0.130 mm above R |
 | 58 Cutter compensation | FANUC | `comp_style: fanuc` | Matches the comp the interpreter models |
+| 49 Skip same tool change | ON | `skip_same_tool_change: on` | An M06 that asks for the tool already in the spindle does nothing: the machine model moves nothing for it (only when the spindle tool is known) |
 | 30, 78 4th / 5th axis enable | OFF | three-axis machine | No rotary axis words are accepted |
 | 45–48, 80 Mirror image | all OFF | (none) | Mirror image is not modelled; all off matches |
 | 71, 72 Default G51 scale / G68 rotation | 1.000 / 0.000 | (none) | G51 and G68 are refused by the interpreter |
@@ -34,7 +35,6 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
 | Setting | Screen value | Why it does not change the check today |
 | --- | --- | --- |
 | 85 Max corner rounding | 0.0100 in (0.254 mm) | The control may cut inside a programmed corner by up to 0.254 mm. That is less than the 2 mm near-miss band, so a contact it could cause shows as a near miss |
-| 49 Skip same tool change | ON | M06 with the same tool in the spindle does nothing. hsim treats every M06 as a tool change, so it may refuse a rapid after M06 that is in fact safe, but it never misses a contact |
 | 64 T OFS meas uses work | ON | Changes what the TOOL OFFSET MESUR key stores as H. hsim takes G54 and H as entered, but see the question below |
 | 33 Coordinate system | HAAS | Affects G52 and G92. Both are refused by the interpreter until V6 models them |
 | 27 G76/G77 shift dir | X- | G76/G77 boring cycles are not modelled yet (V6) |
@@ -53,11 +53,20 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
 
 ## Questions for the machinist
 
-1. **How are tool lengths set?** With Setting 64 ON, the H values may include the work offset's
-   Z, and G54 Z may be zero. hsim places the stock from G54 and the tool tip from the gauge
-   length in the tool list. It assumes H equals the gauge-line-to-tip length. If the shop's H
-   values are touch-off readings (negative numbers), hsim would put the tool in the wrong
-   place. A photo of the tool offset page and the work offset page for one job would settle it.
+1. **How are tool lengths set?** Answered by the founder (2026-12-21): tool lengths are
+   measured on a **tool setter mounted on the table** (jog the tool down to it, press TOOL
+   OFFSET MESUR), and G54 is found on the stock with a **Haimer 3D taster**. So each H is a
+   machine Z reading S + L (S: machine Z of the setter top, L: the tool's real gauge length)
+   and G54 Z is measured from the setter top. Job files say this with
+   `"tool_length_reference": {"kind": "table_setter", "setter_top_z": S}`; hsim then puts part
+   zero at machine Z = G54 Z + S and checks every H against its tool's gauge length
+   (`tool_length_mismatch`). The shop template `fixtures/hsim/jobs/shop_template.job.json`
+   is set up this way, in inch.
+   **Still open:** with Setting 64 ON, does TOOL OFFSET MESUR fold G54 Z into the stored H
+   (H = S + L - G54 Z, or similar)? If so, every tool would show a length mismatch of G54 Z.
+   A photo of the tool offset page and the work offset page for one job, plus the setter top
+   Z, would settle it. Also needed: how to read S (jog the bare spindle gauge line, or a gauge
+   tool of known length, onto the setter and read machine Z).
 2. **Does G83 rapid back down to Setting 22 above the last peck?** (See Setting 22 above.)
 3. **What software version is on the diagnostics page?**
 

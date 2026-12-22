@@ -189,6 +189,7 @@ const char* issueKindName(IssueKind kind) {
     case IssueKind::kMissingDiameterOffset: return "missing_diameter_offset";
     case IssueKind::kLengthOffsetNotTool: return "length_offset_not_tool";
     case IssueKind::kDiameterOffsetNotTool: return "diameter_offset_not_tool";
+    case IssueKind::kToolLengthMismatch: return "tool_length_mismatch";
     case IssueKind::kMissingWorkOffset: return "missing_work_offset";
     case IssueKind::kWorkOffsetOutsideTravel: return "work_offset_outside_travel";
     case IssueKind::kProgramScan: return "program_scan";
@@ -222,6 +223,10 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
   for (const Placeholder& p : mf.placeholders)
     add(Severity::kCannotVerify, IssueKind::kPlaceholderData,
         "machine value " + p.field + " is a PLACEHOLDER, not a measurement" + (p.note.empty() ? "" : ": " + p.note));
+  for (const Placeholder& p : job.placeholders)
+    add(Severity::kCannotVerify, IssueKind::kPlaceholderData,
+        "job value " + p.field + " is a PLACEHOLDER, not a value read off the control" +
+            (p.note.empty() ? "" : ": " + p.note));
 
   // Tools in the job.
   for (const Tool& t : job.tools) {
@@ -238,14 +243,32 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
           name + ": shank diameter, overall length, stick-out, gauge length, and holder profile are all required");
   }
 
+  // Where the program first selects each work offset (file order of the scan: main program
+  // first, then subprograms). An offset issue is reported on that line, so the operator sees
+  // which block will use the bad offset; an offset the program never names stays a setup issue
+  // (line 0).
+  std::map<std::string, const WorkOffsetUse*> firstUse;
+  for (const WorkOffsetUse& w : usage.workOffsets) firstUse.emplace(w.code, &w);
+  // `hUse`: for the Z check, the first use of the H involved. The Z problem exists only once both
+  // the offset and the H are in effect, so it goes on the later of the two lines when both are in
+  // one program (the G43 line in the usual "G54 ... G43 H1 Z25." order), else on the H line.
+  auto addOffsetIssue = [&](const std::string& code, std::string msg, const WordUse* hUse = nullptr) {
+    auto it = firstUse.find(code);
+    const WorkOffsetUse* w = it == firstUse.end() ? nullptr : it->second;
+    if (hUse && (!w || w->program != hUse->program || w->line < hUse->line))
+      addAt(Severity::kError, IssueKind::kWorkOffsetOutsideTravel, hUse->program, hUse->line, std::move(msg));
+    else if (w)
+      addAt(Severity::kError, IssueKind::kWorkOffsetOutsideTravel, w->program, w->line, std::move(msg));
+    else
+      add(Severity::kError, IssueKind::kWorkOffsetOutsideTravel, std::move(msg));
+  };
+
   // Work offsets inside X/Y travel.
   for (const WorkOffset& w : job.workOffsets) {
     if (!within(w.value.x, m.x))
-      add(Severity::kError, IssueKind::kWorkOffsetOutsideTravel,
-          w.code + " X" + fmt(w.value.x) + " is outside X travel " + travel(m.x));
+      addOffsetIssue(w.code, w.code + " X" + fmt(w.value.x) + " is outside X travel " + travel(m.x));
     if (!within(w.value.y, m.y))
-      add(Severity::kError, IssueKind::kWorkOffsetOutsideTravel,
-          w.code + " Y" + fmt(w.value.y) + " is outside Y travel " + travel(m.y));
+      addOffsetIssue(w.code, w.code + " Y" + fmt(w.value.y) + " is outside Y travel " + travel(m.y));
   }
 
   // Program: tools called.
@@ -294,19 +317,50 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
   }
   // Haas power-up offset is G54: a program that never states one runs in G54.
   if (usedCodes.empty()) usedCodes.insert("G54");
-  std::set<int> usedH;
-  for (const WordUse& h : usage.lengthOffsets) usedH.insert(h.value);
+  std::map<int, const WordUse*> usedH;  // H register -> first use
+  for (const WordUse& h : usage.lengthOffsets) usedH.emplace(h.value, &h);
   for (const WorkOffset& w : job.workOffsets) {
     if (!usedCodes.count(w.code)) continue;
-    for (int hn : usedH) {
+    for (const auto& [hn, hUse] : usedH) {
       auto it = job.lengthOffsets.find(hn);
       if (it == job.lengthOffsets.end()) continue;
       const double gaugeZ = w.value.z + it->second.total();  // gauge line at program Z0
       if (!within(gaugeZ, m.z))
-        add(Severity::kError, IssueKind::kWorkOffsetOutsideTravel,
-            w.code + " Z" + fmt(w.value.z) + " with " + reg('H', hn) + " " + fmt(it->second.total()) +
-                " puts the gauge line at machine Z" + fmt(gaugeZ) + " for program Z0, outside Z travel " + travel(m.z));
+        addOffsetIssue(w.code, w.code + " Z" + fmt(w.value.z) + " with " + reg('H', hn) + " " + fmt(it->second.total()) +
+                                   " puts the gauge line at machine Z" + fmt(gaugeZ) + " for program Z0, outside Z travel " +
+                                   travel(m.z),
+                       hUse);
     }
+  }
+
+  // Program: tool length check. The control puts the gauge line at Z + work.z + H; the real tool
+  // hangs L = gauge length below it. With H measured as the tool reference says (H = S + L, S = 0
+  // for "tool_length"), H - S must equal L. A difference is exactly how far the real tip is off
+  // from where the program expects it (a wrong H, a wrong tool in the pocket, or a wrong S).
+  // Reported once per (H, spindle tool) pair, on its first line.
+  const double s0 = job.toolLengthReference.offset();
+  std::set<std::pair<int, int>> lengthChecked;
+  for (const WordUse& h : usage.lengthOffsets) {
+    if (!lengthChecked.insert({h.value, h.activeTool}).second) continue;
+    auto it = job.lengthOffsets.find(h.value);
+    if (it == job.lengthOffsets.end() || it->second.total() == 0.0) continue;  // missing_length_offset
+    if (h.activeTool == 0) {
+      addAt(Severity::kCannotVerify, IssueKind::kToolLengthMismatch, h.program, h.line,
+            reg('H', h.value) + ": the tool in the spindle is not known here, so its length cannot be checked against H");
+      continue;
+    }
+    const Tool* t = findTool(job, h.activeTool);
+    if (!t || !(t->assembly.gaugeLength > 0.0)) continue;  // unknown_tool / tool_geometry_missing
+    const double implied = it->second.total() - s0;
+    const double real = t->assembly.gaugeLength;
+    if (!(std::fabs(implied - real) <= job.lengthCheckTolerance))
+      addAt(Severity::kError, IssueKind::kToolLengthMismatch, h.program, h.line,
+            reg('H', h.value) + " " + fmt(it->second.total()) +
+                (s0 != 0.0 ? " minus setter top Z " + fmt(s0) : std::string()) + " gives tool length " + fmt(implied) +
+                " mm, but T" + std::to_string(t->number) + " (" + t->id.value + ") has gauge length " + fmt(real) +
+                " mm (difference " + fmt(implied - real) + " mm, tolerance " + fmt(job.lengthCheckTolerance) +
+                " mm): the real tool tip would be " + fmt(std::fabs(implied - real)) + " mm " +
+                (implied > real ? "above" : "below") + " where the program expects it");
   }
 
   for (const ScanProblem& p : usage.problems)

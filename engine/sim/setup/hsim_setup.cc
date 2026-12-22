@@ -96,20 +96,28 @@ class Reader {
     return numberValue(*n, at(path, key), lo, hi);
   }
 
+  // Lengths: the value is multiplied by lengthScale() (25.4 in an inch job file) before the
+  // range check, so bounds are always in mm.
   double numberValue(const Node& n, const std::string& path, double lo, double hi) {
     if (!n.isNumber()) {
       fail(ErrorCode::kParse, path, "expected a number");
       return 0.0;
     }
-    const double v = n.number();
+    const double v = n.number() * scale_;
     if (!std::isfinite(v) || v < lo || v > hi) {
       fail(ErrorCode::kInvalidArgument, path,
            "out of range: " + detail::number(std::isfinite(v) ? v : 0.0) + " not in [" + detail::number(lo) + ", " +
-               detail::number(hi) + "]");
+               detail::number(hi) + "]" + (scale_ != 1.0 ? " (mm, after converting from inch)" : ""));
       return 0.0;
     }
     return v;
   }
+
+  // Every number read through number(), positive(), vec3() is a length and is multiplied by this
+  // factor. Unit vectors (unitVec3) and integers are not scaled; angles are read only from
+  // machine files, which are always mm (scale 1).
+  void setLengthScale(double scale) { scale_ = scale; }
+  double lengthScale() const { return scale_; }
 
   // Number that must be > 0 and <= hi.
   double positive(const Node& obj, const std::string& path, std::string_view key, double hi) {
@@ -154,7 +162,11 @@ class Reader {
   }
 
   Vec3 unitVec3(const Node& obj, const std::string& path, std::string_view key) {
+    // A direction has no unit: never scaled.
+    const double saved = scale_;
+    scale_ = 1.0;
     const Vec3 v = vec3(obj, path, key, 1.0 + kUnitTol);
+    scale_ = saved;
     if (ok() && std::abs(norm(v) - 1.0) > kUnitTol) fail(ErrorCode::kInvalidArgument, at(path, key), "must be a unit vector");
     return v;
   }
@@ -179,18 +191,25 @@ class Reader {
     if (!unknown.empty()) fail(ErrorCode::kParse, unknown.front(), "unknown field");
   }
 
-  // Checks the schema and units header of a file.
-  void header(const Node& root, const char* schema) {
+  // Checks the schema and units header of a file. Returns the length scale: 1 for "mm", 25.4
+  // for "inch" (only when `allowInch`).
+  double header(const Node& root, const char* schema, bool allowInch) {
     const std::string s = string(root, "", "schema");
     if (ok() && s != schema)
       fail(ErrorCode::kUnsupported, "schema", "expected \"" + std::string(schema) + "\", got \"" + s + "\"");
     const std::string u = string(root, "", "units");
-    if (ok() && u != "mm") fail(ErrorCode::kUnsupported, "units", "must be \"mm\", got \"" + u + "\"");
+    if (!ok()) return 1.0;
+    if (u == "mm") return 1.0;
+    if (allowInch && u == "inch") return kMmPerInch;
+    fail(ErrorCode::kUnsupported, "units",
+         std::string(allowInch ? "must be \"mm\" or \"inch\"" : "must be \"mm\"") + ", got \"" + u + "\"");
+    return 1.0;
   }
 
  private:
   std::string file_;
   std::optional<Error> error_;
+  double scale_ = 1.0;
 };
 
 // --- shapes ---------------------------------------------------------------------------------
@@ -331,6 +350,7 @@ ControllerProfile readProfile(Reader& r, const Node& obj, const std::string& pat
   static const char* const kStartup[] = {"unset", "type_a", "type_b"};
   static const char* const kStyle[] = {"unset", "fanuc", "yasnac"};
   static const char* const kDwell[] = {"unset", "milliseconds", "seconds"};
+  static const char* const kOnOff[] = {"unset", "off", "on"};
   ControllerProfile p;
   p.control = r.string(obj, path, "control");
   p.powerUpUnits = static_cast<Units>(r.choice(obj, path, "power_up_units", kUnits));
@@ -345,6 +365,7 @@ ControllerProfile readProfile(Reader& r, const Node& obj, const std::string& pat
   p.maxSubprogramNesting = r.integer(obj, path, "max_subprogram_nesting", 1, 20);
   p.compMaxNonPlaneBlocks = r.integer(obj, path, "comp_max_non_plane_blocks", 0, 10);
   p.dwellPWithoutDecimal = static_cast<DwellPWithoutDecimal>(r.choice(obj, path, "dwell_p_without_decimal", kDwell));
+  p.skipSameToolChange = static_cast<OnOffSetting>(r.choice(obj, path, "skip_same_tool_change", kOnOff));
   r.noUnknownKeys(obj, path);
   return p;
 }
@@ -428,6 +449,72 @@ void checkHsimToolFields(Reader& r, const Node& tool, const std::string& path, s
   r.member(tool, path, "holder", true);
 }
 
+// "placeholders": [{"field", "note"}], each field listed once. Fields are resolved later.
+std::vector<Placeholder> readPlaceholders(Reader& r, const Node& root) {
+  std::vector<Placeholder> out;
+  const std::vector<Node>* placeholders = r.array(root, "", "placeholders");
+  if (!placeholders) return out;
+  std::set<std::string> seen;
+  for (std::size_t i = 0; i < placeholders->size() && r.ok(); ++i) {
+    const std::string pp = at("placeholders", i);
+    const Node& e = (*placeholders)[i];
+    if (!e.isObject()) {
+      r.fail(ErrorCode::kParse, pp, "expected {\"field\": ..., \"note\": ...}");
+      break;
+    }
+    Placeholder ph;
+    ph.field = r.string(e, pp, "field", true, true);
+    ph.note = r.string(e, pp, "note");
+    r.noUnknownKeys(e, pp);
+    if (r.ok() && !seen.insert(ph.field).second)
+      r.fail(ErrorCode::kInvalidArgument, at(pp, "field"), "duplicate placeholder \"" + ph.field + "\"");
+    out.push_back(std::move(ph));
+  }
+  return out;
+}
+
+// Placeholder fields must name something in the file (resolved after the unknown-key check so
+// resolving cannot hide a typo).
+Status resolvePlaceholders(const char* file, const Node& root, const std::vector<Placeholder>& placeholders) {
+  for (std::size_t i = 0; i < placeholders.size(); ++i)
+    if (!resolve(root, placeholders[i].field) || placeholders[i].field.rfind("placeholders", 0) == 0)
+      return makeError(ErrorCode::kInvalidArgument, std::string(file) + ": " + at(at("placeholders", i), "field") +
+                                                        ": \"" + placeholders[i].field + "\" is not a field of this file");
+  return Status::Ok();
+}
+
+// The cam.tools/1 text of an inch job's tool library with "units" set to "mm", for the A2
+// reader (which reads mm only). The numbers stay in inch; scaleToolLengths() converts them.
+std::string libraryTextWithMmUnits(const Node& lib) {
+  std::string out = "{";
+  bool first = true;
+  for (const auto& [k, v] : lib.members()) {
+    if (!first) out += ",";
+    first = false;
+    out += detail::quoted(k) + ":" + (k == "units" ? std::string("\"mm\"") : detail::toText(v));
+  }
+  lib.markAllRead();
+  return out + "}";
+}
+
+// Multiplies every length of a tool by `k` (inch job files). Angles (tip angle) are unchanged.
+// Every length field of cam::Tool is listed here; a new length field in engine/types/tool.h must
+// be added (the inch/mm twin test in hsim_setup_test.cc compares every field).
+void scaleToolLengths(Tool& t, double k) {
+  Cutter& c = t.assembly.cutter;
+  c.diameter *= k;
+  c.cornerRadius *= k;
+  c.tipDiameter *= k;
+  c.fluteLength *= k;
+  c.shoulderLength *= k;
+  c.shankDiameter *= k;
+  c.overallLength *= k;
+  c.threadPitch *= k;
+  for (Vec2& p : t.assembly.holder.profile) p = Vec2{p.x * k, p.y * k};
+  t.assembly.stickOut *= k;
+  t.assembly.gaugeLength *= k;
+}
+
 }  // namespace
 
 // --- names ------------------------------------------------------------------------------------
@@ -497,7 +584,7 @@ Result<MachineFile> parseMachineFile(std::string_view json) {
   const Node& root = doc.value();
   if (!root.isObject()) return makeError(ErrorCode::kParse, "machine: expected a JSON object");
   Reader r("machine");
-  r.header(root, kMachineSchema);
+  r.header(root, kMachineSchema, /*allowInch=*/false);
   if (!r.ok()) return r.error();
 
   MachineFile f;
@@ -584,34 +671,10 @@ Result<MachineFile> parseMachineFile(std::string_view json) {
     r.noUnknownKeys(*s, "shop_rules");
   }
 
-  const std::vector<Node>* placeholders = r.array(root, "", "placeholders");
-  if (placeholders) {
-    std::set<std::string> seen;
-    for (std::size_t i = 0; i < placeholders->size() && r.ok(); ++i) {
-      const std::string pp = at("placeholders", i);
-      const Node& e = (*placeholders)[i];
-      if (!e.isObject()) {
-        r.fail(ErrorCode::kParse, pp, "expected {\"field\": ..., \"note\": ...}");
-        break;
-      }
-      Placeholder ph;
-      ph.field = r.string(e, pp, "field", true, true);
-      ph.note = r.string(e, pp, "note");
-      r.noUnknownKeys(e, pp);
-      if (r.ok() && !seen.insert(ph.field).second)
-        r.fail(ErrorCode::kInvalidArgument, at(pp, "field"), "duplicate placeholder \"" + ph.field + "\"");
-      f.placeholders.push_back(std::move(ph));
-    }
-  }
+  f.placeholders = readPlaceholders(r, root);
   r.noUnknownKeys(root, "");
   if (!r.ok()) return r.error();
-
-  // Placeholder fields must name something in the file (resolved after the unknown-key check so
-  // resolving cannot hide a typo).
-  for (std::size_t i = 0; i < f.placeholders.size(); ++i)
-    if (!resolve(root, f.placeholders[i].field) || f.placeholders[i].field.rfind("placeholders", 0) == 0)
-      return makeError(ErrorCode::kInvalidArgument, "machine: " + at(at("placeholders", i), "field") +
-                                                        ": \"" + f.placeholders[i].field + "\" is not a field of this file");
+  if (Status s = resolvePlaceholders("machine", root, f.placeholders); !s.ok()) return s.error();
 
   // X/Y/Z limits come from the joints addressed X/Y/Z (one source; validate() checks agreement).
   LinearAxisLimits* axes[] = {&m.x, &m.y, &m.z};
@@ -648,8 +711,12 @@ Result<JobFile> parseJobFile(std::string_view json) {
   const Node& root = doc.value();
   if (!root.isObject()) return makeError(ErrorCode::kParse, "job: expected a JSON object");
   Reader r("job");
-  r.header(root, kJobSchema);
+  // Inch job files: every length is converted to mm here, once (x 25.4), so the values can be
+  // typed exactly as the inch control shows them. Nothing downstream sees inch.
+  const double scale = r.header(root, kJobSchema, /*allowInch=*/true);
   if (!r.ok()) return r.error();
+  const bool inch = scale != 1.0;
+  r.setLengthScale(scale);
 
   JobFile j;
   j.description = r.string(root, "", "description", false);
@@ -673,6 +740,10 @@ Result<JobFile> parseJobFile(std::string_view json) {
   if (r.ok()) j.diameterOffsets = readRegisters(r, root, "diameter_offsets");
 
   if (const Node* lib = r.ok() ? r.object(root, "", "tool_library") : nullptr) {
+    // The tool library states its own units; they must be the job's (no mixed files).
+    if (const Node* u = lib->find("units"); u && u->isString() && u->string() != (inch ? "inch" : "mm"))
+      r.fail(ErrorCode::kInvalidArgument, "tool_library.units",
+             std::string("must be \"") + (inch ? "inch" : "mm") + "\" like the job's units, got \"" + u->string() + "\"");
     if (const auto* ts = r.array(*lib, "tool_library", "tools")) {
       std::set<int> numbers;
       for (std::size_t i = 0; i < ts->size() && r.ok(); ++i) {
@@ -685,9 +756,19 @@ Result<JobFile> parseJobFile(std::string_view json) {
       }
     }
     if (r.ok()) {
-      auto tools = tools::parseToolLibrary(detail::toText(*lib));
+      auto tools = tools::parseToolLibrary(inch ? libraryTextWithMmUnits(*lib) : detail::toText(*lib));
       if (!tools) return makeError(tools.error().code, "job: tool_library: " + tools.error().message);
       j.tools = std::move(tools).value();
+      if (inch) {
+        for (Tool& t : j.tools) {
+          // Cutting data mixes m/min and mm/tooth; its inch meaning (SFM? IPT?) is not defined,
+          // so it is refused rather than guessed. hsim does not use it.
+          if (!t.cuttingData.empty())
+            return makeError(ErrorCode::kUnsupported, "job: tool_library: tool \"" + t.id.value +
+                                                          "\": \"cutting\" data is not accepted in an inch job file");
+          scaleToolLengths(t, scale);
+        }
+      }
       std::sort(j.tools.begin(), j.tools.end(), [](const Tool& a, const Tool& b) { return a.number < b.number; });
       for (const Tool& t : j.tools)
         if (t.assembly.holder.profile.empty())
@@ -748,8 +829,21 @@ Result<JobFile> parseJobFile(std::string_view json) {
     std::sort(j.subprograms.begin(), j.subprograms.end(),
               [](const SubprogramRef& a, const SubprogramRef& b) { return a.number < b.number; });
   }
+
+  // How H was measured. Required: the H = gauge length assumption must be stated, never implied.
+  if (const Node* t = r.ok() ? r.object(root, "", "tool_length_reference") : nullptr) {
+    static const char* const kKinds[] = {"tool_length", "table_setter"};
+    const std::string tp = "tool_length_reference";
+    j.toolLengthReference.kind = static_cast<ToolLengthReferenceKind>(r.choice(*t, tp, "kind", kKinds));
+    if (r.ok() && j.toolLengthReference.kind == ToolLengthReferenceKind::kTableSetter)
+      j.toolLengthReference.setterTopZ = r.number(*t, tp, "setter_top_z", -kMaxLength, kMaxLength);
+    r.noUnknownKeys(*t, tp);  // setter_top_z with "tool_length" is an unknown key
+  }
+  if (r.ok()) j.lengthCheckTolerance = r.positive(root, "", "length_check_tolerance", 10.0);
+  if (r.ok()) j.placeholders = readPlaceholders(r, root);
   r.noUnknownKeys(root, "");
   if (!r.ok()) return r.error();
+  if (Status s = resolvePlaceholders("job", root, j.placeholders); !s.ok()) return s.error();
   return j;
 }
 

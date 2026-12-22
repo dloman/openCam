@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/1",
+  "schema": "hsim.job/2",
   "units": "mm",
   "description": "100 x 60 x 20 part in a 6 inch vise on 10 mm parallels. Jaws clamp in Y; jaw tops 5 mm below the part top. Converted from tests/hsim/setups/vise_basic.json (V9); all G-code and numbers are test data, not measurements of the shop's machine.",
   "machine_id": "test-vmc-synthetic",
@@ -61,5 +61,8 @@
     {"name": "vise base", "kind": "vise_body", "do_not_cut": true, "shape": "box", "min": [-30.0, 0.0, -100.0], "max": [130.0, 60.0, -30.0]},
     {"name": "table", "kind": "table", "do_not_cut": true, "shape": "box", "min": [-300.0, -150.0, -140.0], "max": [400.0, 210.0, -100.0]}
   ],
-  "subprograms": []
+  "subprograms": [],
+  "tool_length_reference": {"kind": "tool_length"},
+  "length_check_tolerance": 0.05,
+  "placeholders": []
 }

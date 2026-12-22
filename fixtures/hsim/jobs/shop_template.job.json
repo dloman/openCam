@@ -1,0 +1,58 @@
+{
+  "schema": "hsim.job/2",
+  "units": "inch",
+  "description": "TEMPLATE for a job on the shop's Haas (classic control in INCH). Every number is a PLACEHOLDER to be replaced with the values on the control's screens, in inch, exactly as shown: work offsets from the WORK ZERO OFFSET page (G54 found on the stock with the Haimer), H values from the TOOL OFFSET page (lengths measured with TOOL OFFSET MESUR on the tool setter on the table), D values from the same page (Setting 40: diameter), the setter top Z, and each tool's real gauge length (gauge line to tip) and holder. Copy this file per job, fill it in, delete each value's entry from placeholders, and hsim stops reporting 'cannot verify' for it. Until then every run is 'cannot verify'. See docs/formats/hsim-setup.md.",
+  "machine_id": "shop-haas-vmc",
+  "work_offsets": {
+    "G54": [-15.0, -8.0, 3.0]
+  },
+  "length_offsets": {
+    "1": {"geometry": -17.0, "wear": 0.0},
+    "2": {"geometry": -16.5, "wear": 0.0}
+  },
+  "diameter_offsets": {
+    "1": {"geometry": 0.5, "wear": 0.0},
+    "2": {"geometry": 0.375, "wear": 0.0}
+  },
+  "tool_library": {
+    "schema": "cam.tools/1",
+    "units": "inch",
+    "tools": [
+      {"id": "t1", "number": 1, "length_offset": 1, "diameter_offset": 1,
+       "description": "PLACEHOLDER: 1/2 in 3FL flat end mill",
+       "cutter": {"shape": "flat", "diameter": 0.5, "flute_length": 1.25, "shank_diameter": 0.5, "overall_length": 3.0},
+       "holder": {"name": "PLACEHOLDER: CT40 ER32 collet chuck", "profile": [[0.875, 0.0], [1.25, 0.6], [1.25, 1.4], [0.8, 2.5]]},
+       "stick_out": 1.5, "gauge_length": 4.0},
+      {"id": "t2", "number": 2, "length_offset": 2, "diameter_offset": 2,
+       "description": "PLACEHOLDER: 3/8 in 118 deg jobber drill",
+       "cutter": {"shape": "drill", "diameter": 0.375, "tip_angle_deg": 118.0, "flute_length": 2.0, "shank_diameter": 0.375, "overall_length": 4.0},
+       "holder": {"name": "PLACEHOLDER: CT40 ER32 collet chuck", "profile": [[0.875, 0.0], [1.25, 0.6], [1.25, 1.4], [0.8, 2.5]]},
+       "stick_out": 2.0, "gauge_length": 4.5}
+    ]
+  },
+  "setup_wcs": "G54",
+  "stock": {"min": [0.0, 0.0, -1.0], "max": [4.0, 2.0, 0.0]},
+  "fixtures": [
+    {"name": "fixed jaw", "kind": "vise_jaw", "do_not_cut": true, "shape": "box", "min": [-1.0, -0.75, -3.0], "max": [5.0, 0.0, -0.25]},
+    {"name": "moving jaw", "kind": "vise_jaw", "do_not_cut": true, "shape": "box", "min": [-1.0, 2.0, -3.0], "max": [5.0, 2.75, -0.25]},
+    {"name": "front parallel", "kind": "parallel", "do_not_cut": true, "shape": "box", "min": [-0.5, 0.05, -1.5], "max": [4.5, 0.3, -1.0]},
+    {"name": "back parallel", "kind": "parallel", "do_not_cut": true, "shape": "box", "min": [-0.5, 1.7, -1.5], "max": [4.5, 1.95, -1.0]},
+    {"name": "vise body", "kind": "vise_body", "do_not_cut": true, "shape": "box", "min": [-1.0, 0.0, -3.0], "max": [5.0, 2.0, -1.5]}
+  ],
+  "subprograms": [],
+  "tool_length_reference": {"kind": "table_setter", "setter_top_z": -21.0},
+  "length_check_tolerance": 0.002,
+  "placeholders": [
+    {"field": "tool_length_reference.setter_top_z", "note": "machine Z of the tool setter top: jog the spindle gauge line (no tool) or a gauge tool of known length down onto the setter and read machine Z (subtract the gauge tool length), in inch"},
+    {"field": "work_offsets.G54", "note": "G54 X, Y, Z from the WORK ZERO OFFSET page (Haimer on the stock; Z measured from the setter top)"},
+    {"field": "length_offsets.1", "note": "H1 geometry and wear from the TOOL OFFSET page"},
+    {"field": "length_offsets.2", "note": "H2 geometry and wear from the TOOL OFFSET page"},
+    {"field": "diameter_offsets.1", "note": "D1 geometry and wear from the TOOL OFFSET page (diameter, Setting 40)"},
+    {"field": "diameter_offsets.2", "note": "D2 geometry and wear from the TOOL OFFSET page (diameter, Setting 40)"},
+    {"field": "tool_library.tools[0]", "note": "T1: cutter, holder profile, stick-out, and real gauge length (gauge line to tip), measured"},
+    {"field": "tool_library.tools[1]", "note": "T2: cutter, holder profile, stick-out, and real gauge length (gauge line to tip), measured"},
+    {"field": "stock", "note": "stock box in G54 coordinates (part zero on the top-left corner of the stock as the Haimer found it)"},
+    {"field": "fixtures", "note": "vise jaws, parallels, and vise body measured, in G54 coordinates"},
+    {"field": "length_check_tolerance", "note": "how far H minus setter top Z may differ from the measured gauge length (0.002 in proposed)"}
+  ]
+}
