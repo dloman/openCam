@@ -1,7 +1,7 @@
 # cam
 
 Open source CAM engine, licensed AGPL-3.0-or-later. Start with `CLAUDE.md`; contributors read
-`CONTRIBUTING.md` (DCO sign-off). Reuse plan: `docs/reuse-map.md`.
+`CONTRIBUTING.md`. Reuse plan: `docs/reuse-map.md`.
 
 Status: **spine (S1 to S4) in place, plus O1 (CLData codec), V1 (G-code interpreter), V2 (height-map stock), and the start of V3 (posted-program checks)**. Spine: Bazel skeleton, vocabulary types, all port headers with
 contracts, fakes, fixtures, conformance suites, boundary checks. Wave-1 packages can start in

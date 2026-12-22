@@ -5,7 +5,8 @@ Status: accepted. Date: 2026-11-07. Supersedes the "closed commercial" decision 
 ## Decision
 
 1. The project is licensed **AGPL-3.0-or-later**, as a pure AGPL project: no CLA, no
-   proprietary dual license. Contributions are accepted under the DCO. Revenue comes from
+   proprietary dual license. Contributions are accepted under the project license (the DCO
+   sign-off requirement was dropped by the founder on 2026-12-22). Revenue comes from
    support, services, and hosting.
 2. **Reuse as much quality open source code as possible.** Any code whose license can be
    combined with AGPL-3.0 may be linked, vendored, or ported (see the registry's approved and

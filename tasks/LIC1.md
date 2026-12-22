@@ -13,7 +13,7 @@ Replace the LICENSE placeholder with the exact AGPL-3.0 text from gnu.org; add N
 ## Done when
 
 - [ ] LICENSE matches the official text byte for byte
-- [ ] CI rejects commits without Signed-off-by
+- [x] ~~CI rejects commits without Signed-off-by~~ dropped by the founder (2026-12-22); `dco.yml` removed
 - [ ] NOTICE generated from the registry
 - [ ] Lawyer checklist in docs/legal/
 - [ ] Boundary, registry, and license-header checks pass
