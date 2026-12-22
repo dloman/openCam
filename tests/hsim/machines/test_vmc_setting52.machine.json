@@ -51,6 +51,6 @@
     "circular_pocket_path": "semicircle_lead_in"
   },
   "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2, "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
-  "shop_rules": {"h_must_match_t": true, "d_must_match_t": true},
+  "shop_rules": {"h_must_match_t": true, "d_must_match_t": true, "positioning_feed": 7620},
   "placeholders": []
 }

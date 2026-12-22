@@ -76,6 +76,12 @@ machine file until the machinist answers (`docs/hsim/shop-haas-settings.md`, que
 with them unset the same programs stay "cannot verify" on their lines (runner test
 `UnsetMachineKeysFailClosed`).
 
+Status (2026-12-22, positioning feed): **36 of 36** detected on their line, none pending; 16 of 16
+clean cases verified. New F36: a Fusion-style `G1 F300.` positioning link through the stock,
+detected as `rapid_into_stock` since V4 checks moves at or above the machine file's
+`shop_rules.positioning_feed` as rapids. The shop file has the post's default (300 in/min) as a
+placeholder until the post setting is confirmed (`docs/hsim/shop-haas-settings.md`, question 14).
+
 7. Interpreter refusals are classified by the interpreter's stable `RefusalKind`, not by its
    message text (one documented exception until V6 adds a kind: G43 without H).
 

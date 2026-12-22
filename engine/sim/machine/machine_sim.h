@@ -105,6 +105,20 @@
 //   - Rapid and G28: the straight segment AND the dog-leg path (every axis at its own
 //     rapid_rate, all starting together) are both swept, because the control's rapid path is
 //     not confirmed. Rapid rates of 0 leave only the straight path (stated in assumptions).
+//   - Positioning feed (machine file shop_rules.positioning_feed, ShopRules::positioningFeed):
+//     the shop's Fusion post writes rapids that move more than one axis as G1 at a fixed high
+//     feed (F300. in/min). A G1/G2/G3 motion not from a canned cycle whose feed is at or above
+//     the positioning feed keeps its programmed path (straight line or arc: it is a feed move,
+//     no dog-leg) but is treated as a rapid for the stock: flutes entering stock are
+//     kRapidIntoStock (same kind, so every consumer of rapid_into_stock blocks on it; the
+//     message says "positioning feed"), the shank / holder are checked against the stock before
+//     the motion (no own-cut re-check: the move is not a cut), and V2's second check sees it as
+//     a rapid. Stock: like every rapid, V2 removes what it cuts. That is chosen over leaving the
+//     material because it keeps V2's independent check (which also catches contacts shallower
+//     than the stock tolerance), and removal changes the stock only where V2 reports a rapid into
+//     stock, i.e. only in a run that is already not verified. Canned-cycle feeds are never
+//     positioning: a rigid-tap feed (pitch x rpm) can legitimately be as high. Unset: every feed
+//     move is a cut (stated in assumptions).
 //   - Arcs: chords with deviation <= maxChordDeviation (curvature bound R * phi^2 / 8, valid
 //     for helices), plus the start/end radius mismatch; that total is added to every clearance
 //     on the arc, so chords never hide a contact.
@@ -112,6 +126,7 @@
 // Contacts (per motion, per moving body and world, the first contact along the motion)
 //   flutes vs stock while feeding ................ cutting, not an issue
 //   flutes vs stock on a rapid / G28 ............. kRapidIntoStock
+//   flutes vs stock on a positioning feed ........ kRapidIntoStock, message "positioning feed"
 //   shank / holder vs stock ...................... kShankContact / kHolderContact
 //   spindle-link machine body vs stock ........... kSpindleContact
 //   anything vs a fixture ........................ kFixtureContact

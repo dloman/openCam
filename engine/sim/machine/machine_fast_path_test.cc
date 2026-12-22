@@ -146,6 +146,26 @@ CAM_TEST(MachineFastPath, RandomProgramsSameAsReference) {
   CAM_EXPECT(skipped > 0 && swept > 0);   // both levels exercised
 }
 
+// Positioning feed set so the random programs' F1200 arcs and F1500 lines are positioning
+// moves (checked as rapids against the stock, many of them through it) and the F800 plunges
+// stay cuts: fast and reference paths agree.
+CAM_TEST(MachineFastPath, PositioningFeedRandomProgramsSameAsReference) {
+  auto s = viseSetup();
+  s.machine.shopRules.positioningFeed = 1200.0;
+  long long skipped = 0, swept = 0;
+  int positioningIssues = 0;
+  for (std::uint64_t seed = 1; seed <= 6; ++seed) {
+    const Pair p = both(s, randomProgram(seed, 60));
+    expectSame(p, "positioning feed, random program seed " + std::to_string(seed));
+    skipped += p.stats.level1Skipped;
+    swept += p.stats.level2Sweeps;
+    for (std::size_t at = p.fast.find("positioning feed"); at != std::string::npos; at = p.fast.find("positioning feed", at + 1))
+      ++positioningIssues;
+  }
+  CAM_EXPECT(skipped > 0 && swept > 0);
+  CAM_EXPECT(positioningIssues > 0);   // the new rule fired
+}
+
 CAM_TEST(MachineFastPath, ArcsAndSmallStockResolutionSameAsReference) {
   SimOptions o;
   o.stockResolution = 0.5;
@@ -195,6 +215,19 @@ CAM_TEST(MachineFastPath, StockAtTheLevelOneBoundary) {
     const std::string text = program({"O0005", "G90 G17 G40 G49 G80 G21", "T1 M06", "G00 G90 G54 X-20. Y30. S8000 M03",
                                       "G43 H01 Z25. M08", "G00 Z" + num(z), "G00 X120.", "G00 Z25.", "M30"});
     expectSame(both(viseSetup(), text), "rapid over the stock at Z" + num(z));
+  }
+}
+
+// The same with a positioning-feed G1 over the stock top instead of a rapid.
+CAM_TEST(MachineFastPath, PositioningFeedAtTheLevelOneBoundary) {
+  auto s = viseSetup();
+  s.machine.shopRules.positioningFeed = 3000.0;
+  for (const double z : {-0.5, 0.0, 1.0, 2.0, 2.1, 2.1001, 2.5, 10.0}) {
+    const std::string text = program({"O0005", "G90 G17 G40 G49 G80 G21", "T1 M06", "G00 G90 G54 X-20. Y30. S8000 M03",
+                                      "G43 H01 Z25. M08", "G00 Z" + num(z), "G01 X120. Y35. F3000.", "G00 Z25.", "M30"});
+    const Pair p = both(s, text);
+    expectSame(p, "positioning feed over the stock at Z" + num(z));
+    CAM_EXPECT((p.fast.find("rapid_into_stock") != std::string::npos) == (z < 0));
   }
 }
 

@@ -67,7 +67,8 @@ inline const std::vector<std::string> kAvailableCards = {"V1",
                                                          "V7.circular_pocket_path",
                                                          "V7.offset_changes",
                                                          "V7.tool_change_xy",
-                                                         "V4.boring_insert"};
+                                                         "V4.boring_insert",
+                                                         "V4.positioning_feed"};
 // Every card a case may name, and the card parts. Parts:
 //   V6.comp_interference     a comp gouge (inside arc not larger than the comp radius, offset path
 //                            reversing, no inside corner) is RefusalKind kCutterCompInterference
@@ -85,11 +86,13 @@ inline const std::vector<std::string> kAvailableCards = {"V1",
 //   V4.boring_insert         V4 models a boring bar's one-sided insert (job boring_bars), oriented
 //                            by M19 / the G76/G77 spindle stop, instead of a full round cutter
 //                            (available; C10, F28, F35)
+//   V4.positioning_feed      machine-file shop_rules.positioning_feed: V4 checks G1/G2/G3 at or above
+//                            it as rapids against the stock (the Fusion post's G1 F300.) (available; F36)
 inline const std::vector<std::string> kKnownCards = {"V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "A4"};
 inline const std::vector<std::string> kKnownCardParts = {
     "V6.subprograms",       "V6.plane_words",  "V6.units",          "V6.length_comp",
     "V6.comp_interference", "V6.machine_home", "V7.boring_shift",   "V7.circular_pocket_path",
-    "V7.offset_changes",    "V7.tool_change_xy", "V4.boring_insert"};
+    "V7.offset_changes",    "V7.tool_change_xy", "V4.boring_insert", "V4.positioning_feed"};
 
 // Issue kinds the pipeline can report (see runToday).
 inline const std::vector<std::string> kTodayKinds = {

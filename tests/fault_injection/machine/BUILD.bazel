@@ -12,6 +12,7 @@ cc_test(
     srcs = ["machine_fault_test.cc"],
     data = [
         "//fixtures/hsim:files",
+        "//fixtures/hsim:fusion",
         "//tests/hsim:assets",
     ],
     deps = [

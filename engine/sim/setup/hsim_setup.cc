@@ -782,6 +782,18 @@ Result<MachineFile> parseMachineFile(std::string_view json) {
   if (const Node* s = r.object(root, "", "shop_rules")) {
     f.shopRules.hMustMatchT = r.boolean(*s, "shop_rules", "h_must_match_t");
     f.shopRules.dMustMatchT = r.boolean(*s, "shop_rules", "d_must_match_t");
+    // Optional (added after version 3 files were written): a feed in mm/min > 0, or "unset";
+    // absent = "unset". Machine files are mm (scale 1).
+    if (const Node* g = r.member(*s, "shop_rules", "positioning_feed", false)) {
+      if (g->isString() && g->string() == "unset") f.shopRules.positioningFeed.reset();
+      else if (g->isNumber()) {
+        const double v = r.numberValue(*g, at("shop_rules", "positioning_feed"), 0.0, kMaxRate);
+        if (r.ok() && !(v > 0.0)) r.fail(ErrorCode::kInvalidArgument, at("shop_rules", "positioning_feed"), "must be > 0");
+        f.shopRules.positioningFeed = v;
+      } else {
+        r.fail(ErrorCode::kParse, at("shop_rules", "positioning_feed"), "expected a feed in mm/min or \"unset\"");
+      }
+    }
     r.noUnknownKeys(*s, "shop_rules");
   }
 

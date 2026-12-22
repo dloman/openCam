@@ -95,7 +95,9 @@ CAM_TEST(HsimFaultSet, ManifestCoversEveryV9FaultClass) {
       "wrong_h_table_setter",   "h_register_mistyped",      "setter_height_forgotten", "g21_on_inch_control",
       "inch_job_entered_as_mm", "bolt_circle_into_clamp",   "circular_pocket_into_jaw", "boring_shift_into_wall",
       "g83_r_below_top",        "feed_after_m06_without_m03", "g53_z_too_low",         "g10_wrong_work_offset",
-      "g52_local_shift",        "g92_shift"};
+      "g52_local_shift",        "g92_shift",
+      // Added 2026-12-22 (the shop's Fusion post writes multi-axis rapids as G1 F300.).
+      "positioning_feed_into_stock"};
   for (const auto& r : required) {
     bool found = false;
     for (const auto& c : m->faults) found = found || c.fault == r;

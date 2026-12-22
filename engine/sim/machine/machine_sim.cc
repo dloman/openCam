@@ -461,7 +461,25 @@ class Simulator {
     }
     for (int a = 0; a < 3; ++a)
       if (!(rapidRate_[a] > 0)) assume(std::string("no rapid rate for ") + kAxisName[a] + ": rapids are checked only along the straight line");
+    if (const auto& pf = setup_.machine.shopRules.positioningFeed)
+      assume("G1/G2/G3 moves at " + fmt(*pf) + " mm/min or more (shop_rules.positioning_feed), outside canned cycles, "
+             "are positioning moves: the cutter entering stock on one is reported as a rapid into stock (straight "
+             "path, as programmed)");
+    else
+      assume("every G1/G2/G3 move is a cut (shop_rules.positioning_feed unset): a positioning move written as G1 "
+             "through stock is not reported");
     return true;
+  }
+
+  // A feed move the shop's post writes for positioning (see ShopRules::positioningFeed and
+  // "Contacts" in machine_sim.h): a linear or arc move, not from a canned cycle, at or above
+  // the positioning feed. 1e-9 relative: F300. in inch is 300 x 25.4 mm/min, which may round a
+  // hair below 7620.
+  bool positioningMove(const Motion& m) const {
+    const auto& pf = setup_.machine.shopRules.positioningFeed;
+    if (!pf || m.fromCycle) return false;
+    if (m.kind != MotionKind::kLinear && m.kind != MotionKind::kArc) return false;
+    return m.feed >= *pf * (1.0 - 1e-9);
   }
 
   // Joint values for the kinematic model.
@@ -1271,7 +1289,8 @@ class Simulator {
                    : x.kind == StockIssue::Kind::kShankCollision ? "shank" : "flutes",
                    "stock"};
       is.stockSnapshot = "height map (V2 second check)";
-      is.message = where(is.program, is.line) + ": V2 height-map check: " + issueKindName(is.kind);
+      is.message = where(is.program, is.line) + ": V2 height-map check: " + issueKindName(is.kind) +
+                   (positioningMotions_.count(x.motion) ? " (positioning feed, checked as a rapid)" : "");
       // Ordered with the motion it belongs to.
       const bool reached = x.motion >= 0 && static_cast<std::size_t>(x.motion) < motionSeq_.size() &&
                            motionSeq_[static_cast<std::size_t>(x.motion)] >= 0;
@@ -1741,9 +1760,20 @@ class Simulator {
     for (const auto& ep : extraPaths)
       for (std::size_t k = 0; k + 1 < ep.size(); ++k) segs.push_back({ep[k], ep[k + 1], 0.0});
     if (path.size() == 1) segs.push_back({q_, q_, extra});
-    sweepAll(segs, rapid, m, mi, "");
+    // Positioning feed: the path stays the programmed straight line (or arc), segs above, but
+    // for the stock it is a rapid: flutes entering stock are kRapidIntoStock, no own-cut
+    // re-check of the shank/holder, and V2 sees it as a rapid (its second check reports a
+    // rapid into stock; it removes what it reports, as for every rapid).
+    const bool positioning = !rapid && positioningMove(m);
+    std::string note;
+    if (positioning) {
+      note = "positioning feed: F" + fmt(m.feed) + " mm/min is at or above shop_rules.positioning_feed " +
+             fmt(*setup_.machine.shopRules.positioningFeed) + " mm/min, so the move is checked as a rapid";
+      positioningMotions_.insert(mi);
+    }
+    sweepAll(segs, rapid || positioning, m, mi, note);
     recordPath(mi, kind, m.program, m.line, path, segs, false, extraPaths);
-    addStock(mi, path, rapid);
+    addStock(mi, path, rapid || positioning);
     q_ = path.back();
     ++res_.simulatedMotions;
     if (sinceCommit_ >= opt_.stockCommitMotions) {
@@ -2306,6 +2336,7 @@ class Simulator {
   std::unique_ptr<KinematicModel> kin_;
   int spindle_ = -1, wp_ = -1;
   Q jointMin_{}, jointMax_{}, maxFeed_{}, rapidRate_{};
+  std::set<long long> positioningMotions_;   // motions checked as rapids (positioning feed)
   Vec3 setupOrigin_;
   std::vector<World> worlds_;
   double erosion_ = 0.0;

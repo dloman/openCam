@@ -238,7 +238,10 @@ std::string writeMachineFile(const MachineFile& f) {
        ", \"spindle_start_seconds\": " + number(t.spindleStartSeconds) +
        ", \"spindle_stop_seconds\": " + number(t.spindleStopSeconds) + "},\n";
   o += "  \"shop_rules\": {\"h_must_match_t\": " + boolean(f.shopRules.hMustMatchT) +
-       ", \"d_must_match_t\": " + boolean(f.shopRules.dMustMatchT) + "},\n";
+       ", \"d_must_match_t\": " + boolean(f.shopRules.dMustMatchT) +
+       // Optional when reading (absent = unset); always written, so a placeholder can name it.
+       ", \"positioning_feed\": " +
+       (f.shopRules.positioningFeed ? number(*f.shopRules.positioningFeed) : quoted("unset")) + "},\n";
   o += placeholdersText(f.placeholders);
   return o + "}\n";
 }

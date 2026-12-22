@@ -5,6 +5,7 @@
 // material was cut, tapered holders, and real drill points. Also defines testing::fclFactory().
 #include <cstdio>
 #include <memory>
+#include <optional>
 
 #include "engine/adapters/fcl/fcl_collision_world.h"
 #include "engine/sim/machine/machine_sim.h"
@@ -139,4 +140,72 @@ CAM_TEST(MachineSimFcl, FakeAndFclAgreeOnFixtureContacts) {
   const Issue* fb = findIssue(b.value(), IssueKind::kFixtureContact, 8);
   CAM_ASSERT(fa != nullptr && fb != nullptr);
   CAM_EXPECT_NEAR(fa->axes[0].value, fb->axes[0].value, 0.02);
+}
+
+// Positioning feed (shop_rules.positioning_feed): the shop's post writes multi-axis rapids as
+// G1 at a high feed. At or above that feed the flutes entering stock are a rapid into stock
+// (message "positioning feed"), on the line of the move; below it the same move is a cut.
+namespace {
+setup::Setup positioningSetup(std::optional<double> feed = 3000.0) {
+  auto s = viseSetup();
+  s.machine.shopRules.positioningFeed = feed;
+  return s;
+}
+// T1 above the stock at X-20 Y30, then a G1 X120 at Z`z` through (or over) the 20 mm stock
+// (top at Z0) at feed `f`; the move is on line 8.
+std::vector<std::string> positioningBody(const std::string& z, const std::string& f) {
+  return {"T1 M06", "G00 G90 G54 X-20. Y30. S8000 M03", "G43 H01 Z25. M08", "G00 Z" + z,
+          "G01 X120. Z" + z + " F" + f, "G00 Z25.", "M30"};
+}
+}  // namespace
+
+CAM_TEST(MachineSimFcl, PositioningFeedThroughStockIsARapidIntoStock) {
+  const auto r = run(positioningBody("-2.", "3000."), positioningSetup());
+  const Issue* is = findIssue(r, IssueKind::kRapidIntoStock, 8);
+  CAM_ASSERT(is != nullptr);
+  CAM_EXPECT(is->bodies[0] == "flutes" && is->bodies[1] == "stock");
+  CAM_EXPECT(is->message.find("positioning feed") != std::string::npos);
+  CAM_EXPECT(r.status == RunStatus::kIssuesFound);
+  for (const auto& x : r.issues) CAM_EXPECT(x.line >= 8);
+  // The path is the programmed straight line (no dog-leg alternates).
+  bool found = false;
+  for (const auto& p : r.sweptPaths)
+    if (p.line == 8) {
+      found = true;
+      CAM_EXPECT(p.kind == PathKind::kFeed && p.alternates.empty() && p.joints.size() == 2);
+    }
+  CAM_EXPECT(found);
+  // Above the positioning feed too, and exactly at it.
+  CAM_EXPECT(findIssue(run(positioningBody("-2.", "5000."), positioningSetup()), IssueKind::kRapidIntoStock, 8));
+  CAM_EXPECT(findIssue(run(positioningBody("-2.", "2999.99"), positioningSetup(2999.99)), IssueKind::kRapidIntoStock, 8));
+}
+
+CAM_TEST(MachineSimFcl, BelowPositioningFeedOrUnsetIsACut) {
+  for (const auto& s : {positioningSetup(), positioningSetup(std::nullopt)}) {
+    const auto r = run(positioningBody("-2.", s.machine.shopRules.positioningFeed ? "2999." : "3000."), s);
+    CAM_EXPECT(!hasError(r));
+    CAM_EXPECT(r.status == RunStatus::kVerified);
+    if (hasError(r)) std::printf("%s", describe(r).c_str());
+  }
+}
+
+CAM_TEST(MachineSimFcl, PositioningFeedAboveTheStockVerifies) {
+  const auto r = run(positioningBody("5.", "3000."), positioningSetup());
+  CAM_EXPECT(!hasError(r));
+  CAM_EXPECT(r.status == RunStatus::kVerified);
+  if (hasError(r)) std::printf("%s", describe(r).c_str());
+}
+
+CAM_TEST(MachineSimFcl, PositioningFeedArcIntoStockAndCycleFeedsAreCuts) {
+  // An arc at the positioning feed dipping into the stock is reported too.
+  const auto arc = run({"T1 M06", "G00 G90 G54 X-10. Y30. S8000 M03", "G43 H01 Z25. M08", "G00 Z-2.",
+                        "G03 X30. Y30. I20. J0. F3000.", "G00 Z25.", "M30"},
+                       positioningSetup());
+  CAM_EXPECT(findIssue(arc, IssueKind::kRapidIntoStock, 8) != nullptr);
+  // A canned-cycle feed is a cut whatever its value (a rigid-tap feed is pitch x rpm).
+  const auto cycle = run({"T1 M06", "G00 G90 G54 X50. Y30. S8000 M03", "G43 H01 Z25. M08",
+                          "G98 G81 X50. Y30. Z-5. R2. F3000.", "G80", "G00 Z25.", "M30"},
+                         positioningSetup());
+  CAM_EXPECT(!hasError(cycle));
+  if (hasError(cycle)) std::printf("%s", describe(cycle).c_str());
 }
