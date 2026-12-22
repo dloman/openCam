@@ -96,6 +96,31 @@ const char* dwellName(DwellPWithoutDecimal d) {
   return "?";
 }
 
+const char* shiftName(BoringShift v) {
+  switch (v) {
+    case BoringShift::kUnset: return "unset";
+    case BoringShift::kXPlus: return "x_plus";
+    case BoringShift::kXMinus: return "x_minus";
+    case BoringShift::kYPlus: return "y_plus";
+    case BoringShift::kYMinus: return "y_minus";
+  }
+  return "?";
+}
+
+const char* coordinateName(CoordinateSystemStyle v) {
+  switch (v) {
+    case CoordinateSystemStyle::kUnset: return "unset";
+    case CoordinateSystemStyle::kFanuc: return "fanuc";
+    case CoordinateSystemStyle::kHaas: return "haas";
+    case CoordinateSystemStyle::kYasnac: return "yasnac";
+  }
+  return "?";
+}
+
+std::string yesNoText(YesNoSetting v) {
+  return v == YesNoSetting::kUnset ? "\"unset\"" : v == YesNoSetting::kYes ? "true" : "false";
+}
+
 const char* onOffName(OnOffSetting v) {
   switch (v) {
     case OnOffSetting::kUnset: return "unset";
@@ -194,8 +219,17 @@ std::string writeMachineFile(const MachineFile& f) {
   o += "    \"max_subprogram_nesting\": " + std::to_string(p.maxSubprogramNesting) + ",\n";
   o += "    \"comp_max_non_plane_blocks\": " + std::to_string(p.compMaxNonPlaneBlocks) + ",\n";
   o += "    \"dwell_p_without_decimal\": " + quoted(dwellName(p.dwellPWithoutDecimal)) + ",\n";
-  o += "    \"skip_same_tool_change\": " + quoted(onOffName(p.skipSameToolChange)) + "\n";
+  o += "    \"skip_same_tool_change\": " + quoted(onOffName(p.skipSameToolChange)) + ",\n";
+  o += "    \"g76_g77_shift\": " + quoted(shiftName(p.g76G77Shift)) + ",\n";
+  o += "    \"coordinate_system\": " + quoted(coordinateName(p.coordinateSystem)) + ",\n";
+  o += "    \"g154_selects_work_offset\": " + yesNoText(p.g154SelectsWorkOffset) + ",\n";
+  o += "    \"optional_stop\": " + quoted(onOffName(p.optionalStop)) + "\n";
   o += "  },\n";
+  const MachineTiming& t = f.timing;
+  o += "  \"timing\": {\"axis_acceleration\": " + vec(t.axisAcceleration) +
+       ", \"tool_change_seconds\": " + number(t.toolChangeSeconds) +
+       ", \"spindle_start_seconds\": " + number(t.spindleStartSeconds) +
+       ", \"spindle_stop_seconds\": " + number(t.spindleStopSeconds) + "},\n";
   o += "  \"shop_rules\": {\"h_must_match_t\": " + boolean(f.shopRules.hMustMatchT) +
        ", \"d_must_match_t\": " + boolean(f.shopRules.dMustMatchT) + "},\n";
   o += placeholdersText(f.placeholders);
@@ -239,6 +273,7 @@ std::string writeJobFile(const JobFile& j) {
            ? "{\"kind\": \"table_setter\", \"setter_top_z\": " + number(t.setterTopZ) + "},\n"
            : std::string("{\"kind\": \"tool_length\"},\n");
   o += "  \"length_check_tolerance\": " + number(j.lengthCheckTolerance) + ",\n";
+  o += "  \"g52_at_start\": " + (j.g52AtStart ? vec(*j.g52AtStart) : std::string("\"unset\"")) + ",\n";
   o += placeholdersText(j.placeholders);
   return o + "}\n";
 }

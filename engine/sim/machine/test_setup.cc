@@ -92,6 +92,11 @@ setup::Setup viseSetup() {
   mf.profile.maxSubprogramNesting = 4;
   mf.profile.compMaxNonPlaneBlocks = 1;
   mf.profile.dwellPWithoutDecimal = setup::DwellPWithoutDecimal::kMilliseconds;
+  // As fixtures/hsim test_vmc (machine format 3).
+  mf.profile.g76G77Shift = BoringShift::kXMinus;
+  mf.profile.coordinateSystem = CoordinateSystemStyle::kHaas;
+  mf.profile.g154SelectsWorkOffset = setup::YesNoSetting::kYes;
+  mf.profile.optionalStop = setup::OnOffSetting::kOn;
 
   setup::JobFile& j = s.job;
   j.machineId = mf.id;
@@ -101,6 +106,7 @@ setup::Setup viseSetup() {
   j.tools = {tool(1, 10, 22, 35, 95, {{31.75, 0}, {31.75, 25}, {20, 25}, {20, 60}}),
              tool(3, 6.8, 50, 55, 115, {{20, 0}, {20, 60}}), tool(5, 10, 15, 20, 60, {{16, 0}, {16, 40}})};
   j.setupWcs = "G54";
+  j.g52AtStart = Vec3{0, 0, 0};
   j.stock = Box3{{0, 0, -20}, {100, 60, 0}};
   using K = setup::FixtureKind;
   j.fixtures = {fixture("fixed jaw", K::kViseJaw, {-30, -20, -100}, {130, 0, -5}),

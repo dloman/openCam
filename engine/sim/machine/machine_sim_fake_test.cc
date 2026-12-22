@@ -158,10 +158,37 @@ CAM_TEST(MachineSimFake, G28ReturnIsSwept) {
   if (h.status != RunStatus::kVerified) std::printf("%s", describe(h).c_str());
 }
 
-CAM_TEST(MachineSimFake, G28WithoutAxisWordsCannotVerify) {
+// G28 without axis words: the interpreter homes every axis; V4 sweeps straight, dog-leg and
+// Z-first paths to machine zero.
+CAM_TEST(MachineSimFake, G28WithoutAxisWordsHomesEveryAxis) {
   const auto r = run({"T1 M06", "G00 G90 G54 X120. Y30. S8000 M03", "G43 H01 Z25.", "G28", "M30"});
-  CAM_EXPECT(findIssue(r, IssueKind::kCannotVerify, 7) != nullptr);
-  CAM_EXPECT(r.status == RunStatus::kCannotVerify);
+  if (r.status != RunStatus::kVerified) std::printf("%s", describe(r).c_str());
+  CAM_EXPECT(r.status == RunStatus::kVerified);
+  CAM_EXPECT(r.simulatedMotions == r.interpretedMotions);
+  CAM_ASSERT(!r.sweptPaths.empty());
+  const SweptPath& p = r.sweptPaths.back();
+  CAM_EXPECT(p.kind == PathKind::kHome && p.line == 7);
+  CAM_ASSERT(p.joints.size() == 2);
+  CAM_EXPECT_NEAR(p.joints[0].x, -230.0, 1e-9);
+  CAM_EXPECT_NEAR(p.joints[0].y, -170.0, 1e-9);
+  CAM_EXPECT_NEAR(p.joints[0].z, -400.0 + 95.0 + 25.0, 1e-9);
+  CAM_EXPECT(p.joints[1] == (Vec3{0, 0, 0}));
+  // Alternates: the dog-leg (axes at equal rapid rates: X/Y/Z arrive at different times) and Z first.
+  CAM_ASSERT(p.alternates.size() == 2);
+  CAM_EXPECT(p.alternates[1].size() == 3 && p.alternates[1][1] == (Vec3{-230.0, -170.0, 0.0}));
+  // Something hanging over the start point, below Z home, is found on the way home.
+  auto s = viseSetup();
+  setup::FixtureSpec hook;
+  hook.name = "hook";
+  hook.kind = setup::FixtureKind::kPlate;
+  hook.shape.kind = setup::ShapeKind::kBox;
+  hook.shape.box = Box3{{100, 20, 280}, {135, 40, 290}};   // over X120 Y30, setup Z 280..290
+  s.job.fixtures.push_back(hook);
+  const auto h = run({"T1 M06", "G00 G90 G54 X250. Y30. S8000 M03", "G43 H01 Z25.", "X120.", "G28", "M30"}, {}, s);
+  const Issue* hit = findIssue(h, IssueKind::kFixtureContact, 8);
+  CAM_ASSERT(hit != nullptr);
+  CAM_EXPECT(hit->bodies[1] == "hook");
+  for (const auto& is : h.issues) CAM_EXPECT(is.line == 8);
 }
 
 CAM_TEST(MachineSimFake, IncrementalAfterToolChangeCannotVerify) {

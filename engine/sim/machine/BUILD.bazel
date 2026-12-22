@@ -14,6 +14,7 @@ cc_library(
         "block_trace.cc",
         "heightmap_mesh.cc",
         "kinematics.cc",
+        "line_words.cc",
         "machine_sim.cc",
         "tool_bodies.cc",
     ],
@@ -21,6 +22,7 @@ cc_library(
         "block_trace.h",
         "heightmap_mesh.h",
         "kinematics.h",
+        "line_words.h",
         "machine_sim.h",
         "tool_bodies.h",
     ],
@@ -41,6 +43,7 @@ cc_library(
     srcs = [
         "kinematics_test.cc",
         "machine_sim_fake_test.cc",
+        "machine_sim_state_test.cc",
         "test_setup.cc",
     ],
     hdrs = ["test_setup.h"],

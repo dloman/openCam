@@ -150,14 +150,17 @@ ProgramUsage scanProgramUsage(std::string_view text, const std::string& program,
       else u.diameterOffsets.push_back({program, line, *d, activeTool});
     }
     for (double g : gCodes) {
-      if (g == 10.0) {
-        u.problems.push_back({program, line, "G10 changes offsets during the run"});
-      } else if (isInteger(g) && g >= 54.0 && g <= 59.0) {
+      // G10 (offset changes) is modelled: the interpreter records each change and the machine
+      // model applies it (machine_sim.h). Offsets the program selects must still be in the job.
+      if (isInteger(g) && g >= 54.0 && g <= 59.0) {
         u.workOffsets.push_back({program, line, "G" + std::to_string(static_cast<int>(g))});
       } else if (g == 154.0) {
         if (p && *p >= 1 && *p <= 99) u.workOffsets.push_back({program, line, "G154 P" + std::to_string(*p)});
         else u.problems.push_back({program, line, "G154 needs P1..P99"});
-      } else if ((g > 54.0 && g < 60.0 && !isInteger(g)) || (g >= 110.0 && g <= 129.0)) {
+      } else if (isInteger(g) && g >= 110.0 && g <= 129.0) {
+        // G110-G129 are G154 P1-P20 (Haas).
+        u.workOffsets.push_back({program, line, "G154 P" + std::to_string(static_cast<int>(g) - 109)});
+      } else if (g > 54.0 && g < 60.0 && !isInteger(g)) {
         u.problems.push_back({program, line, "work offset code G" + fmt(g) + " is not modelled (use G54-G59 or G154 P)"});
       }
     }
@@ -193,6 +196,7 @@ const char* issueKindName(IssueKind kind) {
     case IssueKind::kMissingWorkOffset: return "missing_work_offset";
     case IssueKind::kWorkOffsetOutsideTravel: return "work_offset_outside_travel";
     case IssueKind::kProgramScan: return "program_scan";
+    case IssueKind::kG52AtStartUnset: return "g52_at_start_unset";
   }
   return "?";
 }
@@ -227,6 +231,12 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
     add(Severity::kCannotVerify, IssueKind::kPlaceholderData,
         "job value " + p.field + " is a PLACEHOLDER, not a value read off the control" +
             (p.note.empty() ? "" : ": " + p.note));
+
+  // G52 left on the control (Setting 33 HAAS keeps it through power-up, RESET and M30).
+  if (!job.g52AtStart)
+    add(Severity::kCannotVerify, IssueKind::kG52AtStartUnset,
+        "g52_at_start is \"unset\": the control keeps a G52 shift through power-up, RESET and M30 (Setting 33 "
+        "HAAS), so every position depends on it; read G52 off the work offset page and enter it (usually [0, 0, 0])");
 
   // Tools in the job.
   for (const Tool& t : job.tools) {
@@ -393,6 +403,22 @@ Result<SimulationInputs> buildSimulationInputs(const Setup& setup, const std::ma
   // The comp geometry is Fanuc-style; any other style leaves G41/G42 refused.
   o.compStartup = p.compStyle == CompStyle::kFanuc ? p.compStartup : CompStartup::kUnset;
   o.compMaxNonPlaneBlocks = p.compMaxNonPlaneBlocks;
+  switch (p.dwellPWithoutDecimal) {
+    case DwellPWithoutDecimal::kUnset: o.dwellPUnits = DwellPUnits::kUnset; break;
+    case DwellPWithoutDecimal::kMilliseconds: o.dwellPUnits = DwellPUnits::kDecimalSecondsIntegerMilliseconds; break;
+    case DwellPWithoutDecimal::kSeconds: o.dwellPUnits = DwellPUnits::kSeconds; break;
+  }
+  o.boringShift = p.g76G77Shift;                                         // Setting 27
+  o.coordinateSystem = p.coordinateSystem;                               // Setting 33
+  o.g154SelectsWorkOffset = p.g154SelectsWorkOffset == YesNoSetting::kYes;
+  switch (p.optionalStop) {
+    case OnOffSetting::kUnset: o.optionalStop = OptionalStopSwitch::kUnset; break;
+    case OnOffSetting::kOff: o.optionalStop = OptionalStopSwitch::kOff; break;
+    case OnOffSetting::kOn: o.optionalStop = OptionalStopSwitch::kOn; break;
+  }
+  // V4 places G53 moves (machine coordinates) and applies G10 / G52 / G92 offset changes.
+  o.allowMachineCoordinateMoves = true;
+  o.allowOffsetChanges = true;
   for (const auto& [n, r] : setup.job.diameterOffsets) o.dOffsets[n] = r.total();
 
   for (const auto& [n, text] : subprogramTexts) {

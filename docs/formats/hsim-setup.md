@@ -1,9 +1,12 @@
-# hsim setup files: `hsim.machine/2` and `hsim.job/2`
+# hsim setup files: `hsim.machine/3` and `hsim.job/3`
 
-Status: version 2, written for task V7 (decisions 0007 and 0009). Version 2 (2026-12-21) added
-the job's `tool_length_reference`, `length_check_tolerance`, `placeholders`, and inch job files,
-and the machine profile's `skip_same_tool_change` (Setting 49). Version 1 files are refused:
-add those keys and change the schema. Reader and writer:
+Status: version 3, written for tasks V7 and V4 (decisions 0007 and 0009). Version 2 (2026-12-21)
+added the job's `tool_length_reference`, `length_check_tolerance`, `placeholders`, and inch job
+files, and the machine profile's `skip_same_tool_change` (Setting 49). Version 3 (2026-12-21)
+added the machine profile's `g76_g77_shift` (Setting 27), `coordinate_system` (Setting 33),
+`g154_selects_work_offset` and `optional_stop`, the machine file's `timing` (cycle time), and
+the job's `g52_at_start`. Version 1 and 2 files are refused: add those keys and change the
+schema. Reader and writer:
 `engine/sim/setup/hsim_setup.h`; pre-run checks and simulation inputs:
 `engine/sim/setup/prerun_check.h`. Examples: `fixtures/hsim/`.
 
@@ -11,8 +14,8 @@ hsim needs everything the control knows that the program does not say. It comes 
 
 | File | One per | Holds |
 | --- | --- | --- |
-| machine file, `hsim.machine/2` | machine | kinematics and travel (RFC 0007 `MachineDefinition`), machine bodies, controller profile, shop rules, placeholder markers |
-| job file, `hsim.job/2` | job | work offsets, H and D tables, how H was measured, the tools in the machine, stock, workholding, subprogram files, placeholder markers |
+| machine file, `hsim.machine/3` | machine | kinematics and travel (RFC 0007 `MachineDefinition`), machine bodies, controller profile, timing (cycle time), shop rules, placeholder markers |
+| job file, `hsim.job/3` | job | work offsets, H and D tables, how H was measured, the G52 shift left on the control, the tools in the machine, stock, workholding, subprogram files, placeholder markers |
 
 ## Common rules
 
@@ -36,7 +39,7 @@ hsim needs everything the control knows that the program does not say. It comes 
 
 ### Version rules
 
-- `schema` names the format and its version: `hsim.machine/2`, `hsim.job/2`.
+- `schema` names the format and its version: `hsim.machine/3`, `hsim.job/3`.
 - Readers accept only the versions they know and refuse every other one (`kUnsupported`). A file
   is never read "mostly".
 - Because readers reject unknown keys, **any** change to a format (new key, new allowed value,
@@ -44,11 +47,11 @@ hsim needs everything the control knows that the program does not say. It comes 
   writer writes the newest.
 - Changing the meaning of a key without a new version is never allowed.
 
-## Machine file (`hsim.machine/2`)
+## Machine file (`hsim.machine/3`)
 
 ```json
 {
-  "schema": "hsim.machine/2",
+  "schema": "hsim.machine/3",
   "units": "mm",
   "id": "shop-haas-vmc",
   "name": "Shop Haas VMC",
@@ -93,8 +96,14 @@ hsim needs everything the control knows that the program does not say. It comes 
     "max_subprogram_nesting": 4,
     "comp_max_non_plane_blocks": 1,
     "dwell_p_without_decimal": "milliseconds",
-    "skip_same_tool_change": "on"
+    "skip_same_tool_change": "on",
+    "g76_g77_shift": "x_minus",
+    "coordinate_system": "haas",
+    "g154_selects_work_offset": "unset",
+    "optional_stop": "unset"
   },
+  "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2,
+             "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
   "shop_rules": {"h_must_match_t": true, "d_must_match_t": true},
   "placeholders": [{"field": "links[1].joint.min", "note": "Y travel not measured yet"}]
 }
@@ -117,6 +126,7 @@ All keys are required except `description` and `tool_change_position`.
 | `tool_change_position` | optional machine X/Y/Z of a tool change |
 | `bodies` | machine solids, definition order. See below |
 | `controller_profile` | see below |
+| `timing` | cycle-time values, see below |
 | `shop_rules` | see below |
 | `placeholders` | values that are not measurements yet; may be empty. See below |
 
@@ -160,10 +170,26 @@ allows it; the interpreter then refuses the codes that depend on them ("cannot v
 | `block_delete` | bool | block delete switch as the shop runs; `blockDelete` |
 | `max_subprogram_nesting` | integer 1..20 | M97/M98 nesting limit; `maxSubprogramNesting` |
 | `comp_max_non_plane_blocks` | integer 0..10 | blocks without XY motion allowed in comp; `compMaxNonPlaneBlocks` |
-| `dwell_p_without_decimal` | `unset`, `milliseconds`, `seconds` | how G04/G82 P without a decimal point is read (for cycle time, V8; not used by the interpreter today) |
+| `dwell_p_without_decimal` | `unset`, `milliseconds`, `seconds` | how G04/G82 P without a decimal point is read (Setting 77 territory): `InterpOptions::dwellPUnits` (`milliseconds`: P with a decimal point is seconds, without one milliseconds; `seconds`: always seconds). Recorded on the dwell events only; it never changes the path |
+| `g76_g77_shift` | `unset`, `x_plus`, `x_minus`, `y_plus`, `y_minus` | Setting 27: the direction G76/G77 shift the boring bar off the wall; `InterpOptions::boringShift`. `unset`: G76/G77 are "cannot verify" |
+| `coordinate_system` | `unset`, `fanuc`, `haas`, `yasnac` | Setting 33: what G52 and G92 do; `InterpOptions::coordinateSystem`. Only `haas` is modelled: any other value leaves G52/G92 "cannot verify" |
+| `g154_selects_work_offset` | `true`, `false`, `"unset"` (a JSON bool or the string) | G154 P1-P99 selects a work offset from Haas software 12.02; before that G154 is a five-axis tapping cycle. `InterpOptions::g154SelectsWorkOffset`, true only for `true`. G110-G129 (= G154 P1-P20) are accepted either way |
+| `optional_stop` | `unset`, `off`, `on` | the Optional Stop switch as the shop runs (M01); `InterpOptions::optionalStop`. Recorded on the M01 event only |
 | `skip_same_tool_change` | `unset`, `off`, `on` | Setting 49. For an M06 that asks for the tool already in the spindle (spindle tool known), the machine model (V4) moves nothing when `on`, runs the full tool-change move when `off`, and when `unset` sweeps the move in case it happens and then treats Z as unknown (fail closed: the next motions cannot be verified until Z is known again) |
 
 The setting numbers are the founder's to confirm against the shop's control generation.
+
+**Timing.** Values for the cycle-time estimate (`engine/sim/cycle_time` `CycleTimeModel`), never
+used by the safety checks. All keys required; `0` means "not given" (the cycle-time model then
+uses its stub). Mark guesses as placeholders (a placeholder makes runs "cannot verify", like any
+other).
+
+| Key | Values | Meaning |
+| --- | --- | --- |
+| `axis_acceleration` | `[x, y, z]`, each 0..1 000 000 | mm/s² per axis (`AxisModel::accel`) |
+| `tool_change_seconds` | 0..600 | M06 tool to tool (`toolChangeSeconds`) |
+| `spindle_start_seconds` | 0..600 | M03/M04 from stop to speed (`spindleStartSeconds`) |
+| `spindle_stop_seconds` | 0..600 | M05 to stop (`spindleStopSeconds`) |
 
 **Shop rules.** `h_must_match_t` and `d_must_match_t` (bool): the shop always uses H (D) equal to
 the tool number. When true, an H (D) that differs from the tool in the spindle is an error before
@@ -174,11 +200,11 @@ the run, and one used where the spindle tool is not known is "cannot verify".
 key that exists, and each field is listed once. Any placeholder makes every run "cannot verify":
 a machine file is only for real use when its list is empty and the founder has reviewed it.
 
-## Job file (`hsim.job/2`)
+## Job file (`hsim.job/3`)
 
 ```json
 {
-  "schema": "hsim.job/2",
+  "schema": "hsim.job/3",
   "units": "mm",
   "description": "100 x 60 x 20 part in a 6 inch vise (optional)",
   "machine_id": "shop-haas-vmc",
@@ -208,6 +234,7 @@ a machine file is only for real use when its list is empty and the founder has r
   "subprograms": [{"number": 1000, "path": "O1000.nc"}],
   "tool_length_reference": {"kind": "table_setter", "setter_top_z": -305.0},
   "length_check_tolerance": 0.05,
+  "g52_at_start": [0.0, 0.0, 0.0],
   "placeholders": [{"field": "tool_length_reference.setter_top_z", "note": "not measured yet"}]
 }
 ```
@@ -228,6 +255,7 @@ sense (`subprograms: []`), but the key must be there.
 | `subprograms` | `{"number", "path"}`: O numbers the program calls with M98 (1..99999, unique) and the file the caller loads for each |
 | `tool_length_reference` | how the H values were measured, see below. Required: hsim never assumes it |
 | `length_check_tolerance` | > 0, <= 10 mm: how far H minus S may differ from a tool's `gauge_length` (pre-run check `tool_length_mismatch`) |
+| `g52_at_start` | `[x, y, z]` (mm, or inch in an inch job) or `"unset"`: the G52 shift in force on the control when the program starts. With Setting 33 HAAS a G52 shift survives power-up, RESET and M30, so a program inherits what the last one left; read it off the work offset page (usually `[0, 0, 0]`). `"unset"` makes every run "cannot verify" (`g52_at_start_unset`). A non-zero value is added to every work offset by the machine model; a program that then changes G52 or G92 is "cannot verify" at that block (the interpreter's G52/G92 arithmetic starts from zero). Stock and fixtures stay where `setup_wcs` alone puts them |
 | `placeholders` | values that were not read off the control yet; may be empty. Same rules as the machine file's (`field` is a path into this file, listed once). Each is a `placeholder_data` "cannot verify" before the run. Paths into `tool_library.tools[i]` use the file's order; the writer writes tools sorted by `id`, so keep ids in T order when using indexed placeholders |
 
 **Tool length reference.** H = S + L for every tool, where L is the tool's real gauge length
@@ -301,7 +329,8 @@ may be called verified only when there are none.
 | `length_offset_not_tool` | error / cannot verify | shop rule on: H differs from the tool in the spindle / spindle tool not known at that line |
 | `diameter_offset_not_tool` | error / cannot verify | the same for D |
 | `missing_work_offset` | error | a work offset the program uses is not in the job |
-| `program_scan` | cannot verify | a line the scan cannot read: macro syntax, G10, G154 without P, G110-G129, broken comments |
+| `program_scan` | cannot verify | a line the scan cannot read: macro syntax, G154 without P, a non-integer work offset code (G54.1), broken comments. G10 is modelled (the machine model applies offset changes) and G110-G129 count as G154 P1-P20 |
+| `g52_at_start_unset` | cannot verify | the job's `g52_at_start` is `"unset"` (setup issue, line 0) |
 
 The scan tracks the spindle tool by file order (T ... M6). It is unknown at the start of each
 text and after M30, M2, or M99 (later blocks run only from calls).
@@ -309,12 +338,17 @@ text and after M30, M2, or M99 (later blocks run only from calls).
 ## Simulation inputs (`buildSimulationInputs`)
 
 Builds `InterpOptions` from the controller profile (peck clearance, chip-break retract, arc
-tolerance, block delete, nesting limit, D measure, comp start-up, non-plane block limit), the D
-table (geometry + wear per register), and the subprogram texts the caller loaded (exactly those
-listed in the job), plus the tool assembly for every T number. On an inch control it sets `controlInInch`; values stay in mm.
+tolerance, block delete, nesting limit, D measure, comp start-up, non-plane block limit, dwell P
+units, Setting 27 `boringShift`, Setting 33 `coordinateSystem`, `g154SelectsWorkOffset`,
+`optionalStop`), the D table (geometry + wear per register), and the subprogram texts the caller
+loaded (exactly those listed in the job), plus the tool assembly for every T number. On an inch
+control it sets `controlInInch`; values stay in mm. `allowMachineCoordinateMoves` (G53) and
+`allowOffsetChanges` (G10, G52, G92) are always true: the machine model (V4,
+`engine/sim/machine/machine_sim.h`) places G53 moves and applies every offset change.
 
 ## Template for the shop
 
 `fixtures/hsim/jobs/shop_template.job.json` is an inch job for `shop-haas-vmc` with a table
-setter, a vise, and two tools, every value marked in `placeholders`. Copy it per job, replace
+setter, a vise, and two tools, every value marked in `placeholders` (`g52_at_start` is
+`"unset"` until read off the control). Copy it per job, replace
 each value with what the control shows, and delete its placeholder entry.

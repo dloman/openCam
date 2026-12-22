@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.machine/2",
+  "schema": "hsim.machine/3",
   "units": "mm",
   "id": "shop-haas-vmc",
   "name": "Shop Haas VMC (PLACEHOLDER: model and measurements not yet supplied)",
@@ -45,8 +45,13 @@
     "max_subprogram_nesting": 4,
     "comp_max_non_plane_blocks": 1,
     "dwell_p_without_decimal": "unset",
-    "skip_same_tool_change": "on"
+    "skip_same_tool_change": "on",
+    "g76_g77_shift": "x_minus",
+    "coordinate_system": "haas",
+    "g154_selects_work_offset": "unset",
+    "optional_stop": "unset"
   },
+  "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2, "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
   "shop_rules": {"h_must_match_t": true, "d_must_match_t": true},
   "placeholders": [
     {"field": "name", "note": "machine model (e.g. VF-2) not supplied"},
@@ -82,6 +87,10 @@
     {"field": "controller_profile.block_delete", "note": "block delete switch as the shop runs"},
     {"field": "controller_profile.max_subprogram_nesting", "note": "M97/M98 nesting limit of the control"},
     {"field": "controller_profile.comp_max_non_plane_blocks", "note": "blocks without XY motion allowed in cutter comp"},
+    {"field": "timing.axis_acceleration", "note": "X, Y, Z acceleration in mm/s^2 (parameter pages); cycle time only, guess 2500"},
+    {"field": "timing.tool_change_seconds", "note": "M06 tool-to-tool time in seconds (stopwatch); cycle time only, guess 4.2"},
+    {"field": "timing.spindle_start_seconds", "note": "M03 from stop to speed in seconds; cycle time only, guess 2.0"},
+    {"field": "timing.spindle_stop_seconds", "note": "M05 to stop in seconds; cycle time only, guess 1.5"},
     {"field": "shop_rules.d_must_match_t", "note": "shop rule to confirm: is D always the tool number?"}
   ]
 }

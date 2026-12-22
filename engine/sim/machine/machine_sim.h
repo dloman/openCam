@@ -12,12 +12,45 @@
 // never a silent pass. simulatedMotions must equal interpretedMotions, or the result is
 // kCannotVerify.
 //
+// Where the state comes from. The interpreter (V1/V6) reports every motion with the modal state
+// of its block (Motion::wcs, incremental, lengthComp, hRegister, tool, g28Block, machineCoords /
+// machineTo, localShift, offsetChanges) and, between motions, its events (InterpResult::events:
+// tool changes, stops, dwells, coolant, notes) and offset changes (InterpResult::offsetChanges),
+// each with the number of motions before it. V4 replays exactly that stream; it does not replay
+// program flow. Two facts are not on the motions yet (needed change, V6: Motion axis words, and
+// an event for G43/G49 blocks without motion), so V4 reads single lines (line_words.h): the axis
+// words of a motion's own block, and the blocks between two motions when the flow between them
+// is plain file order (same program, no M97/M98/M99 on the way). Where the flow goes through a
+// call or jump, a G43/G49 there is seen only through the next motion's state; a G43/G49 there
+// that leaves the state as it was is not seen (documented residual, see V4.md). If V4's
+// tool length state ever differs from the interpreter's on a motion, that motion is "cannot
+// verify".
+//
 // Machine state (what the control does, not what the program text shows)
 //   - Axis positions are the control's machine coordinates (RFC 0007 joint values): for a
-//     commanded axis, X = x + offset.x, Y = y + offset.y, Z = z + offset.z + H (H only while
-//     G43 is active; the H value is the job's geometry + wear). An axis the block does not name
-//     does not move. Offsets and H therefore change machine positions only on axes commanded
-//     afterwards (assumption, see assumptions()).
+//     commanded axis, X = x + W.x, Y = y + W.y, Z = z + W.z + H, with W = work offset (as G10
+//     left it) + the job's G52 at start + Motion::localShift (G52 / G92), and H only while G43
+//     is active (the H value is the job's geometry + wear, as G10 L10/L11 left it). An axis the
+//     block does not name does not move. Offsets and H therefore change machine positions only
+//     on axes commanded afterwards (assumption, see assumptions()).
+//   - Offset changes (G10 L2/L20/L10-L13, G52, G92 with Setting 33 HAAS) are applied before the
+//     motion at their motionIndex. Nothing moves when an offset changes; the part does not move
+//     either (stock and fixtures stay where the job's setup work offset puts them). G10 on a
+//     work offset the job does not give makes the axes it does not set unknown ("cannot
+//     verify" when placed). G10 on an H the job does not give makes that H unknown. The
+//     interpreter refuses later use of a G10-changed H or D.
+//   - G52 at program start (JobFile::g52AtStart): under Setting 33 HAAS a G52 shift survives
+//     power-up, RESET and M30. "unset" makes every run "cannot verify" (setup issue; the pre-run
+//     check reports g52_at_start_unset too). A non-zero value is added to every work offset;
+//     a program that then changes G52 or G92 is "cannot verify" at that block (the
+//     interpreter's G52/G92 arithmetic starts from a zero G52).
+//   - G53 (Motion::machineCoords): a rapid to Motion::machineTo on its non-NaN axes, in machine
+//     coordinates with no tool length offset; other axes stay. Straight and dog-leg paths are
+//     swept. The interpreter refuses G53 Z while G43 is active (program G53 G49 Z..), G53 in
+//     G91 and in a canned cycle.
+//   - G43 / G49: a G43/G49 in a block that places Z (G0/G1 with Z, G28 with Z, G53 with Z)
+//     takes effect on that Z move; anywhere else Z is unknown afterwards (the control may move Z
+//     to apply it).
 //   - The physical tool hangs from the spindle gauge point by the tool's REAL gauge length
 //     (ToolAssembly::gaugeLength), not by H: a wrong H puts the real tool where the control
 //     sends it, which is what crashes.
@@ -29,12 +62,15 @@
 //     Zprog + offset.z + S: part zero is where the gauge point stands at machine
 //     (offset.x, offset.y, offset.z + S). Same formula for every work offset. With S = 0 this
 //     is the old H = L rule.
-//   - Tool length check: at every G43 H with a known spindle tool, H - S must equal its gauge
-//     length within JobFile::lengthCheckTolerance, else kToolLengthMismatch (error, with both
-//     numbers). V7's pre-run check reports the same before the run.
+//   - Tool length check: when a motion first places Z with a (spindle tool, H) pair, H - S must
+//     equal the tool's gauge length within JobFile::lengthCheckTolerance, else
+//     kToolLengthMismatch (error, with both numbers, on the line that set the H). This also
+//     catches an H left active across a tool change. V7's pre-run check reports the same
+//     before the run.
 //   - Program start: every axis position is unknown (the control is wherever the last program
 //     left it) unless SimOptions::initialPosition is set, and no tool is known.
-//   - M06: Z moves to tool_change_position.z with the old tool (simulated as a rapid; skipped
+//   - M06 (InterpEvent kToolChange, before the motion at its motionIndex): Z moves to
+//     tool_change_position.z with the old tool (simulated as a rapid; skipped
 //     with a stated assumption while the start position is unknown), then X/Y as
 //     SimOptions::toolChangeXY says. The tool bodies are swapped and the stock is refreshed.
 //     M06 asking for the tool already in the spindle (spindle tool known) follows Haas
@@ -42,7 +78,8 @@
 //     move above; unset, the move is swept in case it happens and Z is unknown afterwards.
 //   - G28 (Haas: return to machine zero): rapid to the intermediate point (G91: current plus
 //     the increment; G90: work coordinates), then the named axes to joint value 0. G28 with no
-//     axis word is "cannot verify" (the interpreter does not home there).
+//     axis word: every axis to joint value 0, swept straight, dog-leg, and Z first (the order
+//     the control moves the axes in is not confirmed).
 //   - Motions that depend on where the interpreter thinks the tool is (G91 words, arcs, canned
 //     cycles, cutter compensation) are "cannot verify" unless the interpreter's start point,
 //     mapped through the current offset and H, equals the machine position (1e-6 mm). This
@@ -92,9 +129,9 @@
 // the current piece removes, so this cannot hide a contact. Each issue says which snapshot
 // decided it. Near misses are not reported for the shank against the stock (it rides in its
 // own cut).
-//   - "G91 G28 Z0." before the first M06 (no known tool) is accepted as a straight retract to
-//     machine Z home, with a stated assumption; other motions without a known tool cannot be
-//     verified.
+//   - "G91 G28 Z0." or "G53 Z<top of Z travel>" before the first M06 (no known tool) is
+//     accepted as a straight retract to machine Z home, with a stated assumption; other motions
+//     without a known tool cannot be verified.
 // The height map records material at cell centres; to compare bodies with it consistently the
 // tool bodies used against stock are shrunk radially by resolution * sqrt(2) / 2 +
 // stockContactTolerance and raised by stockContactTolerance (tool_bodies.h erodeProfile): a
@@ -102,6 +139,24 @@
 // shallower than that tolerance are left to V2's checks, which run on every removal as an
 // independent second check (holder as V2's conservative cylinder) and are reported as
 // kHeightMap* issues.
+//
+// Result data for the browser (MachineSimResult)
+//   - sweptPaths: one entry per simulated motion and per tool-change move, in execution order:
+//     the joint values (machine X/Y/Z) at every segment boundary of the path V4 swept (G28 via
+//     point and home, arc chords, the tool-change retract), plus `alternates`: every other path
+//     swept for the same motion (the dog-leg of each rapid leg with every axis at its own rapid
+//     rate; Z-first for G28 without axis words). `fromUnknown`: accepted by vertical separation
+//     from an unknown position (NaN joints), not swept against bodies. Motions that were not
+//     simulated ("cannot verify") have no entry. The app draws these instead of re-deriving the
+//     machine path.
+//   - Issue::contactMachine / contactWork: on every contact and near-miss issue
+//     (hasContactPoint), the closest point on the body that was hit, in the machine frame (RFC
+//     0007 base frame at the contact pose) and in the motion's work coordinates (part zero of
+//     its work offset, G52 at start and local shift included; Z as the tip program Z); the
+//     moving body's closest point as movingPointMachine / movingPointWork (equal when
+//     touching). Stock contacts use the eroded tool (see "Stock contacts").
+//   - interpreterWarnings, events, offsetChanges: InterpResult::warnings / events /
+//     offsetChanges passed through unchanged.
 //
 // Determinism: issues are sorted by motion index (execution order), then line, kind, and body
 // names. No unordered containers, no clocks, single-threaded. The CollisionWorld factory is
@@ -188,7 +243,13 @@ struct Issue {
   double value = 0.0, limit = 0.0;
   int tool = 0;
   std::string workOffset;      // e.g. "G54"
-  Vec3 workOffsetValue;
+  Vec3 workOffsetValue;        // as G10 left it (NaN axis: not known)
+  Vec3 localShift;             // G52 at start + G52 / G92 shift in force
+  // Contacts and near misses (see "Result data"): closest point on the body hit, and on the
+  // moving body, in the machine frame and the motion's work coordinates.
+  bool hasContactPoint = false;
+  Vec3 contactMachine, contactWork;
+  Vec3 movingPointMachine, movingPointWork;
   int lengthOffset = -1;       // H register in use (-1: G49 / none)
   double lengthOffsetValue = 0.0;
   std::string stockSnapshot;   // stock state that decided a stock contact
@@ -202,6 +263,20 @@ struct StockSnapshotInfo {
   double volume = 0.0;         // material, mm^3
 };
 
+// What a swept path is (see "Result data").
+enum class PathKind { kFeed, kArc, kRapid, kHome, kMachineCoordinates, kToolChangeMove };
+
+struct SweptPath {
+  long long motionIndex = -1;  // interpreted motion; a tool-change move: the next motion's index
+  PathKind kind = PathKind::kRapid;
+  std::string program;
+  int line = 0;
+  int tool = 0;                // tool in the spindle during the move
+  std::vector<Vec3> joints;    // machine X/Y/Z at segment boundaries (NaN: unknown axis)
+  std::vector<std::vector<Vec3>> alternates;  // other polylines swept for the same motion
+  bool fromUnknown = false;    // accepted by vertical separation, not swept against bodies
+};
+
 struct MachineSimResult {
   RunStatus status = RunStatus::kCannotVerify;
   std::vector<Issue> issues;
@@ -210,10 +285,15 @@ struct MachineSimResult {
   std::size_t simulatedMotions = 0;
   std::size_t toolChangeMoves = 0;        // M06 retracts simulated (not interpreted motions)
   std::vector<StockSnapshotInfo> stockSnapshots;   // meshes exported, in order
+  std::vector<SweptPath> sweptPaths;      // execution order
+  std::vector<std::string> interpreterWarnings;    // InterpResult::warnings
+  std::vector<InterpEvent> events;        // InterpResult::events
+  std::vector<OffsetChange> offsetChanges;          // InterpResult::offsetChanges
 };
 
-// Inputs of one run. `assemblies` from setup::buildSimulationInputs(); `programTexts` maps the
-// names used in Motion::program (InterpOptions::mainProgramName and "O<n>") to their texts.
+// Inputs of one run. `assemblies` from setup::buildSimulationInputs(); `mainText` and
+// interpOptions->subprograms are the texts the program was interpreted from (named
+// InterpOptions::mainProgramName and "O<n>" in Motion::program); V4 reads single lines of them.
 struct MachineSimInput {
   const setup::Setup* setup = nullptr;
   const std::map<int, ToolAssembly>* assemblies = nullptr;
@@ -237,5 +317,6 @@ const char* issueKindName(IssueKind kind);   // e.g. "fixture_contact"
 const char* severityName(Severity severity);
 const char* runStatusName(RunStatus status);
 const char* bodyRoleName(BodyRole role);
+const char* pathKindName(PathKind kind);   // e.g. "tool_change_move"
 
 }  // namespace cam::sim::machine

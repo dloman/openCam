@@ -113,14 +113,17 @@ CAM_TEST(ProgramScan, ToolTrackingAndBlockDelete) {
 CAM_TEST(ProgramScan, ProblemsAreCannotVerify) {
   const char* program =
       "G43 H#101\n"      // 1: macro
-      "G10 L2 P1 X0\n"   // 2: offsets changed by the program
-      "G154 G0 X0\n"     // 3: no P
-      "G110 X0\n"        // 4: G110-G129 not modelled
-      "G1 X0 (open\n"    // 5: unterminated comment
-      "G1 X0 F100\n";    // 6: fine
+      "G154 G0 X0\n"     // 2: no P
+      "G55.5 X0\n"       // 3: not a work offset code
+      "G1 X0 (open\n"    // 4: unterminated comment
+      "G1 X0 [1]\n"      // 5: expression
+      "G10 L2 P1 X0\n"   // 6: fine: G10 is modelled (V4 applies offset changes)
+      "G110 X0\n";       // 7: fine: G110 = G154 P1
   const ProgramUsage u = scan(program);
   CAM_ASSERT(u.problems.size() == 5);
   for (int i = 0; i < 5; ++i) CAM_EXPECT(u.problems[static_cast<std::size_t>(i)].line == i + 1);
+  CAM_ASSERT(u.workOffsets.size() == 1);
+  CAM_EXPECT(u.workOffsets[0].code == "G154 P1" && u.workOffsets[0].line == 7);
   Setup s = viseBasicSetup();
   const auto issues = prerunCheck(s, u);
   int scanIssues = 0;
@@ -421,6 +424,55 @@ CAM_TEST(SimulationInputs, InchControlAndProfileValues) {
   auto y = buildSimulationInputs(yasnac, {});
   CAM_ASSERT(y.ok());
   CAM_EXPECT(y.value().options.compStartup == sim::CompStartup::kUnset);
+}
+
+// Version 3 profile keys reach the interpreter options; G53 and offset changes are enabled
+// because the machine model places them.
+CAM_TEST(SimulationInputs, ProfileSettingsReachTheInterpreter) {
+  Setup s = viseBasicSetup();
+  auto r = buildSimulationInputs(s, {});
+  CAM_ASSERT(r.ok());
+  const sim::InterpOptions& o = r.value().options;
+  CAM_EXPECT(o.boringShift == sim::BoringShift::kXMinus);
+  CAM_EXPECT(o.coordinateSystem == sim::CoordinateSystemStyle::kHaas);
+  CAM_EXPECT(o.g154SelectsWorkOffset);
+  CAM_EXPECT(o.optionalStop == sim::OptionalStopSwitch::kOn);
+  CAM_EXPECT(o.dwellPUnits == sim::DwellPUnits::kDecimalSecondsIntegerMilliseconds);
+  CAM_EXPECT(o.allowMachineCoordinateMoves && o.allowOffsetChanges);
+  s.machine.profile.g76G77Shift = sim::BoringShift::kUnset;
+  s.machine.profile.coordinateSystem = sim::CoordinateSystemStyle::kFanuc;
+  s.machine.profile.g154SelectsWorkOffset = YesNoSetting::kUnset;
+  s.machine.profile.optionalStop = OnOffSetting::kOff;
+  s.machine.profile.dwellPWithoutDecimal = DwellPWithoutDecimal::kSeconds;
+  auto u = buildSimulationInputs(s, {});
+  CAM_ASSERT(u.ok());
+  CAM_EXPECT(u.value().options.boringShift == sim::BoringShift::kUnset);
+  CAM_EXPECT(u.value().options.coordinateSystem == sim::CoordinateSystemStyle::kFanuc);
+  CAM_EXPECT(!u.value().options.g154SelectsWorkOffset);
+  CAM_EXPECT(u.value().options.optionalStop == sim::OptionalStopSwitch::kOff);
+  CAM_EXPECT(u.value().options.dwellPUnits == sim::DwellPUnits::kSeconds);
+  s.machine.profile.g154SelectsWorkOffset = YesNoSetting::kNo;
+  s.machine.profile.dwellPWithoutDecimal = DwellPWithoutDecimal::kUnset;
+  auto n = buildSimulationInputs(s, {});
+  CAM_ASSERT(n.ok());
+  CAM_EXPECT(!n.value().options.g154SelectsWorkOffset);
+  CAM_EXPECT(n.value().options.dwellPUnits == sim::DwellPUnits::kUnset);
+  // G76 with Setting 27 unset is refused by the interpreter; X- is accepted.
+  const char* bore = "T1 M06\nG0 G90 G54 X10. Y10. S500 M03\nG43 H01 Z25.\nG76 Z-5. R2. Q1. F50.\nG80\nM30\n";
+  CAM_EXPECT(!sim::interpret(bore, u.value().options).ok());
+  CAM_EXPECT(sim::interpret(bore, r.value().options).ok());
+}
+
+// g52_at_start "unset" is a setup-level "cannot verify" (the control keeps G52 across runs).
+CAM_TEST(PrerunCheck, G52AtStartUnset) {
+  Setup s = viseBasicSetup();
+  EXPECT_NO_ISSUES(check(s, kClean));
+  s.job.g52AtStart.reset();
+  const auto issues = check(s, kClean);
+  CAM_ASSERT(issues.size() == 1);
+  CAM_EXPECT(issues[0].kind == IssueKind::kG52AtStartUnset && issues[0].severity == Severity::kCannotVerify &&
+             issues[0].line == 0);
+  CAM_EXPECT(std::string(issueKindName(IssueKind::kG52AtStartUnset)) == "g52_at_start_unset");
 }
 
 CAM_TEST(SimulationInputs, Refusals) {

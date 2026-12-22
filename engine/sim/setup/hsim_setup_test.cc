@@ -35,7 +35,7 @@ void expectError(const Result<T>& r, ErrorCode code, const std::string& part, in
 
 // A machine using every shape and a trunnion: rotary joints, continuous C, an STL body.
 const char* kTrunnionMachine = R"({
-  "schema": "hsim.machine/2", "units": "mm", "id": "trunnion", "name": "test trunnion",
+  "schema": "hsim.machine/3", "units": "mm", "id": "trunnion", "name": "test trunnion",
   "controller": "haas", "max_spindle_rpm": 12000, "tool_capacity": 30,
   "capabilities": {"cycles": ["G81"], "cutter_compensation": true, "arcs_ijk_incremental": true,
                    "max_arc_sweep_deg": 180, "tilted_plane": true, "tool_center_point": true,
@@ -69,7 +69,11 @@ const char* kTrunnionMachine = R"({
     "comp_startup": "type_b", "comp_style": "fanuc", "g73_retract": 0.25, "g83_clearance": 0.75,
     "g83_retract_above_r": 0.1, "arc_radius_tolerance": 0.01,
     "block_delete": false, "max_subprogram_nesting": 3, "comp_max_non_plane_blocks": 2,
-    "dwell_p_without_decimal": "seconds", "skip_same_tool_change": "unset"},
+    "dwell_p_without_decimal": "seconds", "skip_same_tool_change": "unset",
+    "g76_g77_shift": "y_plus", "coordinate_system": "yasnac", "g154_selects_work_offset": false,
+    "optional_stop": "off"},
+  "timing": {"axis_acceleration": [3000, 3000, 2000], "tool_change_seconds": 2.5, "spindle_start_seconds": 1.25,
+             "spindle_stop_seconds": 1},
   "shop_rules": {"h_must_match_t": false, "d_must_match_t": true},
   "placeholders": [{"field": "links[3].joint.origin", "note": "pivot not measured"}]
 })";
@@ -123,6 +127,12 @@ void expectSameMachine(const MachineFile& a, const MachineFile& b) {
              p.arcRadiusTolerance == q.arcRadiusTolerance && p.blockDelete == q.blockDelete &&
              p.maxSubprogramNesting == q.maxSubprogramNesting && p.compMaxNonPlaneBlocks == q.compMaxNonPlaneBlocks &&
              p.dwellPWithoutDecimal == q.dwellPWithoutDecimal && p.skipSameToolChange == q.skipSameToolChange);
+  CAM_EXPECT(p.g76G77Shift == q.g76G77Shift && p.coordinateSystem == q.coordinateSystem &&
+             p.g154SelectsWorkOffset == q.g154SelectsWorkOffset && p.optionalStop == q.optionalStop);
+  CAM_EXPECT(a.timing.axisAcceleration == b.timing.axisAcceleration &&
+             a.timing.toolChangeSeconds == b.timing.toolChangeSeconds &&
+             a.timing.spindleStartSeconds == b.timing.spindleStartSeconds &&
+             a.timing.spindleStopSeconds == b.timing.spindleStopSeconds);
   CAM_EXPECT(a.shopRules.hMustMatchT == b.shopRules.hMustMatchT && a.shopRules.dMustMatchT == b.shopRules.dMustMatchT);
   CAM_ASSERT(a.placeholders.size() == b.placeholders.size());
   for (std::size_t i = 0; i < a.placeholders.size(); ++i)
@@ -172,6 +182,8 @@ void expectSameJob(const JobFile& a, const JobFile& b) {
   CAM_ASSERT(a.subprograms.size() == b.subprograms.size());
   for (std::size_t i = 0; i < a.subprograms.size(); ++i)
     CAM_EXPECT(a.subprograms[i].number == b.subprograms[i].number && a.subprograms[i].path == b.subprograms[i].path);
+  CAM_EXPECT(a.g52AtStart.has_value() == b.g52AtStart.has_value());
+  if (a.g52AtStart && b.g52AtStart) CAM_EXPECT(*a.g52AtStart == *b.g52AtStart);
 }
 
 void machineRoundTrip(const std::string& text) {
@@ -320,9 +332,28 @@ CAM_TEST(HsimSetupErrors, MachineFile) {
   const std::string m = testMachineText();
   EXPECT_MACHINE_ERROR("[1, 2]", ErrorCode::kParse, "machine: expected a JSON object");
   EXPECT_MACHINE_ERROR("{", ErrorCode::kParse, "machine:");
-  EXPECT_MACHINE_ERROR(REPLACE(m, "hsim.machine/2", "hsim.machine/3"), ErrorCode::kUnsupported, "machine: schema");
-  // Version 1 (no Setting 49 key) is refused, not read "mostly".
-  EXPECT_MACHINE_ERROR(REPLACE(m, "hsim.machine/2", "hsim.machine/1"), ErrorCode::kUnsupported, "machine: schema");
+  EXPECT_MACHINE_ERROR(REPLACE(m, "hsim.machine/3", "hsim.machine/4"), ErrorCode::kUnsupported, "machine: schema");
+  // Versions 1 and 2 (no Setting 49 key / no Setting 27, 33, G154, optional stop and timing keys)
+  // are refused, not read "mostly".
+  EXPECT_MACHINE_ERROR(REPLACE(m, "hsim.machine/3", "hsim.machine/1"), ErrorCode::kUnsupported, "machine: schema");
+  EXPECT_MACHINE_ERROR(REPLACE(m, "hsim.machine/3", "hsim.machine/2"), ErrorCode::kUnsupported, "machine: schema");
+  // Version 3 keys: required, closed sets of values.
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("g76_g77_shift": "x_minus",)", ""), ErrorCode::kParse,
+                       "controller_profile.g76_g77_shift: missing");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("g76_g77_shift": "x_minus")", R"("g76_g77_shift": "x-")"),
+                       ErrorCode::kInvalidArgument, "g76_g77_shift: unknown value");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("coordinate_system": "haas",)", ""), ErrorCode::kParse,
+                       "controller_profile.coordinate_system: missing");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("g154_selects_work_offset": true)", R"("g154_selects_work_offset": "yes")"),
+                       ErrorCode::kParse, "g154_selects_work_offset: expected true, false, or \"unset\"");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"(,
+    "optional_stop": "on")", ""), ErrorCode::kParse, "controller_profile.optional_stop: missing");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("tool_change_seconds": 4.2)", R"("tool_change_seconds": -1)"),
+                       ErrorCode::kInvalidArgument, "timing.tool_change_seconds: out of range");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("axis_acceleration": [2500, 2500, 2500])", R"("axis_acceleration": [2500, -1, 2500])"),
+                       ErrorCode::kInvalidArgument, "timing.axis_acceleration");
+  EXPECT_MACHINE_ERROR(REPLACE(m, R"("spindle_stop_seconds": 1.5)", R"("spindle_stop_seconds": 1.5, "x": 1)"),
+                       ErrorCode::kParse, "timing.x: unknown field");
   EXPECT_MACHINE_ERROR(REPLACE(m, R"(,
     "skip_same_tool_change": "off")", ""), ErrorCode::kParse, "controller_profile.skip_same_tool_change: missing");
   EXPECT_MACHINE_ERROR(REPLACE(m, R"("skip_same_tool_change": "off")", R"("skip_same_tool_change": true)"),
@@ -409,9 +440,16 @@ CAM_TEST(HsimSetupErrors, MachineFile) {
 
 CAM_TEST(HsimSetupErrors, JobFile) {
   const std::string j = jobText("vise_basic");
-  EXPECT_JOB_ERROR(REPLACE(j, "hsim.job/2", "hsim.setup/0-provisional"), ErrorCode::kUnsupported, "job: schema");
-  // Version 1 assumed H = gauge length without saying so: refused.
-  EXPECT_JOB_ERROR(REPLACE(j, "hsim.job/2", "hsim.job/1"), ErrorCode::kUnsupported, "job: schema");
+  EXPECT_JOB_ERROR(REPLACE(j, "hsim.job/3", "hsim.setup/0-provisional"), ErrorCode::kUnsupported, "job: schema");
+  // Version 1 assumed H = gauge length without saying so; version 2 has no g52_at_start: refused.
+  EXPECT_JOB_ERROR(REPLACE(j, "hsim.job/3", "hsim.job/1"), ErrorCode::kUnsupported, "job: schema");
+  EXPECT_JOB_ERROR(REPLACE(j, "hsim.job/3", "hsim.job/2"), ErrorCode::kUnsupported, "job: schema");
+  // g52_at_start: required, [x, y, z] or "unset".
+  EXPECT_JOB_ERROR(REPLACE(j, R"("g52_at_start": [0, 0, 0],)", ""), ErrorCode::kParse, "job: g52_at_start: missing");
+  EXPECT_JOB_ERROR(REPLACE(j, R"("g52_at_start": [0, 0, 0])", R"("g52_at_start": "none")"), ErrorCode::kParse,
+                   "job: g52_at_start: expected [x, y, z] or \"unset\"");
+  EXPECT_JOB_ERROR(REPLACE(j, R"("g52_at_start": [0, 0, 0])", R"("g52_at_start": [0, 0])"), ErrorCode::kParse,
+                   "job: g52_at_start: expected [x, y, z]");
   EXPECT_JOB_ERROR(REPLACE(j, R"("units": "mm",
   "description")", R"("units": "cm",
   "description")"), ErrorCode::kUnsupported, "job: units: must be \"mm\" or \"inch\"");
@@ -583,7 +621,7 @@ namespace {
 // The same job typed twice: in inch, as read off the control's screens, and in mm (every length
 // x 25.4). Bull nose, tip angle, wear, two work offsets, a cylinder fixture, a table setter.
 const char* kInchJob = R"({
-  "schema": "hsim.job/2", "units": "inch", "machine_id": "shop-haas-vmc",
+  "schema": "hsim.job/3", "units": "inch", "machine_id": "shop-haas-vmc",
   "work_offsets": {"G55": [-10.5, -6.25, 2.5], "G54": [-15.0, -8.0, 3.0]},
   "length_offsets": {"1": {"geometry": -17.0, "wear": -0.001}, "2": {"geometry": -16.5, "wear": 0.0}},
   "diameter_offsets": {"1": {"geometry": 0.5, "wear": 0.0}, "2": {"geometry": 0.375, "wear": -0.001}},
@@ -607,11 +645,12 @@ const char* kInchJob = R"({
   "subprograms": [],
   "tool_length_reference": {"kind": "table_setter", "setter_top_z": -21.0},
   "length_check_tolerance": 0.002,
+  "g52_at_start": [0.5, -0.25, 0],
   "placeholders": [{"field": "tool_length_reference.setter_top_z", "note": "not measured"}]
 })";
 
 const char* kMmTwinJob = R"({
-  "schema": "hsim.job/2", "units": "mm", "machine_id": "shop-haas-vmc",
+  "schema": "hsim.job/3", "units": "mm", "machine_id": "shop-haas-vmc",
   "work_offsets": {"G55": [-266.7, -158.75, 63.5], "G54": [-381.0, -203.2, 76.2]},
   "length_offsets": {"1": {"geometry": -431.8, "wear": -0.0254}, "2": {"geometry": -419.1, "wear": 0.0}},
   "diameter_offsets": {"1": {"geometry": 12.7, "wear": 0.0}, "2": {"geometry": 9.525, "wear": -0.0254}},
@@ -635,6 +674,7 @@ const char* kMmTwinJob = R"({
   "subprograms": [],
   "tool_length_reference": {"kind": "table_setter", "setter_top_z": -533.4},
   "length_check_tolerance": 0.0508,
+  "g52_at_start": [12.7, -6.35, 0],
   "placeholders": [{"field": "tool_length_reference.setter_top_z", "note": "not measured"}]
 })";
 
@@ -685,6 +725,9 @@ void expectJobsNear(const JobFile& a, const JobFile& b, int line) {
     check(s.cuttingData.size() == t.cuttingData.size(), "cutting data");
   }
   check(near9(a.stock.min, b.stock.min) && near9(a.stock.max, b.stock.max), "stock");
+  check(a.g52AtStart.has_value() == b.g52AtStart.has_value() &&
+            (!a.g52AtStart || near9(*a.g52AtStart, *b.g52AtStart)),
+        "g52_at_start");
   check(a.fixtures.size() == b.fixtures.size(), "fixture count");
   for (std::size_t i = 0; i < std::min(a.fixtures.size(), b.fixtures.size()); ++i) {
     const Shape &s = a.fixtures[i].shape, &t = b.fixtures[i].shape;
@@ -802,4 +845,62 @@ CAM_TEST(HsimSetup, SkipSameToolChangeSetting) {
   CAM_EXPECT(unset.value().profile.skipSameToolChange == OnOffSetting::kUnset);
   CAM_EXPECT(ControllerProfile{}.skipSameToolChange == OnOffSetting::kUnset);  // fail-closed default
   machineRoundTrip(REPLACE(testMachineText(), R"("skip_same_tool_change": "off")", R"("skip_same_tool_change": "on")"));
+}
+
+// Version 3 controller profile keys and machine timing.
+CAM_TEST(HsimSetup, Version3ProfileAndTiming) {
+  auto test = parseMachineFile(testMachineText());
+  CAM_ASSERT(test.ok());
+  const ControllerProfile& p = test.value().profile;
+  CAM_EXPECT(p.g76G77Shift == sim::BoringShift::kXMinus);
+  CAM_EXPECT(p.coordinateSystem == sim::CoordinateSystemStyle::kHaas);
+  CAM_EXPECT(p.g154SelectsWorkOffset == YesNoSetting::kYes);
+  CAM_EXPECT(p.optionalStop == OnOffSetting::kOn);
+  CAM_EXPECT(test.value().timing.axisAcceleration == (Vec3{2500, 2500, 2500}));
+  CAM_EXPECT(test.value().timing.toolChangeSeconds == 4.2);
+  CAM_EXPECT(test.value().timing.spindleStartSeconds == 2.0);
+  CAM_EXPECT(test.value().timing.spindleStopSeconds == 1.5);
+  // Shop: Setting 27 X-, Setting 33 HAAS, the rest unset (docs/hsim/shop-haas-settings.md).
+  auto shop = parseMachineFile(shopMachineText());
+  CAM_ASSERT(shop.ok());
+  CAM_EXPECT(shop.value().profile.g76G77Shift == sim::BoringShift::kXMinus);
+  CAM_EXPECT(shop.value().profile.coordinateSystem == sim::CoordinateSystemStyle::kHaas);
+  CAM_EXPECT(shop.value().profile.g154SelectsWorkOffset == YesNoSetting::kUnset);
+  CAM_EXPECT(shop.value().profile.optionalStop == OnOffSetting::kUnset);
+  // Fail-closed in-memory defaults.
+  const ControllerProfile d;
+  CAM_EXPECT(d.g76G77Shift == sim::BoringShift::kUnset && d.coordinateSystem == sim::CoordinateSystemStyle::kUnset &&
+             d.g154SelectsWorkOffset == YesNoSetting::kUnset && d.optionalStop == OnOffSetting::kUnset);
+  // Round trips, every value of every new key.
+  const std::string m = testMachineText();
+  for (const char* v : {"\"unset\"", "false"})
+    machineRoundTrip(REPLACE(m, R"("g154_selects_work_offset": true)", std::string("\"g154_selects_work_offset\": ") + v));
+  for (const char* v : {"unset", "x_plus", "y_plus", "y_minus"})
+    machineRoundTrip(REPLACE(m, R"("g76_g77_shift": "x_minus")", std::string("\"g76_g77_shift\": \"") + v + "\""));
+  for (const char* v : {"unset", "fanuc", "yasnac"})
+    machineRoundTrip(REPLACE(m, R"("coordinate_system": "haas")", std::string("\"coordinate_system\": \"") + v + "\""));
+  for (const char* v : {"unset", "off"})
+    machineRoundTrip(REPLACE(m, R"("optional_stop": "on")", std::string("\"optional_stop\": \"") + v + "\""));
+}
+
+CAM_TEST(HsimSetup, G52AtStart) {
+  auto basic = parseJobFile(jobText("vise_basic"));
+  CAM_ASSERT(basic.ok());
+  CAM_ASSERT(basic.value().g52AtStart.has_value());
+  CAM_EXPECT(*basic.value().g52AtStart == (Vec3{0, 0, 0}));
+  auto shop = parseJobFile(jobText("shop_template"));
+  CAM_ASSERT(shop.ok());
+  CAM_EXPECT(!shop.value().g52AtStart.has_value());   // "unset", and a placeholder
+  CAM_EXPECT(!JobFile{}.g52AtStart.has_value());       // fail-closed default
+  // Inch files convert it like every length.
+  auto inch = parseJobFile(REPLACE(jobText("shop_template"), R"("g52_at_start": "unset")", R"("g52_at_start": [1, -0.5, 0.25])"));
+  CAM_ASSERT(inch.ok());
+  CAM_EXPECT(*inch.value().g52AtStart == (Vec3{25.4, -12.7, 6.35}));
+  // Written and read back, both forms.
+  for (const JobFile& j : {basic.value(), shop.value(), inch.value()}) {
+    auto again = parseJobFile(writeJobFile(j));
+    CAM_ASSERT(again.ok());
+    CAM_EXPECT(again.value().g52AtStart.has_value() == j.g52AtStart.has_value());
+    if (j.g52AtStart) CAM_EXPECT(*again.value().g52AtStart == *j.g52AtStart);
+  }
 }

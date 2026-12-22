@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.machine/2",
+  "schema": "hsim.machine/3",
   "units": "mm",
   "id": "test-vmc-synthetic",
   "name": "Synthetic 3-axis test VMC (NOT a real machine)",
@@ -41,8 +41,13 @@
     "max_subprogram_nesting": 4,
     "comp_max_non_plane_blocks": 1,
     "dwell_p_without_decimal": "milliseconds",
-    "skip_same_tool_change": "off"
+    "skip_same_tool_change": "off",
+    "g76_g77_shift": "x_minus",
+    "coordinate_system": "haas",
+    "g154_selects_work_offset": true,
+    "optional_stop": "on"
   },
+  "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2, "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
   "shop_rules": {"h_must_match_t": true, "d_must_match_t": true},
   "placeholders": []
 }
