@@ -214,6 +214,17 @@ Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt
     auto [p, ec] = std::from_chars(num.data(), num.data() + num.size(), v);
     if (ec != std::errc() || p != num.data() + num.size())
       return lineError(line, "bad number '" + num + "'");
+    // Review finding 1: a Haas reads a length word written without a decimal point in the least
+    // input increment (X1 = 0.0001 in, or 0.001 mm), not in whole units. Refused rather than
+    // guessed; zero means zero either way. Integer words that are not lengths (G M N O T S H D L
+    // P) are unaffected; F has its own warning below.
+    if (!hasDecimal && v != 0.0 && std::string_view("XYZIJKRQ").find(ch) != std::string_view::npos) {
+      *kind = K::kCannotVerify;
+      return lineError(line, std::string(1, ch) + std::string(s.substr(i, j - i)) +
+                                 ": number without a decimal point; a Haas reads it in the least increment "
+                                 "(0.0001 in / 0.001 mm), not in whole units (write it with a decimal point; "
+                                 "cannot verify)");
+    }
     i = j;
     if (ch == 'G') b.g.push_back(v);
     else if (ch == 'M') b.m.push_back(v);
