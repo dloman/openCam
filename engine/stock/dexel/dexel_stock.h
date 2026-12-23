@@ -23,15 +23,16 @@
 //   - XY: material is known on the rays (cell centres) only, at spacing resolution(), exactly as
 //     in the height map; between rays nothing is claimed. Contact checks against the mesh must
 //     erode bodies by resolution * sqrt(2) / 2 as V4 does for the height map.
-//   - Along a ray: material removed by a move is an interval [zlo, zhi] computed on the tool body
-//     eroded by kMargin (1e-5 mm), every end verified to lie inside the body eroded by
-//     kMargin / 2, then rounded inward to whole micrometres (zlo up, zhi down). Every removed
-//     point therefore lies inside the true swept tool: the stock never loses material the real
-//     tool would not remove. Remaining segment ends are within 1 um + kMargin of the exact
-//     surface for flat, ball, chamfer, spot and drill tools; bull-nose corners add at most
-//     cornerTolerance() (the inscribed corner polyline's sagitta); tap and thread-mill bodies are
-//     their thread core (inner, see tool_body.h). Arc chords add their erosion (chord bound
-//     resolution / 32, which can cost up to resolution / 16 radially on an arc's outer side).
+//   - Along a ray: a move removes the interval where the ray meets the swept tool body eroded by
+//     kMargin (1e-5 mm; arcs add their chord erosion). Every candidate end is verified to lie
+//     inside the body eroded by kMargin / 2, and the interval is rounded inward to whole
+//     micrometres (zlo up, zhi down). Every removed point therefore lies inside the true swept
+//     tool: the stock never loses material the real tool would not remove.
+//   - Fidelity: what a move leaves on a ray is the exact swept tool eroded by at most kMargin
+//     (normal distance), plus at most 1 um along the ray, for flat, ball, chamfer, spot and drill
+//     bodies; bull-nose corners add at most cornerTolerance() (the inscribed corner polyline's
+//     sagitta; default resolution / 32); tap and thread-mill bodies are their thread core (inner,
+//     see tool_body.h); XY arc chords cost up to resolution / 16 radially on the arc's outer side.
 //   - A touch (rapid into stock, shank or holder contact, isClear) is a move that would remove at
 //     least one micrometre interval of material on some ray by the same rule: contacts shallower
 //     than about 1 um, or between rays, are not reported (the stated resolution).
@@ -48,8 +49,10 @@
 // materialAtZ() is kUnsupported, as in the height map.
 //
 // Determinism: IEEE basic operations and sqrt only (det_math.h for the two set-up angles),
-// integer segment ends, single-threaded cuts, ordered containers: same calls in the same order
-// give byte-identical snapshots and issues on every platform (contentHash() is the gate).
+// compiled without floating-point contraction (BUILD.bazel), integer segment ends,
+// single-threaded cuts, ordered containers: same calls in the same order give byte-identical
+// snapshots and issues on every platform (contentHash() is the gate; the wasm test checks the
+// native hash).
 // Threading: every method is safe to call concurrently (the snapshot table is locked; snapshots
 // are immutable and share tiles by reference counting).
 #pragma once

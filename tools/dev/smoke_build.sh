@@ -37,10 +37,18 @@ build fakes_test "${TYPES[@]}" "${TESTING[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "
 CODEC=(engine/cldata/json.cc engine/cldata/jsonl_codec.cc)
 INTERP=(engine/sim/interp/cutter_comp.cc engine/sim/interp/gcode_interpreter.cc)
 HEIGHTMAP=(engine/stock/heightmap/heightmap_stock.cc)
+DEXEL=(engine/stock/dexel/det_math.cc engine/stock/dexel/dexel_grid.cc engine/stock/dexel/dexel_stock.cc
+       engine/stock/dexel/tool_body.cc)
+DEXEL_FLAGS=(-ffp-contract=off)  # as DEXEL_COPTS in engine/stock/dexel/BUILD.bazel
 build jsonl_codec_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${CODEC[@]}" engine/cldata/jsonl_codec_test.cc
 build gcode_interpreter_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" engine/sim/interp/gcode_interpreter_test.cc
 build haas_dialect_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" engine/sim/interp/haas_dialect_test.cc
 build heightmap_stock_test "${TYPES[@]}" "${TESTING[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${HEIGHTMAP[@]}" engine/conformance/stock_model_conformance.cc engine/stock/heightmap/heightmap_stock_test.cc
+build dexel_test "${DEXEL_FLAGS[@]}" "${TYPES[@]}" "${TESTING[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${DEXEL[@]}" \
+  engine/conformance/stock_model_conformance.cc engine/stock/dexel/test_util.cc engine/stock/dexel/dexel_stock_test.cc \
+  engine/stock/dexel/tool_body_test.cc engine/stock/dexel/dexel_test_main.cc
+build dexel_parity_test "${DEXEL_FLAGS[@]}" "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" \
+  "${DEXEL[@]}" "${HEIGHTMAP[@]}" engine/stock/dexel/dexel_parity_test.cc
 build posted_program_check_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" "${HEIGHTMAP[@]}" engine/sim/verify/posted_program_check.cc engine/sim/verify/posted_program_check_test.cc
 TOOLS=(engine/tools/json_doc.cc engine/tools/tool_library_file.cc engine/tools/importers.cc engine/tools/feeds.cc)
 build tools_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" \
@@ -96,7 +104,7 @@ compile_only -Wno-missing-field-initializers -Wno-unused-parameter \
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0
-for t in types_test cldata_test fakes_test fake_core_test cad_import_test heights_test jsonl_codec_test gcode_interpreter_test haas_dialect_test heightmap_stock_test posted_program_check_test tools_test setup_test cycle_time_test machine_fake_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
+for t in types_test cldata_test fakes_test fake_core_test cad_import_test heights_test jsonl_codec_test gcode_interpreter_test haas_dialect_test heightmap_stock_test dexel_test dexel_parity_test posted_program_check_test tools_test setup_test cycle_time_test machine_fake_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
   echo "== $t"
   "$OUT/$t" | tail -1 || status=1
 done

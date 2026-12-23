@@ -94,6 +94,44 @@ cc_binary(
     ],
 )
 
+# WebAssembly timing of the benchmark (manual; prints timings, not a test):
+#   bazel build -c opt --config=wasm //engine/stock/dexel:dexel_benchmark_wasm
+#   node bazel-bin/engine/stock/dexel/dexel_benchmark_wasm_main.js 100000
+cc_binary(
+    name = "dexel_benchmark_wasm_main",
+    srcs = ["dexel_benchmark.cc"],
+    copts = DEXEL_COPTS,
+    linkopts = [
+        "-sENVIRONMENT=node",
+        "-sEXIT_RUNTIME=1",
+        "-sALLOW_MEMORY_GROWTH=1",
+        "-sMAXIMUM_MEMORY=4GB",
+        "-sSTACK_SIZE=1048576",
+    ],
+    tags = [
+        "manual",
+        "wasm",
+    ],
+    target_compatible_with = ["@platforms//cpu:wasm32"],
+    deps = [
+        ":dexel",
+        "//engine/types",
+    ],
+)
+
+wasm_cc_binary(
+    name = "dexel_benchmark_wasm",
+    cc_target = ":dexel_benchmark_wasm_main",
+    outputs = [
+        "dexel_benchmark_wasm_main.js",
+        "dexel_benchmark_wasm_main.wasm",
+    ],
+    tags = [
+        "manual",
+        "wasm",
+    ],
+)
+
 # WebAssembly (A4 pattern; tagged "wasm", run with --config=wasm): the same tests, including the
 # determinism hash fixed by the native build, compiled with Emscripten and run under Node.js.
 #   bazel test --config=wasm //engine/stock/dexel:dexel_wasm_test

@@ -11,6 +11,15 @@
 //                  tilted ball, 10 % of the moves.
 // Memory: bytes of the distinct tiles of the final snapshot, and of the first and final
 // snapshots together (sharing), plus peak RSS where the platform reports it.
+//
+// Recorded 2026-12-23 (Apple arm64 laptop; -c opt; wasm under Node.js 20; same hashes in both):
+//                   native          wasm
+//   vertical-flat   4.1-4.7 s       8.5 s     (41-47 / 85 us per move)
+//   tilted-ball     7.4 s           13.0 s    (74 / 130 us per move)
+//   tilted-bull     47.7 s          81.0 s    (477 / 810 us per move; corner polyline, 8 chords)
+//   per-move        58 us/move      142 us/move
+//   memory: final snapshot 4.16 MB of tiles, first + final 4.53 MB (sharing); native peak RSS
+//   58-68 MB for the whole process (move lists included).
 #include <chrono>
 #include <cmath>
 #include <cstdio>
