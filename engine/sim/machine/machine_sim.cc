@@ -1886,6 +1886,7 @@ class Simulator {
   void feedLimits(const std::vector<Q>& path, double feed, const Motion& m, long long motion) {
     std::array<bool, 3> reported{};
     for (std::size_t k = 0; k + 1 < path.size(); ++k) {
+      if (!allKnown(path[k]) || !allKnown(path[k + 1])) continue;   // from an unknown position
       double len = 0;
       for (int a = 0; a < 3; ++a) len += (path[k + 1][a] - path[k][a]) * (path[k + 1][a] - path[k][a]);
       len = std::sqrt(len);
@@ -1910,6 +1911,50 @@ class Simulator {
                        fmt(maxFeed_[a]) + " (the control limits it)";
           addIssue(std::move(is));
         }
+      }
+    }
+  }
+
+  // Feed moves: joint feed limits (warning) and the spindle (stopped, or at S0 / no S: see
+  // kSpindleOffFeed). Run on every simulated feed move, those accepted by vertical separation
+  // from an unknown position included (their joint feeds are not known: nothing to compare).
+  void feedChecks(const Motion& m, const std::vector<Q>& path, long long mi) {
+    if (m.kind != MotionKind::kLinear && m.kind != MotionKind::kArc) return;
+    feedLimits(path, m.feed, m, mi);
+    if (!m.spindleOn) {
+      Issue is;
+      is.kind = IssueKind::kSpindleOffFeed;
+      is.severity = Severity::kError;
+      is.program = m.program;
+      is.line = m.line;
+      is.motionIndex = mi;
+      is.axes = axes(q_);
+      fillContext(is, &m);
+      is.message = where(m.program, m.line) + ": feed move with the spindle stopped";
+      addIssue(std::move(is));
+    } else if (!(m.spindleRpm > 0)) {
+      // M03/M04 with speed 0: after an S0 the spindle does not turn (error); with no S word
+      // since program start the speed is whatever the last program left (cannot verify).
+      if (sWord_ == SWord::kSeen) {
+        Issue is;
+        is.kind = IssueKind::kSpindleOffFeed;
+        is.severity = Severity::kError;
+        is.program = m.program;
+        is.line = m.line;
+        is.motionIndex = mi;
+        is.axes = axes(q_);
+        fillContext(is, &m);
+        is.message = where(m.program, m.line) + ": feed move with spindle speed S" + fmt(m.spindleRpm) +
+                     ": the spindle does not turn";
+        addIssue(std::move(is));
+      } else {
+        cannot(m.program, m.line, mi,
+               sWord_ == SWord::kNone
+                   ? "feed move with the spindle started but no S word since program start: the speed is whatever "
+                     "the last program left"
+                   : "feed move with spindle speed 0 or unknown: no S word was seen before this point, and the "
+                     "blocks run through M97/M98/M99 calls are not followed for S",
+               &m);
       }
     }
   }
@@ -2066,51 +2111,14 @@ class Simulator {
       if (!verticallySeparated(all, why)) return fail(why);
       assume("motions from an unknown X/Y position are accepted only when every tool and machine body stays " +
              fmt(opt_.nearMissClearance) + " mm or more above or below everything it could reach");
+      feedChecks(m, path, mi);
       recordPath(mi, kind, m.program, m.line, path, {}, true);
       q_ = path.back();
       ++res_.simulatedMotions;
       return;
     }
 
-    if ((m.kind == MotionKind::kLinear || m.kind == MotionKind::kArc)) {
-      feedLimits(path, m.feed, m, mi);
-      if (!m.spindleOn) {
-        Issue is;
-        is.kind = IssueKind::kSpindleOffFeed;
-        is.severity = Severity::kError;
-        is.program = m.program;
-        is.line = m.line;
-        is.motionIndex = mi;
-        is.axes = axes(q_);
-        fillContext(is, &m);
-        is.message = where(m.program, m.line) + ": feed move with the spindle stopped";
-        addIssue(std::move(is));
-      } else if (!(m.spindleRpm > 0)) {
-        // M03/M04 with speed 0: after an S0 the spindle does not turn (error); with no S word
-        // since program start the speed is whatever the last program left (cannot verify).
-        if (sWord_ == SWord::kSeen) {
-          Issue is;
-          is.kind = IssueKind::kSpindleOffFeed;
-          is.severity = Severity::kError;
-          is.program = m.program;
-          is.line = m.line;
-          is.motionIndex = mi;
-          is.axes = axes(q_);
-          fillContext(is, &m);
-          is.message = where(m.program, m.line) + ": feed move with spindle speed S" + fmt(m.spindleRpm) +
-                       ": the spindle does not turn";
-          addIssue(std::move(is));
-        } else {
-          cannot(m.program, m.line, mi,
-                 sWord_ == SWord::kNone
-                     ? "feed move with the spindle started but no S word since program start: the speed is whatever "
-                       "the last program left"
-                     : "feed move with spindle speed 0 or unknown: no S word was seen before this point, and the "
-                       "blocks run through M97/M98/M99 calls are not followed for S",
-                 &m);
-        }
-      }
-    }
+    feedChecks(m, path, mi);
 
     std::vector<Seg> segs;
     for (std::size_t k = 0; k + 1 < path.size(); ++k) {

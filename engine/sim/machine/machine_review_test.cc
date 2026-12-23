@@ -184,3 +184,18 @@ CAM_TEST(Review, ArcBulgePastTravelBetweenChords) {
   const auto ri = runIt(s, inside, o);
   CAM_EXPECT(findIssue(ri, IssueKind::kAxisOverTravel, 8) == nullptr);
 }
+
+// Finding K: a feed move from an unknown X/Y accepted by vertical separation returned before the
+// spindle check: a G01 with the spindle stopped was not reported. After M06 with tool_change_xy
+// "unset" X/Y are unknown; the G01 Z move (tip 100 mm above the stock) is clear by vertical
+// separation but is a feed with the spindle stopped.
+CAM_TEST(Review, FeedFromUnknownPositionChecksTheSpindle) {
+  setup::Setup s = viseSetup();
+  s.machine.profile.toolChangeXY = setup::ToolChangeXYSetting::kUnset;
+  const auto r = runIt(s, {"O0001", "G90 G17 G40 G49 G80 G21", "T1 M06", "G01 G43 H01 Z100. F500.",
+                           "G00 G90 G54 X50. Y30.", "M30"});
+  std::printf("feed from unknown XY:\n%s", describe(r).c_str());
+  CAM_EXPECT(findIssue(r, IssueKind::kSpindleOffFeed, 5) != nullptr);
+  CAM_EXPECT(findIssue(r, IssueKind::kCannotVerify, 5) == nullptr);   // accepted by vertical separation
+  CAM_EXPECT(r.status == RunStatus::kIssuesFound);
+}
