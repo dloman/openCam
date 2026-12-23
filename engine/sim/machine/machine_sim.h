@@ -126,7 +126,9 @@
 //     move is a cut (stated in assumptions).
 //   - Arcs: chords with deviation <= maxChordDeviation (curvature bound R * phi^2 / 8, valid
 //     for helices), plus the start/end radius mismatch; that total is added to every clearance
-//     on the arc, so chords never hide a contact.
+//     on the arc, so chords never hide a contact. Travel is checked at the chord vertices and
+//     at the arc's own axis extremes (every multiple of 90 deg inside the sweep), so the arc's
+//     bulge past its chords never hides an over-travel.
 //
 // Contacts (per motion, per moving body and world, the first contact along the motion)
 //   flutes vs stock while feeding ................ cutting, not an issue

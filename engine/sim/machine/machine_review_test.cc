@@ -159,3 +159,28 @@ CAM_TEST(Review, ContactInPartlyKnownWorkOffsetDoesNotAbort) {
   CAM_EXPECT(r.status == RunStatus::kIssuesFound);
   CAM_EXPECT(r.issues.empty() || r.issues[0].message.find("run failed") == std::string::npos);
 }
+
+// Finding J: travel was checked at the arc's chord vertices only, and an arc bulges past its
+// chords by up to the chord deviation. With a 2 mm deviation a CCW half circle of radius 10
+// (program X341 Y30 to X341 Y50 around X341 Y40) has chord vertices up to X349.66 (machine
+// -0.34), while the arc reaches X351 (machine X+1, past the X maximum 0).
+CAM_TEST(Review, ArcBulgePastTravelBetweenChords) {
+  setup::Setup s = viseSetup();
+  SimOptions o;
+  o.maxChordDeviation = 2.0;
+  const std::vector<std::string> lines = {"O0001", "G90 G17 G40 G49 G80 G21", "T1 M06",
+                                          "G00 G90 G54 X341. Y30. S8000 M03", "G43 H01 Z25.", "G01 Z20. F500.",
+                                          "G03 X341. Y50. I0. J10.", "G00 Z50.", "M05", "M30"};
+  const auto r = runIt(s, lines, o);
+  std::printf("arc bulge:\n%s", describe(r).c_str());
+  const Issue* ot = findIssue(r, IssueKind::kAxisOverTravel, 8);
+  CAM_ASSERT(ot != nullptr);
+  CAM_EXPECT(ot->axis == "X");
+  CAM_EXPECT_NEAR(ot->value, 1.0, 1e-9);
+  // The same arc 2 mm further from the limit stays inside travel.
+  std::vector<std::string> inside = lines;
+  inside[3] = "G00 G90 G54 X339. Y30. S8000 M03";
+  inside[6] = "G03 X339. Y50. I0. J10.";
+  const auto ri = runIt(s, inside, o);
+  CAM_EXPECT(findIssue(ri, IssueKind::kAxisOverTravel, 8) == nullptr);
+}

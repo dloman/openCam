@@ -1786,7 +1786,12 @@ class Simulator {
   }
 
   // Chords of an arc motion in machine coordinates (the motion is already consistent).
-  bool arcChords(const Motion& m, Vec3 offset, std::vector<Q>& pts, double& extra, std::string& why) const {
+  // `extremes` (optional): the points of the arc itself (not its chords) at every multiple of
+  // 90 deg strictly inside the sweep, where a plane axis reaches its extreme: the chords lie
+  // inside the arc, so travel is checked there too (an arc can bulge up to the chord deviation
+  // past its chord vertices).
+  bool arcChords(const Motion& m, Vec3 offset, std::vector<Q>& pts, double& extra, std::string& why,
+                 std::vector<Q>* extremes = nullptr) const {
     auto split = [&](Vec3 p, double& u, double& v, double& w) {
       switch (m.plane) {
         case Plane::kXY: u = p.x; v = p.y; w = p.z; break;
@@ -1838,6 +1843,20 @@ class Simulator {
       for (int a = 0; a < 3; ++a)
         if (!machineOf(a, comp(p, a), offset, q[a], why)) return false;
       pts.push_back(q);
+    }
+    if (extremes) {
+      const double quarter = kTwoPi / 4.0;
+      const double lo = std::min(a0, a0 + sweep), hi = std::max(a0, a0 + sweep);
+      for (double ang = std::ceil(lo / quarter) * quarter; ang < hi; ang += quarter) {
+        if (ang <= lo) continue;
+        const double s = (ang - a0) / sweep;
+        const double r = r0 + (r1 - r0) * s;
+        const Vec3 p = join(cu + r * std::cos(ang), cv + r * std::sin(ang), sw + (ew - sw) * s);
+        Q q;
+        for (int a = 0; a < 3; ++a)
+          if (!machineOf(a, comp(p, a), offset, q[a], why)) return false;
+        extremes->push_back(q);
+      }
     }
     return true;
   }
@@ -1940,6 +1959,7 @@ class Simulator {
 
     // Machine path (joint space) and whether it is a rapid.
     std::vector<Q> path{q_};
+    std::vector<Q> arcExtremes;               // arcs: axis extremes of the arc itself (travel only)
     std::vector<std::vector<Q>> extraPaths;   // other paths the control may take (swept too)
     bool rapid = m.kind == MotionKind::kRapid || m.kind == MotionKind::kHome;
     double extra = 0.0;
@@ -2004,11 +2024,12 @@ class Simulator {
         if (!consistent(wax, m, off, why)) return fail(why);
       std::vector<Q> pts;
       const bool helixKnown = cmd[wax] || consistent(wax, m, off, why);
-      if (!arcChords(m, off, pts, extra, why)) return fail(why);
+      if (!arcChords(m, off, pts, extra, why, &arcExtremes)) return fail(why);
       if (!helixKnown) {
         // Uncommanded helical axis that the interpreter has elsewhere: it stays on the machine.
         if (!known(q_[wax])) return fail(std::string(kAxisName[wax]) + " machine position unknown on an arc");
         for (auto& p : pts) p[wax] = q_[wax];
+        for (auto& p : arcExtremes) p[wax] = q_[wax];
       }
       path = pts;
       rapid = false;
@@ -2037,6 +2058,7 @@ class Simulator {
     }
     for (const auto& ep : extraPaths)
       for (std::size_t k = 1; k + 1 < ep.size(); ++k) limits(ep[k], m.program, m.line, mi, &m);
+    for (const auto& p : arcExtremes) limits(p, m.program, m.line, mi, &m);
     lastLimitCheck_ = path.back();
     if (unknownPos) {
       std::vector<Q> all = path;
