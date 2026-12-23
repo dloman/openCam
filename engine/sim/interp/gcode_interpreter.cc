@@ -246,7 +246,13 @@ class Machine {
 
   Status execute(const Block& b, const std::string& program, int line, InterpResult& out, Flow& flow) {
     used_.clear();
+    const bool compBefore = comp_.active();
     if (auto st = executeBlock(b, program, line, out, flow); !st.ok()) return st;
+    // A block that moved nothing while compensation stayed active (M08, G04, S/F only) counts
+    // against the look-ahead limit like a Z-only move (review finding 4). Blank and comment-only
+    // lines are not blocks (b.empty()).
+    if (compBefore && comp_.active() && !blockMoved_ && !b.empty())
+      if (auto st = compStatus(comp_.blockWithoutMotion(program_, line_)); !st.ok()) return st;
     // Fail closed: a word nothing in the block read would be silently dropped otherwise.
     for (char c : std::string("IJKRQPLH"))
       if (b.get(c) && !used_.count(c))

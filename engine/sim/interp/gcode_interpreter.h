@@ -142,7 +142,8 @@ struct InterpOptions {
   std::map<int, double> dOffsets;    // D register -> value in mm (geometry + wear, as the control sums)
   DOffsetMeasure dOffsetMeasure = DOffsetMeasure::kUnset;
   CompStartup compStartup = CompStartup::kUnset;
-  int compMaxNonPlaneBlocks = 1;     // Z-only blocks allowed between two XY moves in comp
+  int compMaxNonPlaneBlocks = 1;     // blocks without XY motion (Z-only, or none: M08, G04) allowed
+                                     // between two XY moves in comp
 
   // Haas settings and caller switches added for V6 (all fail closed by default).
   BoringShift boringShift = BoringShift::kUnset;                   // Setting 27

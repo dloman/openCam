@@ -1671,3 +1671,43 @@ CAM_TEST(FusionPost, DwellInMilliseconds) {
   CAM_EXPECT_NEAR(secs[0], 1.5, 1e-12);
   CAM_EXPECT_NEAR(secs[1], 0.25, 1e-12);
 }
+
+// ------------------------------------------------------------------ review findings
+namespace {
+InterpOptions reviewInchControl() {
+  InterpOptions o;
+  o.controlInInch = true;
+  return o;
+}
+// The refusal kind of a program (kNone when it is accepted).
+RefusalKind interpretRefusal(const std::string& program, const InterpOptions& o = {}) {
+  InterpFailure f;
+  auto r = interpret(program, o, &f);
+  return r.ok() ? RefusalKind::kNone : f.kind;
+}
+}  // namespace
+
+// Review finding 4: blocks without XY motion inside G41/G42 (M08, G04, M09) count against the
+// look-ahead limit exactly like Z-only moves do (two or more of them change the corner vector on a
+// Fanuc-style control).
+CAM_TEST(Review, NonMotionBlocksInCompAreLimited) {
+  InterpOptions o;
+  o.dOffsetMeasure = DOffsetMeasure::kDiameter;
+  o.compStartup = CompStartup::kTypeA;
+  o.dOffsets = {{1, 10.0}};
+  o.compMaxNonPlaneBlocks = 1;
+  const std::string head = "G90 G0 X-20. Y0. Z5.\nG1 Z-1. F100.\nG41 D1 G1 X0. Y0.\nG1 X50.\n";
+  const std::string tail = "G1 Y50.\nG40 G1 X70. Y60.\nM30\n";
+  auto r = interpret(head + "M8\nG4 P100\nM9\n" + tail, o);
+  CAM_ASSERT(!r.ok());
+  CAM_EXPECT(contains(r.error().message, "line 6:"));
+  CAM_EXPECT(contains(r.error().message, "without XY motion in cutter compensation"));
+  CAM_EXPECT(interpretRefusal(head + "M8\nG4 P100\nM9\n" + tail, o) == RefusalKind::kCutterComp);
+  // Mixed: one Z-only move and one M code are two blocks.
+  CAM_EXPECT(!interpret(head + "Z-1.1\nM8\n" + tail, o).ok());
+  // Same limit as two Z-only blocks.
+  CAM_EXPECT(!interpret(head + "Z-1.1\nZ-1.2\n" + tail, o).ok());
+  // One block without XY motion is within the limit; comment-only lines do not count.
+  CAM_EXPECT(interpret(head + "M8\n(COMMENT)\n" + tail, o).ok());
+  CAM_EXPECT(interpret(head + "Z-1.1\n" + tail, o).ok());
+}
