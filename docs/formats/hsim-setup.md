@@ -429,6 +429,7 @@ there are none (a warning blocks "verified" too).
 | `program_scan` | cannot verify | a line the scan cannot read: macro syntax, G154 without P, a non-integer work offset code (G54.1), broken comments. G10 is modelled (the machine model applies offset changes) and G110-G129 count as G154 P1-P20 |
 | `g52_at_start_unset` | cannot verify | the job's `g52_at_start` is `"unset"` (setup issue, line 0) |
 | `reference_tool_in_spindle` | error / warning | `tool_length_reference` kind `reference_tool` only. Error: a block starts the spindle (M03, M04, or a cycle that turns it: G74, G84, G76, G77) while the reference tool (a probe or indicator such as a Haimer) is in the spindle, on that block. Warning: an M06 loads the reference tool and the spindle is not started before the next tool change, on the M06 block (probing and indicating are legitimate, but hsim does not model them). Only blocks where the spindle tool is known are checked |
+| `spindle_speed_above_max` | error | an S word above the machine file's `max_spindle_rpm`, on that block (founder decision: an error, not a warning; the control would not run the speed the program asks for). Every S word of the main program and its subprograms is checked, whether or not it runs |
 
 The scan tracks the spindle tool by file order (T ... M6; an M06 acts before an M03 / M04 or a
 cycle in the same block). It is unknown at the start of each text and after M30, M2, or M99

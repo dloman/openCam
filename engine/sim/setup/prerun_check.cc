@@ -145,6 +145,7 @@ ProgramUsage scanProgramUsage(std::string_view text, const std::string& program,
         case 'P': p = isInteger(w.value) ? static_cast<int>(w.value) : -1; break;
         case 'M': if (isInteger(w.value)) mCodes.push_back(static_cast<int>(std::round(w.value))); break;
         case 'G': gCodes.push_back(w.value); break;
+        case 'S': u.spindleSpeeds.push_back({program, line, w.value}); break;
         default: break;
       }
     }
@@ -201,6 +202,7 @@ void mergeUsage(ProgramUsage& into, const ProgramUsage& more) {
   into.toolCalls.insert(into.toolCalls.end(), more.toolCalls.begin(), more.toolCalls.end());
   into.toolChanges.insert(into.toolChanges.end(), more.toolChanges.begin(), more.toolChanges.end());
   into.spindleStarts.insert(into.spindleStarts.end(), more.spindleStarts.begin(), more.spindleStarts.end());
+  into.spindleSpeeds.insert(into.spindleSpeeds.end(), more.spindleSpeeds.begin(), more.spindleSpeeds.end());
   into.lengthOffsets.insert(into.lengthOffsets.end(), more.lengthOffsets.begin(), more.lengthOffsets.end());
   into.diameterOffsets.insert(into.diameterOffsets.end(), more.diameterOffsets.begin(), more.diameterOffsets.end());
   into.workOffsets.insert(into.workOffsets.end(), more.workOffsets.begin(), more.workOffsets.end());
@@ -250,6 +252,7 @@ const char* issueKindName(IssueKind kind) {
     case IssueKind::kProgramScan: return "program_scan";
     case IssueKind::kG52AtStartUnset: return "g52_at_start_unset";
     case IssueKind::kReferenceToolInSpindle: return "reference_tool_in_spindle";
+    case IssueKind::kSpindleSpeedAboveMax: return "spindle_speed_above_max";
   }
   return "?";
 }
@@ -481,6 +484,14 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
                   "so check them yourself");
     }
   }
+
+  // Program: spindle speed above the machine's maximum (founder decision: an error; the control
+  // would not run the commanded speed, so the program is not what was meant).
+  for (const SpeedUse& sp : usage.spindleSpeeds)
+    if (sp.rpm > m.maxSpindleRpm)
+      addAt(Severity::kError, IssueKind::kSpindleSpeedAboveMax, sp.program, sp.line,
+            "S" + fmt(sp.rpm) + " is above the machine's maximum spindle speed " + fmt(m.maxSpindleRpm) +
+                " rpm (max_spindle_rpm)");
 
   for (const ScanProblem& p : usage.problems)
     addAt(Severity::kCannotVerify, IssueKind::kProgramScan, p.program, p.line,

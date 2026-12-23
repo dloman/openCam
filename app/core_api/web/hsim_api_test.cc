@@ -953,3 +953,15 @@ CAM_TEST(Adversarial, SpindleM03WithoutAnyS) {
   CAM_EXPECT(has(out, "no S word since program start"));
   CAM_EXPECT(!has(out, "\"kind\":\"spindle_off_feed\""));
 }
+
+// Finding D (founder decision: error): S above the machine's max_spindle_rpm (12000 on the test
+// machine) on the block that commands it.
+CAM_TEST(Adversarial, SpindleSpeedAboveMachineMax) {
+  const std::string out = run(edit(file("fixtures/gcode/haas_simple_contour.nc"), "S9549 M03", "S99000 M03"));
+  CAM_EXPECT(!has(out, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "{\"stage\":\"prerun\",\"kind\":\"spindle_speed_above_max\",\"severity\":\"error\""));
+  CAM_EXPECT(has(out, "S99000 is above the machine's maximum spindle speed 12000 rpm"));
+  // At the maximum: fine.
+  CAM_EXPECT(has(run(edit(file("fixtures/gcode/haas_simple_contour.nc"), "S9549 M03", "S12000 M03")),
+                 "\"status\":\"verified\""));
+}

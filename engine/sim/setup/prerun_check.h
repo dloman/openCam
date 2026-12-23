@@ -62,10 +62,18 @@ struct SpindleStart {
   int toolChangeLine = 0;     // line of the M06 that loaded activeTool in this program; 0 = not known
 };
 
+// An S word (spindle speed, rpm as written).
+struct SpeedUse {
+  std::string program;
+  int line = 0;
+  double rpm = 0.0;
+};
+
 struct ProgramUsage {
   std::vector<WordUse> toolCalls;        // every T word
   std::vector<WordUse> toolChanges;      // every M06: value = tool now in the spindle (0 = not known)
   std::vector<SpindleStart> spindleStarts;
+  std::vector<SpeedUse> spindleSpeeds;   // every S word
   std::vector<WordUse> lengthOffsets;    // every non-zero H word
   std::vector<WordUse> diameterOffsets;  // every non-zero D word
   std::vector<WorkOffsetUse> workOffsets;
@@ -132,6 +140,7 @@ enum class IssueKind {
                               // reference tool (a probe / indicator) and starts the spindle while
                               // it is in (error, on the starting block), or loads it without ever
                               // starting the spindle (warning, on the M06 block)
+  kSpindleSpeedAboveMax,      // an S word above the machine's max_spindle_rpm (error, on that block)
 };
 
 struct Issue {
