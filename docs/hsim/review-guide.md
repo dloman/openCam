@@ -12,6 +12,8 @@ verify" (fail closed). A false "issues found" is an annoyance; a false "verified
 Read the contract first: [docs/decisions/0009-haas-web-simulator.md](../decisions/0009-haas-web-simulator.md),
 then [docs/formats/hsim-setup.md](../formats/hsim-setup.md) and the header of
 `engine/sim/machine/machine_sim.h`.
+Rotary axes and 5-axis machines (the InfiMaker K1) are not simulated yet; the plan is
+[docs/decisions/0010-five-axis-hsim.md](../decisions/0010-five-axis-hsim.md) (proposed).
 
 ## Tier 1: line by line (safety-critical)
 
