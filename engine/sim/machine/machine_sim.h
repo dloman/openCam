@@ -141,6 +141,9 @@
 //   axis past travel ............................. kAxisOverTravel (axis, value, limit)
 //   joint feed above max_feed .................... kFeedOverLimit (warning)
 //   feed move with the spindle off ............... kSpindleOffFeed
+//   spindle turning with the reference tool in ... kReferenceToolInSpindle (job tool_length_reference
+//     kind reference_tool; on the first motion with the spindle on, or the M03/M04 line between
+//     motions in plain file order; once per load of the tool)
 //   feed move with M03/M04 at S0 ................. kSpindleOffFeed (an S word ran, speed <= 0)
 //   feed move with M03/M04 and no S since start .. kCannotVerify (the last program's S)
 // Each issue carries program, line, motion index, body names, axis positions at the contact,
@@ -350,6 +353,8 @@ enum class IssueKind {
   kHeightMapShankContact,     // V2 second check
   kToolLengthMismatch,        // G43 H: H - S differs from the spindle tool's gauge length
   kToolChangerContact,        // M06: a table-side body within the tool changer envelope (see "Tool changer")
+  kReferenceToolInSpindle,    // the spindle turns with the job's reference tool (tool_length_reference
+                              // kind reference_tool: a probe or indicator) in it
 };
 
 enum class BodyRole { kFlutes, kShank, kHolder, kSpindleBody, kMachineBody, kFixture, kStock };

@@ -86,8 +86,9 @@ struct ProgramUsage {
 // does (comments in parentheses or after ';', '%' lines, block delete per `blockDelete`). The
 // tool in the spindle follows T ... M6 in file order (an M06 acts before an M03 / M04 or cycle in
 // the same block). It is unknown (0) at the start of every
-// text (the control keeps whatever tool the last program left) and again after M30, M2, or M99,
-// because blocks after those run only from M97 / M98 calls. Macro syntax (#, [ ]), G154 without
+// text (the control keeps whatever tool the last program left), again after M30, M2, or M99,
+// because blocks after those run only from M97 / M98 calls, and after every M97 / M98 block,
+// because the call may change the tool. Macro syntax (#, [ ]), G154 without
 // P1..P99, and non-integer work offset codes are recorded as problems. G110-G129 are recorded as
 // G154 P1-P20. G10 is not a problem: the machine model applies offset changes (machine_sim.h).
 ProgramUsage scanProgramUsage(std::string_view text, const std::string& program, bool blockDelete);

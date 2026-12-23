@@ -1156,7 +1156,8 @@ class Simulator {
       // also holds the event (e.g. "T2 M06 G43 H2") acts first (M codes act after the block).
       struct Item {
         int line;
-        int order;                     // 0: G43/G49 line, 1: event
+        int order;                     // 0: G43/G49 line, 1: event, 2: M03/M04 line (after the
+                                       // block's M06 event)
         std::size_t index;
       };
       std::vector<Item> items;
@@ -1164,6 +1165,7 @@ class Simulator {
         const BlockWords* b = lines_.at(gap->program, l);
         if (b && b->get('S')) sWord_ = SWord::kSeen;
         if (b && (b->hasG(43) || b->hasG(49))) items.push_back({l, 0, 0});
+        if (b && (b->hasM(3) || b->hasM(4))) items.push_back({l, 2, 0});
       }
       for (std::size_t i = 0; i < evs.size(); ++i) items.push_back({evs[i]->line, 1, i});
       std::stable_sort(items.begin(), items.end(), [](const Item& x, const Item& y) {
@@ -1171,7 +1173,8 @@ class Simulator {
       });
       for (const Item& it : items) {
         if (it.order == 0) lengthBlockWithoutZ(*lines_.at(gap->program, it.line), gap->program);
-        else handleEvent(*evs[it.index], next);
+        else if (it.order == 1) handleEvent(*evs[it.index], next);
+        else referenceToolTurns(gap->program, it.line, next, nullptr);
       }
     } else {
       // The flow between the two motions goes through M97/M98/M99: the blocks in between are
@@ -1392,8 +1395,33 @@ class Simulator {
     recordPath(nextMotion, PathKind::kToolChangeMove, program, line, {from, to}, segs, false);
   }
 
+  // The spindle turns (a motion with Motion::spindleOn, or an M03/M04 block between motions)
+  // with tool_ in it: an error when tool_ is the job's reference tool (a probe or indicator
+  // such as a Haimer must never spin). Once per load of the tool. The pre-run check (V7) reports
+  // the same by file order; this is the check on the tool the machine model actually follows,
+  // through subprogram calls.
+  void referenceToolTurns(const std::string& program, int line, long long motion, const Motion* m) {
+    const auto& ref = job_.toolLengthReference;
+    if (ref.kind != setup::ToolLengthReferenceKind::kReferenceTool || ref.referenceTool <= 0) return;
+    if (tool_ != ref.referenceTool || referenceSpunReported_) return;
+    referenceSpunReported_ = true;
+    Issue is;
+    is.kind = IssueKind::kReferenceToolInSpindle;
+    is.severity = Severity::kError;
+    is.program = program;
+    is.line = line;
+    is.motionIndex = motion;
+    is.axes = axes(q_);
+    fillContext(is, m);
+    is.message = where(program, line) + ": the spindle turns with T" + std::to_string(tool_) +
+                 " in it, but T" + std::to_string(tool_) +
+                 " is the reference tool (tool_length_reference): a probe or indicator must not spin";
+    addIssue(std::move(is));
+  }
+
   void setTool(int number, const std::string& program, int line, long long nextMotion) {
     tool_ = number;
+    referenceSpunReported_ = false;
     toolOk_ = false;
     bar_ = nullptr;
     if (number == 0) return;
@@ -1903,6 +1931,7 @@ class Simulator {
     if (m.tool != tool_)
       return fail("the interpreter has T" + std::to_string(m.tool) + " in the spindle, the machine model T" +
                   std::to_string(tool_));
+    if (m.spindleOn) referenceToolTurns(m.program, m.line, mi, &m);
     if (!toolOk_) return fail(toolWhy_);
     boringMode_ = boringModeFor(m);
     Vec3 off;
@@ -2690,6 +2719,7 @@ class Simulator {
   // flow went through M97/M98/M99 before any S was seen (an S may have run there).
   enum class SWord { kNone, kSeen, kMaybe };
   SWord sWord_ = SWord::kNone;
+  bool referenceSpunReported_ = false;   // kReferenceToolInSpindle reported for this load of the tool
   // The current motion's own block changed G43/G49 and places Z with it: the tool length state
   // before the block (for consistent() on Z).
   bool ownBlockLengthChange_ = false, prevLengthComp_ = false, prevHKnown_ = true;
@@ -2822,6 +2852,7 @@ const char* issueKindName(IssueKind kind) {
     case IssueKind::kFixtureContact: return "fixture_contact";
     case IssueKind::kMachineContact: return "machine_contact";
     case IssueKind::kToolChangerContact: return "tool_changer_contact";
+    case IssueKind::kReferenceToolInSpindle: return "reference_tool_in_spindle";
     case IssueKind::kNearMiss: return "near_miss";
     case IssueKind::kHeightMapRapidIntoStock: return "heightmap_rapid_into_stock";
     case IssueKind::kHeightMapHolderContact: return "heightmap_holder_contact";

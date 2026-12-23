@@ -194,6 +194,10 @@ ProgramUsage scanProgramUsage(std::string_view text, const std::string& program,
     }
     for (int m : mCodes)
       if (m == 30 || m == 2 || m == 99) activeTool = toolChangeLine = 0;  // what follows runs from calls: tool unknown
+    // A subprogram (M98) or local subroutine (M97) may hold an M06 (or end with a T word and an
+    // M06 after it): the spindle tool after the call is not known by file order.
+    for (int m : mCodes)
+      if (m == 97 || m == 98) activeTool = toolChangeLine = 0;
   }
   return u;
 }
@@ -461,17 +465,26 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
                 (implied > real ? "above" : "below") + " where the program expects it");
   }
 
-  // Program: the reference tool (a probe or indicator such as a Haimer) must never turn. Only
-  // blocks where the scan knows the spindle tool are checked; in a subprogram it is not known.
+  // Program: the reference tool (a probe or indicator such as a Haimer) must never turn. A
+  // spindle start where the scan does not know the spindle tool (no M06 before it in its text,
+  // after an M97/M98 call, in a subprogram) is "cannot verify": the tool may be the reference
+  // tool (left in by the last program, or loaded in a call). The machine model (V4) checks the
+  // tool it follows on every motion with the spindle on.
   if (lref.kind == ToolLengthReferenceKind::kReferenceTool && lref.referenceTool > 0) {
     const int rt = lref.referenceTool;
     const std::string name = "T" + std::to_string(rt);
-    for (const SpindleStart& st : usage.spindleStarts)
+    for (const SpindleStart& st : usage.spindleStarts) {
       if (st.activeTool == rt)
         addAt(Severity::kError, IssueKind::kReferenceToolInSpindle, st.program, st.line,
               st.code + " turns the spindle with " + name +
                   " in it, but " + name + " is the reference tool (tool_length_reference): a probe or indicator "
                   "must not spin; load a cutting tool first");
+      else if (st.activeTool == 0)
+        addAt(Severity::kCannotVerify, IssueKind::kReferenceToolInSpindle, st.program, st.line,
+              st.code + " turns the spindle, but the tool in it is not known here (no M06 before this block in "
+                  "file order, or a subprogram call since): it may be " + name +
+                  ", the reference tool (tool_length_reference), which must not spin");
+    }
     for (const WordUse& c : usage.toolChanges) {
       if (c.value != rt) continue;
       const bool spun = std::any_of(usage.spindleStarts.begin(), usage.spindleStarts.end(), [&](const SpindleStart& st) {
