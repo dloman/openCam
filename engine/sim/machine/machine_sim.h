@@ -270,6 +270,13 @@
 //     program; SimOptions::sweptPathSink streams swept paths for very long programs.
 //   - SimOptions::progress reports motions handled; it never affects the result.
 //
+// Rotary axes (RFC 0010, card V11). This replay still refuses machines whose moving joints are
+// not exactly linear X, Y and Z: the interpreter has no rotary words yet (V5) and the stock does
+// not follow a rotating part (V12/V13). The machine model for rotary joints, with the rotary
+// sweep and its proven sampling bound, rotary travel and the control's rotary behaviour
+// (SimOptions::rotaryAxes, rapidPath: fail-closed defaults), is rotary_motion.h; V13 joins it to
+// this replay.
+//
 // Determinism: issues are sorted by motion index (execution order), then line, kind, and body
 // names. No unordered containers, no clocks, single-threaded. The CollisionWorld factory is
 // injected; the FCL adapter (engine/adapters/fcl) and the test fake both work.
@@ -309,7 +316,45 @@ struct SimStats {
   long long level1Skipped = 0;   // exact sweeps skipped: level 1 proved the body far (boxes or bounds)
   long long level2Sweeps = 0;    // exact sweeps run (CollisionWorld::sweep calls)
   long long stockUploads = 0;    // stock meshes put into a collision world
+  // Rotary sweep (rotary_motion.h, V11).
+  long long rotarySamples = 0;   // CollisionWorld queries at samples
+  long long rotarySteps = 0;     // sampling steps before halving
+  long long rotaryLevel1Skipped = 0;   // steps skipped by the grown-box test
+  long long rotaryRefinements = 0;     // halvings
 };
+
+// Rotary-axis behaviour that the CONTROL decides (RFC 0010 sections 2.3 and 4). Never assumed:
+// every default is "unset", and a motion that depends on an unset value is "cannot verify"
+// (rotary_motion.h). The setup readers (hsim.machine/4, V14) fill these from the machine file.
+//   wrap: how an ABSOLUTE word moves a continuous rotary axis.
+//     kUnset           absolute words on a continuous axis are "cannot verify"
+//     kNotContinuous   for limited axes (the word is the joint value); "cannot verify" on a
+//                      continuous axis (contradiction)
+//     kShortestPath    the axis turns by the shorter way to the word's angle modulo 360 deg; a
+//                      move of exactly 180 deg is "cannot verify" (either way is shortest)
+//     kSignedDirection accepted for the format, not implemented: its meaning differs between
+//                      controls and is not confirmed, so absolute words are "cannot verify"
+//     kUnwound         the word is the joint value, like a linear axis (C720 turns twice)
+//     Incremental words move by the increment under every value (no ambiguity).
+//     A limited axis takes the word as the joint value with kUnset or kNotContinuous; any other
+//     value there is "cannot verify" (contradiction).
+//   interpolation: how a FEED move interpolates the joint without TCPC.
+//     kUnset           feed moves that change the joint are "cannot verify"
+//     kJointLinear     straight line in joint space with every other joint
+enum class RotaryWrap { kUnset, kNotContinuous, kShortestPath, kSignedDirection, kUnwound };
+enum class RotaryInterpolation { kUnset, kJointLinear };
+struct RotaryAxisBehaviour {
+  RotaryInterpolation interpolation = RotaryInterpolation::kUnset;
+  RotaryWrap wrap = RotaryWrap::kUnset;
+};
+// The path of a rapid that moves a rotary axis together with any other axis (2.3).
+//   kUnset            such a rapid is "cannot verify" (a rapid of one axis has one path)
+//   kSynchronized     straight line in joint space
+//   kIndependentAxes  every axis at its own rapid rate, all starting together (the dog-leg);
+//                     needs a rapid rate on every moving joint, else "cannot verify"
+// A rapid of linear axes only keeps the 3-axis rule whatever this says: both the straight and
+// the dog-leg path are swept.
+enum class RapidPath { kUnset, kSynchronized, kIndependentAxes };
 
 struct SimOptions {
   double nearMissClearance = 2.0;        // mm
@@ -333,6 +378,15 @@ struct SimOptions {
   // "Performance" (exact, slower). The result is identical either way; tests compare the two.
   bool referencePath = false;
   SimStats* stats = nullptr;             // filled in when set (not part of the result)
+  // Rotary axes (rotary_motion.h, card V11). Control behaviour, fail-closed defaults:
+  std::map<std::string, RotaryAxisBehaviour> rotaryAxes;   // by address; a missing axis is all unset
+  RapidPath rapidPath = RapidPath::kUnset;
+  // Rotary sweep (RFC 0010 2.2): the largest pair displacement bound per sampling step (the
+  // step used is min(this, nearMissClearance) when nearMissClearance > 0), the halving floor,
+  // and the most CollisionWorld queries one motion may take ("cannot verify" beyond).
+  double rotaryStepBound = 0.5;          // mm (delta_max)
+  double rotaryStepFloor = 1e-3;         // mm
+  long long rotaryMaxSamples = 2000000;
 };
 
 enum class RunStatus { kVerified, kIssuesFound, kCannotVerify };

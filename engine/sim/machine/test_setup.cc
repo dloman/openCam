@@ -118,6 +118,100 @@ setup::Setup viseSetup() {
   return s;
 }
 
+MachineDefinition tableTableMachine() {
+  constexpr double kDeg = 3.141592653589793 / 180.0;
+  MachineDefinition m;
+  m.name = "synthetic table-table B/C";
+  m.x = {-150, 150, 5000, 10000};
+  m.y = {-100, 100, 5000, 10000};
+  m.z = {0, 200, 5000, 10000};
+  m.maxSpindleRpm = 20000;
+  m.toolCapacity = 6;
+  Link base;
+  base.name = "base";
+  Link b;
+  b.name = "trunnion";
+  b.parent = "saddle";
+  b.address = "B";
+  b.joint.type = JointType::kRotary;
+  b.joint.axis = {0, 1, 0};
+  b.joint.origin = {0, 0, 0};
+  b.joint.min = -30 * kDeg;
+  b.joint.max = 110 * kDeg;
+  b.joint.maxFeed = 1000 * kDeg;
+  b.joint.rapidRate = 2000 * kDeg;
+  Link c;
+  c.name = "platter";
+  c.parent = "trunnion";
+  c.address = "C";
+  c.joint.type = JointType::kRotary;
+  c.joint.axis = {0, 0, 1};
+  c.joint.origin = {0, 0, 0};
+  c.joint.continuous = true;
+  c.joint.maxFeed = 2000 * kDeg;
+  c.joint.rapidRate = 3600 * kDeg;
+  m.links = {base, linear("saddle", "base", "Y", {0, -1, 0}, m.y), b, c,
+             linear("carriage", "base", "X", {1, 0, 0}, m.x), linear("head", "carriage", "Z", {0, 0, 1}, m.z)};
+  m.spindle.link = "head";
+  m.spindle.gaugePoint = {0, 0, 150};
+  m.spindle.toolDirection = {0, 0, -1};
+  m.workpieceLink = "platter";
+  m.kinematicType = KinematicType::kTableTable;
+  auto cyl = [](Vec3 base, double r, double len) {
+    setup::Shape s;
+    s.kind = setup::ShapeKind::kCylinder;
+    s.baseCenter = base;
+    s.axis = {0, 0, 1};
+    s.radius = r;
+    s.length = len;
+    return setup::tessellate(s).value();
+  };
+  auto box = [](Vec3 lo, Vec3 hi) {
+    setup::Shape s;
+    s.kind = setup::ShapeKind::kBox;
+    s.box = Box3{lo, hi};
+    return setup::tessellate(s).value();
+  };
+  m.bodies.push_back(MachineBody{"platter", "platter", cyl({0, 0, -20}, 60, 20), Frame::identity()});
+  m.bodies.push_back(MachineBody{"cradle", "trunnion", box({-70, -70, -70}, {70, 70, -40}), Frame::identity()});
+  m.bodies.push_back(MachineBody{"nose", "head", cyl({0, 0, 150}, 30, 80), Frame::identity()});
+  m.bodies.push_back(MachineBody{"head", "head", box({-60, -60, 230}, {60, 60, 400}), Frame::identity()});
+  return m;
+}
+
+ToolAssembly rotaryTestTool() {
+  ToolAssembly a;
+  a.cutter.shape = CutterShape::kFlat;
+  a.cutter.diameter = 10;
+  a.cutter.fluteLength = 20;
+  a.cutter.shankDiameter = 10;
+  a.cutter.overallLength = 60;
+  a.stickOut = 30;
+  a.gaugeLength = 80;
+  a.holder.name = "test holder";
+  a.holder.profile = {{16, 0}, {16, 50}};
+  return a;
+}
+
+setup::FixtureSpec boxFixture(const char* name, Vec3 lo, Vec3 hi) {
+  return fixture(name, setup::FixtureKind::kViseJaw, lo, hi);
+}
+
+RotaryModelInput tableTableInput(const MachineDefinition& machine, bool tool, bool stock) {
+  RotaryModelInput in;
+  in.machine = &machine;
+  in.fixtures = {boxFixture("vise", {-30, -20, 0}, {30, 20, 40})};
+  if (stock) {
+    setup::Shape s;
+    s.kind = setup::ShapeKind::kBox;
+    s.box = Box3{{-15, -10, 40}, {15, 10, 55}};
+    in.stock = setup::tessellate(s).value();
+  }
+  in.partOnWorkpieceLink = Frame::identity();
+  if (tool) in.tool = rotaryTestTool();
+  return in;
+}
+
 CollisionWorldFactory fakeFactory() {
   return [] { return std::unique_ptr<CollisionWorld>(new fakes::FakeCollisionWorld()); };
 }
