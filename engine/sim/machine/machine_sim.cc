@@ -588,17 +588,20 @@ class Simulator {
   }
   Vec3 gaugeInRoot(const Q& q) const { return linkInRoot(q, spindle_).toParent(machine_.spindle.gaugePoint); }
 
-  // At an M06, after Z reached the tool-change position and X/Y did what the machine file says
-  // (q_), with the stock as cut so far. Reports on the M06 line.
-  void checkToolChanger(const std::string& program, int line, long long nextMotion) {
+  // At an M06, with the axes where they stand during the change (`change`: Z at the tool-change
+  // position, X/Y as the machine file says, NaN when unknown), with the stock as cut so far.
+  // Reports on the M06 line. Z must be known (the bound below compares heights; a NaN would
+  // compare false and pass, and posing the machine at NaN is an error).
+  void checkToolChanger(const std::string& program, int line, long long nextMotion, const Q& change) {
     if (!changerOn_) return;
     auto cannotHere = [&](const std::string& why) { cannot(program, line, nextMotion, "tool changer: " + why); };
     if (!changerWhy_.empty()) return cannotHere(changerWhy_);
+    if (!known(change[2])) return cannotHere("Z is not known at this M06");
     const auto& spec = *setup_.machine.toolChanger;
     // Table pose: X/Y as they stand (0 if unknown; then only heights are used, which do not
     // depend on X/Y, checked in prepareToolChanger).
-    const bool xyKnown = known(q_[0]) && known(q_[1]);
-    const Q at{xyKnown ? q_[0] : 0.0, xyKnown ? q_[1] : 0.0, q_[2]};
+    const bool xyKnown = known(change[0]) && known(change[1]);
+    const Q at{xyKnown ? change[0] : 0.0, xyKnown ? change[1] : 0.0, change[2]};
     const Vec3 g = gaugeInRoot(at);
     const double tips = g.z - maxGauge_;
     // Stock as cut so far; the job's stock box when there is no export yet or tracking stopped
@@ -670,9 +673,7 @@ class Simulator {
     Motion pseudo;
     pseudo.wcs = lastWcs_;
     pseudo.localShift = lastShift_;
-    Vec3 off;
-    std::string why;
-    const Vec3 zero = offsetOf(pseudo, off, why) ? partZero(off) : Vec3{kNaN, kNaN, kNaN};
+    const Vec3 zero = workZero(pseudo);
     for (const Proximity& p : found.value()) {
       const bool envFirst = p.first == envId.value();
       if (!envFirst && p.second != envId.value()) continue;
@@ -688,7 +689,7 @@ class Simulator {
       is.bodies = {"tool changer", b.name};
       is.roles = {BodyRole::kMachineBody, b.role};
       is.distance = p.distance;
-      is.axes = axes(q_);
+      is.axes = axes(change);
       fillContext(is, &pseudo);
       if (b.role == BodyRole::kStock) is.stockSnapshot = stockLabel();
       is.hasContactPoint = true;
@@ -698,7 +699,7 @@ class Simulator {
       is.movingPointWork = wpInv.toParent(is.movingPointMachine) - zero;
       is.message = where(program, line) + ": " + issueKindName(is.kind) + ": tool changer / " + b.name +
                    (is.kind == IssueKind::kNearMiss ? " within " + fmt(p.distance) + " mm" : "") +
-                   " at M06, table at X" + fmt(q_[0]) + " Y" + fmt(q_[1]) +
+                   " at M06, table at X" + fmt(change[0]) + " Y" + fmt(change[1]) +
                    " (carousel, its slide and the tools hanging in it down to machine Z " + fmt(env.zLow) +
                    "; longest tool T" + std::to_string(maxGaugeTool_) + ", gauge length " + fmt(maxGauge_) + " mm)";
       addIssue(std::move(is));
@@ -736,6 +737,16 @@ class Simulator {
   // see. The same formula holds for every work offset; only the setup WCS places bodies.
   Vec3 partZero(Vec3 offset) const {
     return gaugeInWorkpiece({offset.x, offset.y, offset.z + job_.toolLengthReference.offset()});
+  }
+
+  // Part zero of the motion's work offset (plus shifts) for contact points in work coordinates;
+  // NaN when the offset is not known on every axis (a G10 on an offset the job does not give
+  // leaves the other axes NaN, and posing the machine at NaN is an error).
+  Vec3 workZero(const Motion& m) const {
+    Vec3 off;
+    std::string why;
+    if (!offsetOf(m, off, why) || !allKnown({off.x, off.y, off.z})) return Vec3{kNaN, kNaN, kNaN};
+    return partZero(off);
   }
 
   Frame toolLocal(double gaugeLength) const {
@@ -1320,17 +1331,20 @@ class Simulator {
       assume("Setting 49 (skip same tool change) is OFF: M06 of the tool already in the spindle moves Z to the "
              "tool-change position (" + where(program, line) + ")");
     q_[2] = tc.z;
-    // Setting 49 not known: the move above was swept in case it happens, but Z may as well have
-    // stayed where it was, so it is unknown from here (fail closed).
-    if (sameTool && skipSame == OnOffSetting::kUnset)
-      zMayHaveMoved(program, line, "M06 of the tool already in the spindle with Setting 49 (skip same tool change) "
-                                     "not set in the machine file");
     switch (opt_.toolChangeXY) {
       case ToolChangeXY::kUnknown: q_[0] = q_[1] = kNaN; break;
       case ToolChangeXY::kStay: break;
       case ToolChangeXY::kMoveToToolChangePosition: q_[0] = tc.x; q_[1] = tc.y; break;
     }
-    // Same reason for X/Y: they may have gone to the tool-change position or stayed.
+    // Where the axes stand if the change happens: the carousel is checked there (with Setting 49
+    // unset the change may not happen at all; then the carousel does not move).
+    const Q atChange = q_;
+    // Setting 49 not known: the moves above were swept in case they happen, but Z (and X/Y when
+    // M06 moves them) may as well have stayed where they were, so they are unknown from here
+    // (fail closed).
+    if (sameTool && skipSame == OnOffSetting::kUnset)
+      zMayHaveMoved(program, line, "M06 of the tool already in the spindle with Setting 49 (skip same tool change) "
+                                     "not set in the machine file");
     if (sameTool && skipSame == OnOffSetting::kUnset && opt_.toolChangeXY == ToolChangeXY::kMoveToToolChangePosition)
       q_[0] = q_[1] = kNaN;
     // Stock: cut what the old tool did, refresh the mesh.
@@ -1338,7 +1352,7 @@ class Simulator {
     refreshStockIfChanged("tool change", nextMotion - 1);
     // The carousel slides in, turns and slides out with Z at the tool-change position and X/Y
     // where they now are (machine_sim.h, "Tool changer").
-    checkToolChanger(program, line, nextMotion);
+    checkToolChanger(program, line, nextMotion, atChange);
     setTool(newTool, program, line, nextMotion);
   }
 
@@ -2509,9 +2523,7 @@ class Simulator {
       const auto ps = poses(f.at);
       const Frame& st = ps[static_cast<std::size_t>(w.staticLink)];
       const Frame wpInv = inverse(ps[static_cast<std::size_t>(wp_)]);
-      Vec3 off;
-      std::string why;
-      const Vec3 zero = offsetOf(m, off, why) ? partZero(off) : Vec3{kNaN, kNaN, kNaN};
+      const Vec3 zero = workZero(m);
       is.hasContactPoint = true;
       is.contactMachine = st.toParent(f.pointOther);
       is.contactWork = wpInv.toParent(is.contactMachine) - zero;
