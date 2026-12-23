@@ -18,5 +18,6 @@ cc_test(
         "//engine/conformance:stock_model_conformance",
         "//engine/fixtures",
         "//engine/testing:testing_no_main",
+        "//engine/types",
     ],
 )

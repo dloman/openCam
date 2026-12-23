@@ -29,6 +29,9 @@ tests/hsim/
   hsim_json.*        small JSON reader for manifest.json only (test-only; see "Needs from other
                      packages"). Machine and job files go through the V7 readers.
   fault_set_test.cc  the runner: bazel test //tests/hsim/...
+  large_program.*    generator of 1k-300k-line programs in the Fusion post's style, the size
+                     regression large_program_test.cc and the manual large_program_bench.cc
+                     (docs/hsim/performance.md); jobs/vise_fusion_large.job.json is their job
 
 fixtures/hsim/       (V7, not owned here) the machine file and job files the cases name
 ```

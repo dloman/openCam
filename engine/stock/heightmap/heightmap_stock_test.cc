@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <variant>
+#include <vector>
 
 #include "engine/conformance/stock_model_conformance.h"
 #include "engine/fixtures/fixtures.h"
 #include "engine/stock/heightmap/heightmap_stock.h"
 #include "engine/testing/cam_test.h"
+#include "engine/types/units.h"
 
 using namespace cam;
 using stock::HeightMapStock;
@@ -225,6 +231,108 @@ CAM_TEST(HeightMapStock, SegmentsAboveTheTopChangeNothing) {
   CAM_ASSERT(rapid.ok());
   CAM_EXPECT(rapid.value().issues.empty());
   CAM_EXPECT(top(s, rapid.value().snapshot, {20, 20}) == 0.0);
+}
+
+// remove() skips a cell when lowestHeightBound() reaches the cell's height; that is exact only
+// if lowestHeight() never comes out below the bound. Checked on many seeded random segments and
+// cells for every cutter shape (including cones with a tip angle above 180 degrees, where the
+// profile falls with the radius), with cells over the whole footprint and just outside it.
+CAM_TEST(HeightMapStock, SkipBoundNeverExceedsTheLowestHeight) {
+  std::uint64_t state = 0x9E3779B97F4A7C15ull;
+  auto uniform = [&state](double lo, double hi) {  // xorshift64*, deterministic
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    const double u = static_cast<double>((state * 2685821657736338717ull) >> 11) * (1.0 / 9007199254740992.0);
+    return lo + (hi - lo) * u;
+  };
+  std::vector<Cutter> cutters;
+  auto add = [&cutters](CutterShape shape, double d, double r, double tipD, double angle) {
+    Cutter c;
+    c.shape = shape;
+    c.diameter = d;
+    c.cornerRadius = r;
+    c.tipDiameter = tipD;
+    c.tipAngle = angle;
+    cutters.push_back(c);
+  };
+  add(CutterShape::kFlat, 10, 0, 0, 0);
+  add(CutterShape::kBall, 6.35, 0, 0, 0);
+  add(CutterShape::kBall, 0.5, 0, 0, 0);
+  add(CutterShape::kBull, 12, 2, 0, 0);
+  add(CutterShape::kDrill, 5.1, 0, 0, 118.0 * kPi / 180.0);
+  add(CutterShape::kSpotDrill, 12.7, 0, 0, kPi / 2);
+  add(CutterShape::kChamfer, 10, 0, 2, kPi / 2);
+  add(CutterShape::kChamfer, 10, 0, 0, 200.0 * kPi / 180.0);  // falling profile
+  long long checked = 0, skippable = 0;
+  for (const Cutter& c : cutters) {
+    const double R = 0.5 * c.diameter;
+    for (int n = 0; n < 20000; ++n) {
+      const Vec3 a{uniform(-50, 50), uniform(-50, 50), uniform(-20, 5)};
+      // Long, short, sub-micron and vertical moves.
+      const double len = n % 4 == 0 ? uniform(0, 30) : n % 4 == 1 ? uniform(0, 0.1) : n % 4 == 2 ? uniform(0, 1e-6) : 0.0;
+      const double dir = uniform(0, 2 * kPi);
+      const Vec3 b{a.x + len * std::cos(dir), a.y + len * std::sin(dir), a.z + uniform(-3, 3)};
+      const double t = uniform(-0.2, 1.2);
+      const double ang = uniform(0, 2 * kPi), rad = uniform(0, 1.05 * R);
+      const Vec2 p{a.x + (b.x - a.x) * t + rad * std::cos(ang), a.y + (b.y - a.y) * t + rad * std::sin(ang)};
+      const double low = stock::detail::lowestHeight(a, b, p, c);
+      const double bound = stock::detail::lowestHeightBound(a, b, p, c);
+      ++checked;
+      if (std::isinf(low)) continue;  // not covered: remove() changes nothing either way
+      ++skippable;
+      if (!(low >= bound - 1e-12)) {
+        std::printf("  shape %d: lowest %.17g below bound %.17g\n", static_cast<int>(c.shape), low, bound);
+        CAM_EXPECT(low >= bound - 1e-12);
+        return;
+      }
+    }
+  }
+  std::printf("  %lld cases, %lld covered cells\n", checked, skippable);
+  CAM_EXPECT(skippable > 10000);
+}
+
+// The skip leaves remove() as it was: a dense ball finish over a dome (tiny steps, rows
+// overlapping, the case the skip speeds up) gives the heights of a cell-by-cell reference that
+// applies lowestHeight() to every cell under every segment.
+CAM_TEST(HeightMapStock, SkipKeepsDenseBallFinishHeights) {
+  HeightMapStock s(0.25);
+  const Box3 box{{0, 0, -10}, {20, 12, 0}};
+  auto base = s.createBox(box);
+  CAM_ASSERT(base.ok());
+  ToolAssembly t = ball10();
+  t.cutter.diameter = 6.35;
+  Toolpath tp;
+  auto dome = [](double x, double y) { return -6.0 + 3.0 * (1 - (x - 10) * (x - 10) / 100) * (1 - (y - 6) * (y - 6) / 36); };
+  tp.start = {0, 0, dome(0, 0)};
+  bool forward = true;
+  for (double y = 0; y <= 12 + 1e-9; y += 0.6) {
+    for (int k = 0; k <= 400; ++k) {
+      const double x = forward ? 0.05 * k : 20 - 0.05 * k;
+      tp.moves.push_back(LinearMove{{x, y, dome(x, y)}, 1000.0, MoveType::kCutting});
+    }
+    forward = !forward;
+  }
+  auto cut = s.remove(base.value(), tp, t);
+  CAM_ASSERT(cut.ok());
+  auto view = s.snapshotGrid(cut.value().snapshot);
+  CAM_ASSERT(view.ok());
+  HeightMapStock::Grid ref = *view.value();
+  std::fill(ref.h.begin(), ref.h.end(), box.max.z);
+  Vec3 at = tp.start;
+  for (const auto& m : tp.moves) {
+    const Vec3 to = std::get<LinearMove>(m).to;
+    for (int j = 0; j < ref.ny; ++j)
+      for (int i = 0; i < ref.nx; ++i) {
+        if (ref.empty(i, j)) continue;
+        const double low = stock::detail::lowestHeight(at, to, ref.center(i, j), t.cutter);
+        if (low < ref.at(i, j) - 1e-9) ref.at(i, j) = std::max(ref.bottom, low);
+      }
+    at = to;
+  }
+  long long differ = 0;
+  for (std::size_t k = 0; k < ref.h.size(); ++k) differ += ref.h[k] != view.value()->h[k];
+  CAM_EXPECT(differ == 0);
 }
 
 int main(int argc, char** argv) {

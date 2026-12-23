@@ -66,3 +66,43 @@ cc_test(
         "//engine/testing",
     ],
 )
+
+# Generated large programs in the style of the shop's Fusion 360 Haas post (docs/hsim/performance.md).
+cc_library(
+    name = "large_program",
+    testonly = True,
+    srcs = ["large_program.cc"],
+    hdrs = ["large_program.h"],
+)
+
+# A 10k-line generated program verifies through hsim_run; a short-flute program keeps its shank
+# contacts (correctness only, no time bound).
+cc_test(
+    name = "large_program_test",
+    # About a minute (fastbuild, macOS arm64).
+    size = "medium",
+    timeout = "long",
+    srcs = ["large_program_test.cc"],
+    data = [
+        ":assets",
+        "//fixtures/hsim:fusion",
+    ],
+    deps = [
+        ":large_program",
+        "//app/core_api/web:hsim_api",
+        "//engine/testing",
+    ],
+)
+
+# Manual measurement through hsim_run (the web app's call): bazel run -c opt
+# //tests/hsim:large_program_bench -- --preset 100k
+cc_binary(
+    name = "large_program_bench",
+    testonly = True,
+    srcs = ["large_program_bench.cc"],
+    tags = ["manual"],
+    deps = [
+        ":large_program",
+        "//app/core_api/web:hsim_api",
+    ],
+)
