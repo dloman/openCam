@@ -18,7 +18,9 @@
 //
 // Setup editor (setup_editor_view.js): placeholders of the loaded files as a form; edited files are
 // checked by the engine's readers in a worker of their own (so a long check does not hold them up,
-// and Cancel does not lose them) and downloaded or used for the next run.
+// and Cancel does not lose them) and downloaded or used for the next run. Offset pages
+// (offset_page_view.js): the control's TOOL OFFSET and WORK ZERO OFFSET pages as tables that write
+// the job file's offsets.
 import {
   createMachinePaths,
   createTimeline,
@@ -34,6 +36,7 @@ import { createProgramView } from "./program_view.js";
 import { largeProgram } from "./load_test.js";
 import { loadRenderer } from "./renderer.js";
 import { applyRetime, arrayOf, decodeResult, failureResult, headerProblem, meshOf, severityOf } from "./result_model.js";
+import { createOffsetPageView } from "./offset_page_view.js";
 import { createSetupEditorView } from "./setup_editor_view.js";
 import { defaultSystem, durationText, feedText, jobUnitsOf, lengthText, pointText, unitSystem } from "./units.js";
 
@@ -1065,10 +1068,28 @@ const setupEditor = createSetupEditorView({
   },
 });
 $("editor-open").addEventListener("click", () => setupEditor.open());
+
+// Offset pages (offset_page_view.js): the TOOL OFFSET and WORK ZERO OFFSET pages as a table that
+// writes the job file's offsets.
+const offsetPages = createOffsetPageView({
+  dialog: $("offsets"),
+  getFiles: () => ({ machine: state.machine, job: state.job }),
+  validate: validateSetup,
+  onUse: ({ machine, job }) => {
+    setMachine(machine, false);
+    setJob(job, false);
+    run();
+  },
+});
+$("offsets-open").addEventListener("click", () => offsetPages.open());
+$("editor-offsets").addEventListener("click", () => {
+  $("editor").close();
+  offsetPages.open();
+});
 $("checklist-open").addEventListener("click", () => setupEditor.printChecklist());
 
 document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || $("about").open || $("editor").open) return;
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || $("about").open || $("editor").open || $("offsets").open) return;
   if (e.key === " ") { e.preventDefault(); playback.toggle(); }
   else if (e.key === "ArrowRight") playback.stepForward();
   else if (e.key === "ArrowLeft") playback.stepBack();

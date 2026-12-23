@@ -31,7 +31,7 @@ async function main() {
   const { default: createHsimEngine } = await importAsModule("tools/wasm/hsim_engine.js");
   const mod = await createHsimEngine({ wasmBinary: fs.readFileSync("tools/wasm/hsim_engine.wasm") });
   // Sibling imports: copy every module first, then import.
-  for (const f of ["result_model.js", "path_model.js", "machine_model.js", "playback.js", "hsim_call.js", "units.js", "setup_editor.js"]) {
+  for (const f of ["result_model.js", "path_model.js", "machine_model.js", "playback.js", "hsim_call.js", "units.js", "setup_editor.js", "offset_page.js"]) {
     fs.copyFileSync(path.join("app/web", f), path.join(modDir, f));
   }
   const imp = (f) => import(pathToFileURL(path.join(modDir, f)).href);
@@ -46,6 +46,7 @@ async function main() {
   // blob copied out of the wasm heap).
   const { callHsimRun, callHsimRetime, callHsimValidate } = await imp("hsim_call.js");
   const se = await imp("setup_editor.js");
+  const op = await imp("offset_page.js");
 
   const testMachine = read("fixtures/hsim/machines/test_vmc.machine.json");
   const shopMachine = read("fixtures/hsim/machines/shop_haas_vmc.machine.json");
@@ -776,6 +777,218 @@ async function main() {
     assert.ok(!doc.placeholders.some((p) => p.field === "controller_profile.block_delete"));
     const v = callHsimValidate(mod, built.text, viseJob);
     assert.deepEqual(v.machine, { ok: true });
+  });
+
+  // ---- Offset pages (app/web/offset_page.js): TOOL OFFSET and WORK ZERO OFFSET entry ----
+
+  const shopVacuumJob = read("fixtures/hsim/jobs/shop_vacuum_template.job.json");
+  const shopPage = () => op.createOffsetPage(shopJob, shopMachine);
+  const fillRow = (page, n, hg, hw, dg, dw) => {
+    if (hg !== undefined) op.setCell(page, `length_offsets.${n}.geometry`, hg);
+    if (hw !== undefined) op.setCell(page, `length_offsets.${n}.wear`, hw);
+    if (dg !== undefined) op.setCell(page, `diameter_offsets.${n}.geometry`, dg);
+    if (dw !== undefined) op.setCell(page, `diameter_offsets.${n}.wear`, dw);
+  };
+  const rowMessages = (page, n) => op.offsetChecks(page).rows[n].messages;
+
+  test("offset pages: one row per pocket, placeholders start blank, unchanged files round-trip byte for byte", () => {
+    const page = shopPage();
+    assert.equal(page.error, "");
+    assert.equal(page.units, "inch");
+    assert.equal(page.digits, 4);
+    assert.equal(page.capacity, 20);
+    assert.deepEqual(page.rows.map((r) => r.num), Array.from({ length: 20 }, (_, i) => i + 1));
+    // H1..H4, D2, D3, G54 and G52 are placeholders: blank, the file's guess as a hint.
+    const h2 = page.rows[1].groups.length_offsets;
+    assert.ok(h2.placeholder);
+    assert.deepEqual(h2.cells.map((c) => [c.text, c.hint]), [["", "-2.0000"], ["", "0.0000"]]);
+    assert.equal(op.cellText(page, "work_offsets.G54[0]"), "");
+    assert.equal(page.work[0].group.cells[0].hint, "-15.0000");
+    assert.equal(op.cellText(page, "g52_at_start[0]"), "");
+    assert.equal(op.cellText(page, "length_offsets.5.geometry"), "");
+    for (const [job, machine] of [[shopJob, shopMachine], [shopVacuumJob, shopMachine], [viseJob, testMachine]]) {
+      const b = op.buildJob(op.createOffsetPage(job, machine));
+      assert.deepEqual(b.errors, []);
+      assert.deepEqual(b.removed, []);
+      assert.equal(b.text, job);
+    }
+    // A non-placeholder file shows its values as the control would (mm: 3 decimals).
+    const vise = op.createOffsetPage(viseJob, testMachine);
+    assert.equal(op.cellText(vise, "length_offsets.11.geometry"), "75.000");
+    assert.equal(op.cellText(vise, "work_offsets.G54[2]"), "-400.000");
+    assert.equal(op.cellText(vise, "g52_at_start[1]"), "0.000");
+    // A written file loads back and writes unchanged.
+    fillRow(page, 2, "-2.0312", "-.0011", "0.5", "0");
+    const once = op.buildJob(page).text;
+    assert.equal(op.buildJob(op.createOffsetPage(once, shopMachine)).text, once);
+  });
+
+  test("offset pages: a blank cell is not zero; 0 is allowed; blank rows are left out", () => {
+    const page = shopPage();
+    fillRow(page, 5, "0", "0");            // an empty pocket typed as the control shows it
+    fillRow(page, 7, "1.2500", "", "", "");   // wear left blank
+    let b = op.buildJob(page);
+    assert.equal(b.text, null);
+    assert.deepEqual(b.errors.map((e) => e.cell), ["length_offsets.7.wear"]);
+    assert.match(b.errors[0].message, /blank cell is not zero/);
+    fillRow(page, 7, "", "");
+    b = op.buildJob(page);
+    assert.deepEqual(b.errors, []);
+    const d = JSON.parse(b.text);
+    assert.deepEqual(d.length_offsets["5"], { geometry: 0, wear: 0 });
+    assert.ok(!("7" in d.length_offsets));
+    assert.ok(!("6" in d.length_offsets));
+    assert.ok(!("5" in d.diameter_offsets));
+    // Placeholder rows left blank keep the file's value (and placeholder).
+    assert.deepEqual(d.length_offsets["3"], { geometry: -1.5, wear: 0 });
+    assert.equal(d.g52_at_start, "unset");
+    // A row that is not a placeholder and is cleared leaves the file.
+    const vise = op.createOffsetPage(viseJob, testMachine);
+    fillRow(vise, 11, "", "", "", "");
+    const vd = JSON.parse(op.buildJob(vise).text);
+    assert.ok(!("11" in vd.length_offsets) && !("11" in vd.diameter_offsets));
+    // Partial work offsets and G52 are errors too.
+    op.setCell(page, "work_offsets.G55[0]", "1.0");
+    op.setCell(page, "g52_at_start[2]", "0");
+    b = op.buildJob(page);
+    assert.deepEqual(b.errors.map((e) => e.cell), ["work_offsets.G55[1]", "g52_at_start[0]"]);
+  });
+
+  test("offset pages: cells that do not parse are errors on the cell; control forms parse", () => {
+    const page = shopPage();
+    fillRow(page, 2, "abc", "-.5", "1.23456", "1e3");
+    fillRow(page, 3, "-15.", "+0.0010");
+    const b = op.buildJob(page);
+    assert.equal(b.text, null);
+    assert.deepEqual(b.errors.map((e) => e.cell), ["length_offsets.2.geometry", "diameter_offsets.2.geometry", "diameter_offsets.2.wear"]);
+    assert.match(op.cellProblem(page, "diameter_offsets.2.geometry"), /more than 4 decimals/);
+    assert.equal(op.cellProblem(page, "length_offsets.2.wear"), "");
+    assert.equal(op.cellProblem(page, "length_offsets.9.wear"), "");   // blank: not an error by itself
+    fillRow(page, 2, "-2.0312", "-.5", "0.5", "0");
+    const d = JSON.parse(op.buildJob(page).text);
+    assert.deepEqual(d.length_offsets["2"], { geometry: -2.0312, wear: -0.5 });
+    assert.deepEqual(d.length_offsets["3"], { geometry: -15, wear: 0.001 });
+    // mm jobs: 3 decimals.
+    const vise = op.createOffsetPage(viseJob, testMachine);
+    op.setCell(vise, "length_offsets.1.wear", "0.0101");
+    assert.match(op.cellProblem(vise, "length_offsets.1.wear"), /more than 3 decimals/);
+  });
+
+  test("offset pages: a filled row removes only its placeholders; inch stays inch; the engine reads it", () => {
+    const page = shopPage();
+    fillRow(page, 1, "0", "0");
+    fillRow(page, 2, "-2.0312", "-0.0011", "0.5000", "0");
+    fillRow(page, 7, "1.5", "0");   // a tool from another job in the carousel: no placeholder
+    ["-14.1234", "-8.5", "-11.9876"].forEach((v, k) => op.setCell(page, `work_offsets.G54[${k}]`, v));
+    ["0", "0.", "-.0000"].forEach((v, k) => op.setCell(page, `g52_at_start[${k}]`, v));
+    const b = op.buildJob(page);
+    assert.deepEqual(b.errors, []);
+    assert.deepEqual(b.removed, ["g52_at_start", "work_offsets.G54", "length_offsets.1", "length_offsets.2", "diameter_offsets.2"]);
+    const d = JSON.parse(b.text);
+    const before = JSON.parse(shopJob);
+    assert.deepEqual(d.placeholders.map((p) => p.field), before.placeholders.map((p) => p.field).filter((f) => !b.removed.includes(f)));
+    assert.equal(d.units, "inch");
+    assert.deepEqual(Object.keys(d), Object.keys(before));
+    assert.deepEqual(Object.keys(d.length_offsets), ["1", "2", "3", "4", "7"]);
+    assert.deepEqual(d.length_offsets["2"], { geometry: -2.0312, wear: -0.0011 });
+    assert.deepEqual(d.work_offsets, { G54: [-14.1234, -8.5, -11.9876] });
+    assert.deepEqual(d.g52_at_start, [0, 0, 0]);
+    assert.deepEqual(d.diameter_offsets["3"], before.diameter_offsets["3"]);   // D3 left blank: kept
+    const v = callHsimValidate(mod, shopMachine, b.text);
+    assert.deepEqual(v.job, { ok: true });
+    assert.ok(Math.abs(v.setup.lengthRegisters["2"].geometry - -2.0312 * 25.4) < 1e-9);
+    assert.ok(Math.abs(v.setup.lengthRegisters["7"].geometry - 1.5 * 25.4) < 1e-9);
+    for (const f of b.removed) assert.ok(!v.setup.jobPlaceholders.some((p) => p.field === f), f);
+    assert.ok(v.setup.jobPlaceholders.some((p) => p.field === "length_offsets.3"));
+    // A finer placeholder inside a row leaves with the row; a coarser one stays.
+    const doc = JSON.parse(shopJob);
+    doc.placeholders.push({ field: "length_offsets.9.wear", note: "test" });
+    doc.length_offsets["9"] = { geometry: 1, wear: 0 };
+    doc.placeholders.push({ field: "work_offsets", note: "test: whole page" });
+    const p2 = op.createOffsetPage(JSON.stringify(doc), shopMachine);
+    assert.equal(op.cellText(p2, "length_offsets.9.geometry"), "");
+    fillRow(p2, 9, "1.0", "0");
+    ["1", "2", "3"].forEach((x, k) => op.setCell(p2, `work_offsets.G54[${k}]`, x));
+    const b2 = op.buildJob(p2);
+    assert.deepEqual(b2.removed, ["work_offsets.G54", "length_offsets.9.wear"]);
+    assert.ok(JSON.parse(b2.text).placeholders.some((p) => p.field === "work_offsets"));
+  });
+
+  test("offset pages: all 20 rows by paste, numeric register order, deterministic output", () => {
+    const lines = [];
+    for (let n = 1; n <= 20; ++n) lines.push([n, n === 1 ? "0" : (-3 + n / 10).toFixed(4), "0", (n / 16).toFixed(4), "-.0010"].join("\t"));
+    lines.push("G54  -14.1234 -8.5 -11.9876", "G52,0,0,0");
+    const typed = shopPage();
+    const r = op.pasteRows(typed, lines.reverse().join("\r\n"));
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.rows.length, 22);
+    const b = op.buildJob(typed);
+    assert.deepEqual(b.errors, []);
+    const d = JSON.parse(b.text);
+    const order = Array.from({ length: 20 }, (_, i) => String(i + 1));
+    assert.deepEqual(Object.keys(d.length_offsets), order);
+    assert.deepEqual(Object.keys(d.diameter_offsets), order);
+    assert.ok(b.text.indexOf('"2": {') < b.text.indexOf('"10": {'));
+    assert.equal(d.length_offsets["12"].geometry, -1.8);
+    assert.ok(!d.placeholders.some((p) => /^(length|diameter)_offsets\.|^work_offsets\.G54$|^g52_at_start$/.test(p.field)));
+    // Same values typed cell by cell in another order: the same bytes.
+    const other = shopPage();
+    const ids = op.cellOrder(other).slice().reverse();
+    for (const id of ids) {
+      const t = op.cellText(typed, id);
+      if (t !== "") op.setCell(other, id, t);
+    }
+    assert.equal(op.buildJob(other).text, b.text);
+    assert.equal(op.buildJob(shopPage()).text, op.buildJob(shopPage()).text);
+    const v = callHsimValidate(mod, shopMachine, b.text);
+    assert.deepEqual(v.job, { ok: true });
+    assert.equal(Object.keys(v.setup.lengthRegisters).length, 20);
+    // Paste errors name the line; a block pasted into a cell fills right and down from it.
+    const p = shopPage();
+    const bad = op.pasteRows(p, "21 1 0\nT5 1 0\nG55 1 2");
+    assert.deepEqual(bad.errors.map((e) => e.line), [1, 2, 3]);
+    const g = op.pasteAt(p, "length_offsets.5.wear", "0.0010\t0.25\n0\t0.375");
+    assert.ok(g.handled);
+    assert.equal(op.cellText(p, "length_offsets.5.wear"), "0.0010");
+    assert.equal(op.cellText(p, "diameter_offsets.5.geometry"), "0.25");
+    assert.equal(op.cellText(p, "diameter_offsets.6.geometry"), "0.375");
+    assert.equal(op.pasteAt(p, "length_offsets.5.wear", "0.5").handled, false);
+  });
+
+  test("offset pages: row checks (reference tool H, job tool without H, L vs gauge length, carousel tools)", () => {
+    const page = shopPage();
+    fillRow(page, 1, "0.0100", "0");
+    assert.ok(rowMessages(page, 1).some((m) => m.level === "warn" && /reference tool T1: H should read 0/.test(m.text)));
+    fillRow(page, 1, "0", "-0.0000");
+    assert.ok(rowMessages(page, 1).some((m) => m.level === "ok"));
+    fillRow(page, 1, "", "");   // a placeholder left blank: the guess is used, never "ok"
+    assert.ok(rowMessages(page, 1).some((m) => m.level === "warn" && /placeholder/.test(m.text)));
+    assert.ok(!rowMessages(page, 1).some((m) => m.level === "ok"));
+    // L = H + Haimer length; T2's gauge length is 4.0 in, the Haimer 6.0 in, tolerance 0.002 in.
+    fillRow(page, 2, "-2.0312", "0");
+    const c2 = op.offsetChecks(page).rows[2];
+    assert.ok(Math.abs(c2.length - 3.9688) < 1e-12);
+    assert.ok(c2.messages.some((m) => m.level === "warn" && /T2: L 3\.9688 in vs gauge length 4\.0000 in, -0\.0312/.test(m.text)));
+    fillRow(page, 2, "-2.0010", "0.0000");
+    assert.ok(rowMessages(page, 2).some((m) => m.level === "ok" && /T2/.test(m.text)));
+    // The same difference as the engine's setup panel (mm there).
+    fillRow(page, 2, "-2.0312", "0");
+    const v = callHsimValidate(mod, shopMachine, op.buildJob(page).text);
+    const t2 = v.setup.toolTable.find((t) => t.number === 2);
+    assert.ok(Math.abs(t2.lengthDifference / 25.4 - (op.offsetChecks(page).rows[2].length - 4.0)) < 1e-9);
+    assert.equal(t2.lengthMismatch, true);
+    // A job tool whose H register is blank.
+    const doc = JSON.parse(shopJob);
+    delete doc.length_offsets["3"];
+    doc.placeholders = doc.placeholders.filter((p) => p.field !== "length_offsets.3");
+    const p2 = op.createOffsetPage(JSON.stringify(doc), shopMachine);
+    assert.ok(rowMessages(p2, 3).some((m) => m.level === "warn" && /T3 uses H3, which is blank/.test(m.text)));
+    // A non-zero H no job tool uses: a tool left in the carousel.
+    fillRow(page, 12, "1.5", "0");
+    assert.ok(rowMessages(page, 12).some((m) => /carousel/.test(m.text) && /L 7\.5000 in/.test(m.text)));
+    fillRow(page, 13, "0", "0");
+    assert.deepEqual(rowMessages(page, 13), []);
+    assert.ok(op.offsetChecks(page).notes.some((n) => /reference tool length/.test(n)));
   });
 
   let failed = 0;

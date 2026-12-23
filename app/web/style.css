@@ -167,3 +167,28 @@ dialog.editor > p.muted { margin: 6px 12px; }
   .ck-unit { width: 6ch; }
   .ck-now { font-size: 8pt; color: #555; }
 }
+
+/* Offset pages (offset_page_view.js): the control's TOOL OFFSET and WORK ZERO OFFSET pages. */
+.offsets-paste { margin: 0 12px 6px; font-size: 13px; }
+.offsets-paste textarea { width: 100%; box-sizing: border-box; background: #111316; color: var(--text); border: 1px solid #3a404a; font: 13px ui-monospace, monospace; }
+.offsets-body { flex: 1; overflow: auto; padding: 0 12px 12px; }
+.ofs-pages { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+.ofs-page { background: #05070a; border: 1px solid #2c3a4a; border-radius: 4px; padding: 6px 10px; }
+.ofs-page h3 { margin: 2px 0 6px; font: 600 14px ui-monospace, monospace; letter-spacing: .08em; color: #7fd0ff; }
+.ofs-table { border-collapse: collapse; font: 13px ui-monospace, monospace; }
+.ofs-table th { font-weight: 600; font-size: 11px; color: #7fd0ff; padding: 2px 4px; text-align: right; vertical-align: bottom; }
+.ofs-table th.ofs-notes-head { text-align: left; }
+.ofs-table td { padding: 1px 3px; vertical-align: top; }
+.ofs-table tr.ofs-extra td.ofs-num { color: var(--warn); }
+.ofs-num { color: #7fd0ff; text-align: right; padding-right: 8px; }
+.ofs-cell { width: 10ch; text-align: right; background: #000; color: #e8f6ff; border: 1px solid #263240; border-radius: 2px; padding: 1px 4px; font: 13px ui-monospace, monospace; }
+.ofs-cell::placeholder { color: #55606c; font-style: italic; }
+.ofs-cell.edited { border-color: var(--warn); }
+.ofs-cell.bad { border-color: var(--error); background: #2a0f0f; }
+.ofs-cell.focus-bad { outline: 2px solid var(--error); }
+.ofs-len { color: var(--muted); text-align: right; min-width: 8ch; }
+.ofs-notes { min-width: 24ch; max-width: 46ch; font-family: system-ui, sans-serif; font-size: 12px; }
+.ofs-msg.warn { color: var(--warn); }
+.ofs-msg.info { color: var(--muted); }
+.ofs-msg.ok { color: #6fd39b; }
+#offsets-notes { margin: 4px 0; font-size: 12px; }
