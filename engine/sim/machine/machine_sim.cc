@@ -1160,9 +1160,11 @@ class Simulator {
         std::size_t index;
       };
       std::vector<Item> items;
-      for (int l = gap->from + 1; l < gap->to; ++l)
-        if (const BlockWords* b = lines_.at(gap->program, l); b && (b->hasG(43) || b->hasG(49)))
-          items.push_back({l, 0, 0});
+      for (int l = gap->from + 1; l < gap->to; ++l) {
+        const BlockWords* b = lines_.at(gap->program, l);
+        if (b && b->get('S')) sWord_ = SWord::kSeen;
+        if (b && (b->hasG(43) || b->hasG(49))) items.push_back({l, 0, 0});
+      }
       for (std::size_t i = 0; i < evs.size(); ++i) items.push_back({evs[i]->line, 1, i});
       std::stable_sort(items.begin(), items.end(), [](const Item& x, const Item& y) {
         return x.line != y.line ? x.line < y.line : x.order < y.order;
@@ -1174,7 +1176,9 @@ class Simulator {
     } else {
       // The flow between the two motions goes through M97/M98/M99: the blocks in between are
       // not read here. A change of the tool length state is then seen on the next motion only;
-      // if a tool change happened in the same stretch, their order is not known.
+      // if a tool change happened in the same stretch, their order is not known. An S word may
+      // have run there too.
+      if (sWord_ == SWord::kNone) sWord_ = SWord::kMaybe;
       const bool changed = cur && (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_);
       const BlockWords* own = cur ? lines_.at(cur->program, cur->line) : nullptr;
       const bool explained = changed && own && (own->hasG(43) || own->hasG(49)) && ownBlockPlacesZ(*cur, *own);
@@ -1873,6 +1877,7 @@ class Simulator {
     // Axis words of the motion's own block (an axis the block does not name does not move).
     const BlockWords* b = lines_.at(m.program, m.line);
     if (!b) return fail("the block of this motion cannot be read back from the program text");
+    if (b->get('S') || m.spindleRpm > 0) sWord_ = SWord::kSeen;
     const bool cmd[3] = {b->get('X').has_value(), b->get('Y').has_value(), b->get('Z').has_value()};
     const bool incremental = m.incremental;
     if (tool_ == 0) {
@@ -2029,6 +2034,30 @@ class Simulator {
         fillContext(is, &m);
         is.message = where(m.program, m.line) + ": feed move with the spindle stopped";
         addIssue(std::move(is));
+      } else if (!(m.spindleRpm > 0)) {
+        // M03/M04 with speed 0: after an S0 the spindle does not turn (error); with no S word
+        // since program start the speed is whatever the last program left (cannot verify).
+        if (sWord_ == SWord::kSeen) {
+          Issue is;
+          is.kind = IssueKind::kSpindleOffFeed;
+          is.severity = Severity::kError;
+          is.program = m.program;
+          is.line = m.line;
+          is.motionIndex = mi;
+          is.axes = axes(q_);
+          fillContext(is, &m);
+          is.message = where(m.program, m.line) + ": feed move with spindle speed S" + fmt(m.spindleRpm) +
+                       ": the spindle does not turn";
+          addIssue(std::move(is));
+        } else {
+          cannot(m.program, m.line, mi,
+                 sWord_ == SWord::kNone
+                     ? "feed move with the spindle started but no S word since program start: the speed is whatever "
+                       "the last program left"
+                     : "feed move with spindle speed 0 or unknown: no S word was seen before this point, and the "
+                       "blocks run through M97/M98/M99 calls are not followed for S",
+                 &m);
+        }
       }
     }
 
@@ -2656,6 +2685,11 @@ class Simulator {
   std::string lastWcs_ = "G54", curWcs_ = "G54";
   Vec3 lastShift_;
   bool g28ViaDone_ = false;
+  // Whether an S word has run since program start (Motion::spindleRpm is 0 both after S0 and
+  // before any S): kNone none (followed in plain file order), kSeen at least one, kMaybe the
+  // flow went through M97/M98/M99 before any S was seen (an S may have run there).
+  enum class SWord { kNone, kSeen, kMaybe };
+  SWord sWord_ = SWord::kNone;
   // The current motion's own block changed G43/G49 and places Z with it: the tool length state
   // before the block (for consistent() on Z).
   bool ownBlockLengthChange_ = false, prevLengthComp_ = false, prevHKnown_ = true;

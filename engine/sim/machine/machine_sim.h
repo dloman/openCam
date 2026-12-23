@@ -141,6 +141,8 @@
 //   axis past travel ............................. kAxisOverTravel (axis, value, limit)
 //   joint feed above max_feed .................... kFeedOverLimit (warning)
 //   feed move with the spindle off ............... kSpindleOffFeed
+//   feed move with M03/M04 at S0 ................. kSpindleOffFeed (an S word ran, speed <= 0)
+//   feed move with M03/M04 and no S since start .. kCannotVerify (the last program's S)
 // Each issue carries program, line, motion index, body names, axis positions at the contact,
 // the work offset and the H register and value in use, and the stock snapshot.
 //

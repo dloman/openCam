@@ -930,3 +930,26 @@ CAM_TEST(HsimApiBlockDelete, ProgramWithoutSlashLinesRunsOnce) {
   CAM_EXPECT(has(issueWith(bad, "\"kind\":\"rapid_into_stock\""), "\"blockDelete\":\"both\""));
   CAM_EXPECT(!has(bad, "Block delete either way"));
 }
+
+// ---- review findings (review-fixes-v4) ----
+
+// Finding C: M03 with speed 0 cuts. S0: the spindle does not turn (error, spindle_off_feed);
+// M03 with no S word at all: the speed is whatever the last program left (cannot verify).
+CAM_TEST(Adversarial, SpindleSpeedZeroCuts) {
+  std::string prog = edit(file("fixtures/gcode/haas_simple_contour.nc"), "S9549 M03", "S0 M03");
+  const std::string out = run(prog);
+  CAM_EXPECT(!has(out, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "feed move with spindle speed S0: the spindle does not turn"));
+  CAM_EXPECT(has(out, "\"kind\":\"spindle_off_feed\""));
+  // No S and no M03: the spindle is off (unchanged behaviour).
+  const std::string out2 = run(edit(file("fixtures/gcode/haas_simple_contour.nc"), "S9549 M03", ""));
+  CAM_EXPECT(!has(out2, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out2, "feed move with the spindle stopped"));
+}
+
+CAM_TEST(Adversarial, SpindleM03WithoutAnyS) {
+  const std::string out = run(edit(file("fixtures/gcode/haas_simple_contour.nc"), "S9549 M03", "M03"));
+  CAM_EXPECT(!has(out, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "no S word since program start"));
+  CAM_EXPECT(!has(out, "\"kind\":\"spindle_off_feed\""));
+}
