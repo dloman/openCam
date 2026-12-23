@@ -101,7 +101,7 @@ inline const std::vector<std::string> kKnownCardParts = {
 // Issue kinds the pipeline can report (see runToday).
 inline const std::vector<std::string> kTodayKinds = {
     "program_error", "cannot_verify", "subprogram_not_found", "arc_plane_words", "units_mismatch",
-    "comp_interference",
+    "comp_interference", "interpreter_warning",
     // V7 pre-run kinds (engine/sim/setup issueKindName).
     "machine_invalid", "machine_mismatch", "placeholder_data", "unsupported_profile", "unknown_tool",
     "tool_number_out_of_range", "flute_length_missing", "tool_geometry_missing", "missing_length_offset",

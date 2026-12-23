@@ -355,6 +355,36 @@ std::vector<Finding> machineFindings(const sim::machine::MachineSimResult& resul
 namespace {
 
 // One switch position (the setup's profile.blockDelete; never "either").
+// "<program> line N: ..." or "line N: ..." -> (program, N); line 0 when the message has no
+// location. The same reading as app/core_api/web/hsim_api.cc locate().
+std::pair<std::string, int> warningAt(const std::string& message) {
+  std::string_view s(message);
+  std::string program;
+  if (s.rfind("line ", 0) != 0) {
+    const std::size_t sp = s.find(' ');
+    if (sp == std::string_view::npos || sp == 0 || s.substr(sp + 1).rfind("line ", 0) != 0) return {"", 0};
+    program = std::string(s.substr(0, sp));
+    s.remove_prefix(sp + 1);
+  }
+  s.remove_prefix(5);  // "line "
+  int line = 0;
+  auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), line);
+  if (ec != std::errc() || p == s.data() + s.size() || *p != ':') return {"", 0};
+  return {program, line};
+}
+
+// An interpreter warning that is only the text of an InterpEvent kNote (information): matched
+// on program, line and text, exactly as hsim_api.cc does. Every other warning blocks
+// "verified" in the web app (interpreter_warning), so it blocks here too.
+bool isInterpreterNote(const sim::InterpResult& ir, const std::string& w) {
+  const auto [program, line] = warningAt(w);
+  return std::any_of(ir.events.begin(), ir.events.end(), [&](const sim::InterpEvent& e) {
+    return e.kind == sim::EventKind::kNote && !e.text.empty() && e.program == program && e.line == line &&
+           line > 0 && w.size() >= e.text.size() + 2 &&
+           w.compare(w.size() - e.text.size() - 2, std::string::npos, ": " + e.text) == 0;
+  });
+}
+
 std::vector<Finding> runOnePosition(std::string_view program, const su::Setup& setup) {
   namespace sm = ::cam::sim::machine;
   std::vector<Finding> out;
@@ -390,6 +420,9 @@ std::vector<Finding> runOnePosition(std::string_view program, const su::Setup& s
     out.push_back({interpRefusalKind(failure.kind, msg), lineOf(msg), msg});
     return finish();
   }
+  // Interpreter warnings (e.g. no M30/M2) block "verified" in the web app: keep them here.
+  for (const std::string& w : interp.value().warnings)
+    if (!isInterpreterNote(interp.value(), w)) out.push_back({"interpreter_warning", warningAt(w).second, w});
 
   // 3. V4 machine simulation with the FCL CollisionWorld and default SimOptions (web app step 5).
   sm::MachineSimInput in;
