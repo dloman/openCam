@@ -159,7 +159,21 @@ class StockTracker {
     meshThrough_ = committedThrough_;
     ++meshIndex_;
     meshBound_ = HeightBound(g.value());
-    return heightGridMesh(g.value());
+    auto mesh = heightGridMesh(g.value());
+    exported_ = mesh.ok();
+    exportedSnapshot_ = current_;
+    return mesh;
+  }
+  // True when the last exportMesh() gave a mesh and the height map has not changed since (the
+  // same snapshot: remove() and removeNow() always make a new one). exportMesh() would then
+  // return the same mesh, bit for bit: heightGridMesh() is a function of the grid alone.
+  bool unchangedSinceExport() const { return exported_ && exportedSnapshot_.value == current_.value; }
+  // What exportMesh() does besides making the mesh, for a refresh with unchangedSinceExport():
+  // the next mesh index, the committed motion, and the volume (that of the same grid).
+  double reexport() {
+    meshThrough_ = committedThrough_;
+    ++meshIndex_;
+    return meshVolume_;
   }
   double meshVolume() const { return meshVolume_; }
   // Volume of the uncut stock, which is the stock body the worlds start with; its heights are
@@ -206,6 +220,8 @@ class StockTracker {
   int meshIndex_ = 0;
   double meshVolume_ = 0.0;
   HeightBound meshBound_;       // heights of the stock geometry in the collision worlds
+  bool exported_ = false;       // the last exportMesh() returned a mesh ...
+  SnapshotId exportedSnapshot_; // ... of this snapshot
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -1624,6 +1640,17 @@ class Simulator {
   // Re-export the stock mesh into every world that holds it.
   bool refreshStock(const std::string& reason, long long throughMotion) {
     if (stockBroken_) return false;
+    // Nothing cut since the export that gave stockGeometry_ (e.g. ownCut's first piece right
+    // after confirmStock): a new export would be the same mesh, bit for bit, with the same
+    // volume and height bound. Record the refresh exactly as below (snapshot list, mesh index,
+    // committed motion) and keep the geometry: worlds that hold it keep it, worlds still pending
+    // upload it when queried. The collision queries see the same geometry as with a fresh export
+    // and upload, so no result changes; only the rebuild of the collision world's copy is saved.
+    if (stockGeometry_ && !stockGone_ && stock_->unchangedSinceExport()) {
+      const double volume = stock_->reexport();
+      res_.stockSnapshots.push_back({stock_->meshIndex(), throughMotion, reason, volume});
+      return true;
+    }
     double volume = 0.0;
     auto mesh = stock_->exportMesh(volume);
     res_.stockSnapshots.push_back({stock_->meshIndex(), throughMotion, reason, volume});
