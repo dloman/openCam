@@ -254,7 +254,7 @@ void parallelFinish(Writer& w, const LargeProgramOptions& o) {
   startOperation(w, kT7, 10000, "PARALLEL", false, kT3.number, xa, ya);
   w.move(0, std::nullopt, std::nullopt, kRetract);
   w.move(1, std::nullopt, std::nullopt, dome(xa, ya), 30.0);
-  const double feed = 100.0;
+  const double feed = o.finishFeed;
   const int n = static_cast<int>((xb - xa) / o.finishStep + 0.5);
   const int rows = static_cast<int>((yb - ya) / o.finishStepover + 1e-9);
   bool forward = true;

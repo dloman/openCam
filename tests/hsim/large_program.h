@@ -39,6 +39,7 @@ struct LargeProgramOptions {
   // 3D parallel finish: distance between points along a row (in) and between rows (in).
   double finishStep = 0.003;
   double finishStepover = 0.25;
+  double finishFeed = 100.0;  // in/min
   // Holes in the border (spot and peck drilled).
   int holes = 20;
   // Sequence numbers on every block (the post's default).

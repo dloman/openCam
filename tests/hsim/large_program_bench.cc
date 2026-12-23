@@ -14,7 +14,8 @@
 // "either", as in the shop's file: both switch positions are checked), --machine PATH, --job PATH
 // (defaults: the inch Fusion test machine and tests/hsim/jobs/vise_fusion_large.job.json, paths
 // relative to the workspace), --issues N (print the first N issues), --json PATH (save the result
-// JSON), --finish-step IN, --finish-stepover IN, --advance IN, --holes N (change the preset).
+// JSON), --finish-step IN, --finish-stepover IN, --advance IN, --holes N, --finish-feed IPM (change the
+// preset).
 #include <sys/resource.h>
 
 #include <chrono>
@@ -89,7 +90,7 @@ int main(int argc, char** argv) {
   std::string preset = "10k", file, write, machinePath = "fixtures/hsim/fusion/test_vmc_inch_g53.machine.json",
               jobPath = "tests/hsim/jobs/vise_fusion_large.job.json";
   std::string jsonOut;
-  double finishStep = 0, finishStepover = 0, advance = 0;
+  double finishStep = 0, finishStepover = 0, advance = 0, finishFeed = 0;
   int holes = 0;
   bool run = true, either = false;
   int showIssues = 5;
@@ -107,6 +108,7 @@ int main(int argc, char** argv) {
     else if (a == "--finish-step") finishStep = std::atof(next().c_str());
     else if (a == "--finish-stepover") finishStepover = std::atof(next().c_str());
     else if (a == "--advance") advance = std::atof(next().c_str());
+    else if (a == "--finish-feed") finishFeed = std::atof(next().c_str());
     else if (a == "--holes") holes = std::atoi(next().c_str());
     else if (a == "--issues") showIssues = std::atoi(next().c_str());
     else {
@@ -131,6 +133,7 @@ int main(int argc, char** argv) {
   if (finishStep > 0) options.finishStep = finishStep;
   if (finishStepover > 0) options.finishStepover = finishStepover;
   if (advance > 0) options.trochoidAdvance = advance;
+  if (finishFeed > 0) options.finishFeed = finishFeed;
   if (holes > 0) options.holes = holes;
   const std::string program = file.empty() ? cam::hsim::fusionStyleLargeProgram(options) : readFile(file);
   const double genMs = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
