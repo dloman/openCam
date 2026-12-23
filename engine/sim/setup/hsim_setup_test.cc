@@ -1409,3 +1409,30 @@ CAM_TEST(Adversarial, DocExamplesParse) {
   if (!j.ok()) std::printf("doc job example: %s\n", j.error().message.c_str());
   CAM_EXPECT(j.ok());
 }
+
+// Finding I: writeJobFile writes the tools sorted by id ("t1" < "t11" < "t2"), while a tool
+// placeholder path indexes the read file's order: the path must follow its tool. vise_basic
+// lists t1 t2 t3 t5 t11; written, t11 is tools[1].
+CAM_TEST(HsimSetup, ToolPlaceholderPathsFollowTheWrittenToolOrder) {
+  auto read = parseJobFile(jobText("vise_basic"));
+  CAM_ASSERT(read.ok());
+  JobFile j = read.value();
+  CAM_ASSERT(j.toolFileNumbers == (std::vector<int>{1, 2, 3, 5, 11}));
+  j.placeholders.push_back({"tool_library.tools[4].stick_out", "T11 stick-out not measured"});
+  j.placeholders.push_back({"tool_library.tools[1].gauge_length", "T2 gauge length not measured"});
+  const std::string text = writeJobFile(j);
+  CAM_EXPECT(text.find("\"tool_library.tools[1].stick_out\"") != std::string::npos);    // t11
+  CAM_EXPECT(text.find("\"tool_library.tools[2].gauge_length\"") != std::string::npos); // t2
+  auto again = parseJobFile(text);
+  CAM_ASSERT(again.ok());
+  const JobFile& k = again.value();
+  CAM_ASSERT(k.placeholders.size() == 2 && k.toolFileNumbers == (std::vector<int>{1, 11, 2, 3, 5}));
+  CAM_EXPECT(k.toolFileNumbers[1] == 11 && k.toolFileNumbers[2] == 2);
+  // Written again: stable.
+  CAM_EXPECT(writeJobFile(k) == text);
+  // A JobFile built in code (no file order): paths index JobFile::tools (T order).
+  JobFile c = read.value();
+  c.toolFileNumbers.clear();
+  c.placeholders = {{"tool_library.tools[4].stick_out", "T11"}};
+  CAM_EXPECT(writeJobFile(c).find("\"tool_library.tools[1].stick_out\"") != std::string::npos);
+}

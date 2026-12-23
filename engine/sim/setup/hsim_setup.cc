@@ -923,7 +923,8 @@ Result<JobFile> parseJobFile(std::string_view json) {
     if (const Node* u = lib->find("units"); u && u->isString() && u->string() != (inch ? "inch" : "mm"))
       r.fail(ErrorCode::kInvalidArgument, "tool_library.units",
              std::string("must be \"") + (inch ? "inch" : "mm") + "\" like the job's units, got \"" + u->string() + "\"");
-    if (const auto* ts = r.array(*lib, "tool_library", "tools")) {
+    const std::vector<Node>* fileTools = r.array(*lib, "tool_library", "tools");
+    if (const auto* ts = fileTools) {
       std::set<int> numbers;
       for (std::size_t i = 0; i < ts->size() && r.ok(); ++i) {
         const std::string tp = at("tool_library.tools", i);
@@ -949,6 +950,11 @@ Result<JobFile> parseJobFile(std::string_view json) {
         }
       }
       std::sort(j.tools.begin(), j.tools.end(), [](const Tool& a, const Tool& b) { return a.number < b.number; });
+      // The file's tool order, which placeholder paths "tool_library.tools[i]" index (numbers
+      // are whole and unique, checked above).
+      for (std::size_t i = 0; fileTools && i < fileTools->size(); ++i)
+        if (const Node* n = (*fileTools)[i].find("number"); n && n->isNumber())
+          j.toolFileNumbers.push_back(static_cast<int>(n->number()));
       for (const Tool& t : j.tools)
         if (t.assembly.holder.profile.empty())
           return makeError(ErrorCode::kInvalidArgument, "job: tool_library: tool \"" + t.id.value + "\" (T" +

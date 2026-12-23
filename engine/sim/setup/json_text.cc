@@ -72,4 +72,17 @@ std::string toText(const tools::json::Node& n) {
   return "null";
 }
 
+std::string remapToolField(const std::string& field, const std::vector<std::size_t>& toIndex) {
+  static const std::string kPrefix = "tool_library.tools[";
+  if (field.rfind(kPrefix, 0) != 0) return field;
+  const std::size_t close = field.find(']', kPrefix.size());
+  if (close == std::string::npos || close == kPrefix.size()) return field;
+  std::size_t i = 0;
+  const char* b = field.data() + kPrefix.size();
+  const char* e = field.data() + close;
+  auto [p, ec] = std::from_chars(b, e, i);
+  if (ec != std::errc() || p != e || i >= toIndex.size() || toIndex[i] == std::string::npos) return field;
+  return kPrefix + std::to_string(toIndex[i]) + field.substr(close);
+}
+
 }  // namespace cam::sim::setup::detail
