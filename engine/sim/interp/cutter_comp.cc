@@ -190,6 +190,7 @@ Status CutterComp::start(const CompSettings& settings, const Motion& startup) {
   pending_ = Element{startup, true};
   tool_ = startup.from;
   held_.clear();
+  nonPlaneBlocks_ = 0;
   active_ = true;
   return Status::Ok();
 }
@@ -202,12 +203,7 @@ Status CutterComp::add(const Motion& m, std::vector<Motion>& out) {
   const bool inPlane = m.kind == MotionKind::kArc || distance(xy(m.from), xy(m.to)) > kLenTol;
   if (!inPlane) {
     held_.push_back(m);
-    if (static_cast<int>(held_.size()) > s_.maxNonPlaneBlocks)
-      return locatedError(m.program, m.line,
-                          "more than " + std::to_string(s_.maxNonPlaneBlocks) +
-                              " consecutive block(s) without XY motion in cutter compensation "
-                              "(control look-ahead not modelled; cannot verify)");
-    return Status::Ok();
+    return countNonPlaneBlock(m.program, m.line);
   }
   if (m.kind == MotionKind::kArc) {
     if (m.plane != Plane::kXY)
@@ -232,6 +228,24 @@ Status CutterComp::add(const Motion& m, std::vector<Motion>& out) {
   return Status::Ok();
 }
 
+Status CutterComp::blockWithoutMotion(const std::string& program, int line) {
+  interference_ = false;
+  if (!active_) return locatedError(program, line, "internal: cutter compensation not active");
+  return countNonPlaneBlock(program, line);
+}
+
+// Review finding 4: the control's look-ahead sees every block, not just the ones that move, so a
+// block with no XY motion (a Z-only move, or no motion at all: M08, G04, S/F only) counts the same.
+Status CutterComp::countNonPlaneBlock(const std::string& program, int line) {
+  ++nonPlaneBlocks_;
+  if (nonPlaneBlocks_ > s_.maxNonPlaneBlocks)
+    return locatedError(program, line,
+                        "more than " + std::to_string(s_.maxNonPlaneBlocks) +
+                            " consecutive block(s) without XY motion in cutter compensation "
+                            "(control look-ahead not modelled; cannot verify)");
+  return Status::Ok();
+}
+
 Status CutterComp::cancel(const Motion& m, std::vector<Motion>& out) {
   interference_ = false;
   if (!active_) return locatedError(m.program, m.line, "internal: cutter compensation not active");
@@ -249,6 +263,7 @@ Status CutterComp::cancel(const Motion& m, std::vector<Motion>& out) {
   tool_ = lead.to;
   pending_.reset();
   held_.clear();
+  nonPlaneBlocks_ = 0;
   active_ = false;
   return Status::Ok();
 }
@@ -343,6 +358,7 @@ void CutterComp::flushHeld(std::vector<Motion>& out) {
     tool_ = m.to;
   }
   held_.clear();
+  nonPlaneBlocks_ = 0;  // an XY element follows: the run of blocks without XY motion ends here
 }
 
 }  // namespace cam::sim::detail

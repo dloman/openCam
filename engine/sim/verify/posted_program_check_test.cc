@@ -59,7 +59,7 @@ CAM_TEST(PostedProgramCheck, InjectedRapidIntoStockIsFoundOnItsLine) {
 }
 
 CAM_TEST(PostedProgramCheck, UnknownToolIsReported) {
-  const std::string prog = "T9 M06\nG00 G90 X10 Y10 Z5\nG01 Z-1 F100\nM30\n";
+  const std::string prog = "T9 M06\nG00 G90 X10. Y10. Z5.\nG01 Z-1. F100\nM30\n";
   stock::HeightMapStock s(0.5);
   auto base = s.createBox(Box3{{0, 0, -20}, {100, 60, 0}});
   CAM_ASSERT(base.ok());

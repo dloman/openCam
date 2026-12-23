@@ -24,7 +24,9 @@
 //     at the F feed; the tool stays in the pocket at the end [WB p.49-52].
 //   - Canned cycles: L0 on the cycle block = no cycle until the next position; L repeats only make
 //     sense in G91 [WB p.70]. G00/G01 cancel a canned cycle [WB p.17]. Setting 28 ON: the defining
-//     block without X/Y runs one cycle [WB p.71]. G98 returns to the Z where the cycle was first
+//     block without X/Y runs one cycle [WB p.71]. ASSUMPTION, checked for the shop: Setting 28 is
+//     ON on the shop's control (settings page photos, docs/hsim/shop-haas-settings.md), and the
+//     interpreter always models ON (see doCycle). G98 returns to the Z where the cycle was first
 //     defined [WB p.72].
 //   - G73/G83: Q, or I (first peck) J (reduction) K (minimum); P dwell at depth [WB p.75, p.88].
 //     Setting 22 is the G83 re-approach clearance above the last peck [WB p.75].
@@ -212,6 +214,17 @@ Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt
     auto [p, ec] = std::from_chars(num.data(), num.data() + num.size(), v);
     if (ec != std::errc() || p != num.data() + num.size())
       return lineError(line, "bad number '" + num + "'");
+    // Review finding 1: a Haas reads a length word written without a decimal point in the least
+    // input increment (X1 = 0.0001 in, or 0.001 mm), not in whole units. Refused rather than
+    // guessed; zero means zero either way. Integer words that are not lengths (G M N O T S H D L
+    // P) are unaffected; F has its own warning below.
+    if (!hasDecimal && v != 0.0 && std::string_view("XYZIJKRQ").find(ch) != std::string_view::npos) {
+      *kind = K::kCannotVerify;
+      return lineError(line, std::string(1, ch) + std::string(s.substr(i, j - i)) +
+                                 ": number without a decimal point; a Haas reads it in the least increment "
+                                 "(0.0001 in / 0.001 mm), not in whole units (write it with a decimal point; "
+                                 "cannot verify)");
+    }
     i = j;
     if (ch == 'G') b.g.push_back(v);
     else if (ch == 'M') b.m.push_back(v);
@@ -246,7 +259,13 @@ class Machine {
 
   Status execute(const Block& b, const std::string& program, int line, InterpResult& out, Flow& flow) {
     used_.clear();
+    const bool compBefore = comp_.active();
     if (auto st = executeBlock(b, program, line, out, flow); !st.ok()) return st;
+    // A block that moved nothing while compensation stayed active (M08, G04, S/F only) counts
+    // against the look-ahead limit like a Z-only move (review finding 4). Blank and comment-only
+    // lines are not blocks (b.empty()).
+    if (compBefore && comp_.active() && !blockMoved_ && !b.empty())
+      if (auto st = compStatus(comp_.blockWithoutMotion(program_, line_)); !st.ok()) return st;
     // Fail closed: a word nothing in the block read would be silently dropped otherwise.
     for (char c : std::string("IJKRQPLH"))
       if (b.get(c) && !used_.count(c))
@@ -266,6 +285,24 @@ class Machine {
   static bool isCycle(int g) {
     return g == 73 || g == 74 || g == 76 || g == 77 || g == 81 || g == 82 || g == 83 || g == 84 || g == 85 ||
            g == 86 || g == 89;
+  }
+  // Modal group of a G code given x10 (0: non-modal, or a code with no group conflict to check).
+  // 1 motion (G00-G03, canned cycles, G80), 2 plane, 3 G90/G91, 6 units, 7 cutter comp,
+  // 8 tool length, 10 canned-cycle return, 12 work offset (G54-G59, G110-G129, G154).
+  static int modalGroup(int gi) {
+    switch (gi) {
+      case 0: case 10: case 20: case 30: case 730: case 740: case 760: case 770: case 810: case 820: case 830:
+      case 840: case 850: case 860: case 870: case 880: case 890: case 800:
+        return 1;
+      case 170: case 180: case 190: return 2;
+      case 900: case 910: return 3;
+      case 200: case 210: return 6;
+      case 400: case 410: case 420: return 7;
+      case 430: case 440: case 490: return 8;
+      case 980: case 990: return 10;
+      case 540: case 550: case 560: case 570: case 580: case 590: case 1540: return 12;
+      default: return gi >= 1100 && gi <= 1290 && gi % 10 == 0 ? 12 : 0;
+    }
   }
   static bool cycleUsesQ(int g) { return g == 73 || g == 83 || g == 76 || g == 77; }
   static bool cycleUsesP(int g) { return g == 73 || g == 82 || g == 83 || g == 76 || g == 89; }
@@ -321,9 +358,24 @@ class Machine {
     int pocket = 0, pattern = 0, nonModal = 0;
     int compRequest = 0;  // +1 G41, -1 G42
     std::string wcsRequest;
+    std::map<int, int> groupCode;  // modal group -> the code (x10) the block gave for it
     for (double g : b.g) {
       const int gi = static_cast<int>(std::lround(g * 10));  // G code x10 (G43.4 -> 434)
       if (std::fabs(g * 10 - gi) > 1e-6) return err(K::kUnsupportedCode, "unsupported G code G" + fmt(g));
+      // Two different codes of one modal group in a block (review finding 3): a Fanuc-style
+      // control takes the last one or alarms, and which is not documented for the classic Haas;
+      // refused instead of silently taking the last. Exception: "G80 G00" / "G80 G01" (cancel,
+      // then the new motion mode; posts write it, and either reading gives the same result).
+      if (const int grp = modalGroup(gi); grp != 0) {
+        const auto [it, fresh] = groupCode.emplace(grp, gi);
+        if (!fresh && it->second != gi) {
+          const bool cancelThenMove = grp == 1 && it->second == 800 && (gi == 0 || gi == 10);
+          if (!cancelThenMove)
+            return err(K::kCannotVerify, "G" + fmt(it->second / 10.0) + " and G" + fmt(g) +
+                                             " are in the same modal group in one block (cannot verify)");
+          it->second = gi;
+        }
+      }
       switch (gi) {
         case 0: case 10: case 20: case 30: motionG = gi / 10; break;
         case 730: case 740: case 760: case 770: case 810: case 820: case 830: case 840: case 850: case 860:
@@ -1269,6 +1321,10 @@ class Machine {
     return count;
   }
 
+  // Setting 28 ("Can cycle act w/o X/Y") is taken as ON: a cycle-defining block with no X and no
+  // Y drills one hole at the current XY [WB p.71]. ON is the shop control's value, read from its
+  // settings page photos (docs/hsim/shop-haas-settings.md); with it OFF that block would drill
+  // nothing. Not an InterpOptions value: a control set OFF needs one before hsim can check it.
   Status doCycle(const Block& b) {
     cycleCode_ = motion_;
     patternCode_ = 0;
@@ -1292,6 +1348,15 @@ class Machine {
   Status runCycleAt(Vec2 hole) {
     if (!known(pos_.z)) return err(K::kUnknownPosition, "canned cycle from an unknown Z");
     const int g = motion_;
+    // Tool below R at the start of a hole (review finding 2): the control either moves XY at the
+    // current Z and then rapids up to R, or raises Z first; the order is not documented, and
+    // `clear` below would draw one diagonal rapid that is neither. G77 is exempt: its R is the
+    // bottom of the part and the tool rapids in at its current level.
+    if (g != 77 && pos_.z < cycleR_ - kEps)
+      return err(K::kCannotVerify, "canned cycle started with the tool at Z" + fmt(pos_.z / scale_) +
+                                       ", below the R plane R" + fmt(cycleR_ / scale_) +
+                                       ": the order of the XY move and the rise to R is not documented "
+                                       "(cannot verify)");
     const double retractZ = returnToInitial_ ? initialZ_ : cycleR_;
     const double clear = g == 77 ? pos_.z : std::max(pos_.z, cycleR_);
     auto at = [&](double z) { return Vec3{hole.x, hole.y, z}; };

@@ -26,7 +26,10 @@
 // that nothing uses is an error ("has no meaning in this block"), never silently dropped.
 // Refused (cannot verify): G51/G50 scaling, G68/G69 rotation, G60, G87 (manual retract), G44,
 // G47 engraving, G65 macro calls (probing, tool measuring), macros (#, [ ]: #3006 messages,
-// parametric feeds), M codes not listed.
+// parametric feeds), M codes not listed; a length word (X Y Z I J K R Q) without a decimal point
+// and not zero (the control reads it in the least increment, X1 = 0.0001 in); two different
+// codes of one modal group in a block (G80 G00 / G80 G01 excepted); a canned-cycle hole started
+// with the tool below R (G77 excepted).
 // DPRNT[text] (Haas macro serial output) with literal text only is accepted as a note: it sends
 // text out of the RS-232 port and moves nothing (findDprnt below); DPRNT with '#' is refused. See haas_dialect_test.cc for the behaviour of each code and the
 // assumptions (marked ASSUMPTION in gcode_interpreter.cc) for the machinist to confirm.
@@ -49,7 +52,8 @@
 // Controller-specific behavior is explicit in InterpOptions (peck clearance, chip-break retract,
 // D-register measure, comp start-up type, nesting limit). Values that decide where the tool goes
 // and have no safe default are "unset" and make the program an error until the machine profile
-// sets them.
+// sets them. Fixed, not an option: Setting 28 ON (a canned-cycle block without X/Y drills at the
+// current position), the value on the shop's control (docs/hsim/shop-haas-settings.md).
 #pragma once
 
 #include <cstddef>
@@ -142,7 +146,8 @@ struct InterpOptions {
   std::map<int, double> dOffsets;    // D register -> value in mm (geometry + wear, as the control sums)
   DOffsetMeasure dOffsetMeasure = DOffsetMeasure::kUnset;
   CompStartup compStartup = CompStartup::kUnset;
-  int compMaxNonPlaneBlocks = 1;     // Z-only blocks allowed between two XY moves in comp
+  int compMaxNonPlaneBlocks = 1;     // blocks without XY motion (Z-only, or none: M08, G04) allowed
+                                     // between two XY moves in comp
 
   // Haas settings and caller switches added for V6 (all fail closed by default).
   BoringShift boringShift = BoringShift::kUnset;                   // Setting 27

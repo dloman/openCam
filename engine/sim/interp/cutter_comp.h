@@ -19,7 +19,8 @@
 // - Errors (the control's alarms, plus "cannot verify" cases), each with program and line: inside
 //   arc radius not larger than the comp radius, offset path reversing on a block (interference /
 //   gouge), no intersection at an inside corner, direction reversal of 180 degrees, compensated arc
-//   collapsing to nothing, more consecutive Z-only blocks than the look-ahead allows.
+//   collapsing to nothing, more consecutive blocks without XY motion (Z-only moves and blocks
+//   that move nothing, such as M08 or G04) than the look-ahead allows.
 // - Z is carried through unchanged; Z-only moves inside compensation are held and emitted at the
 //   corner point once the next XY element is known.
 //
@@ -43,7 +44,7 @@ struct CompSettings {
   double radius = 0.0;          // mm, >= 0
   int side = 1;                 // +1 = G41 (tool left of path), -1 = G42 (right)
   CompStartup style = CompStartup::kTypeA;
-  int maxNonPlaneBlocks = 1;    // Z-only blocks allowed between two XY elements
+  int maxNonPlaneBlocks = 1;    // blocks without XY motion allowed between two XY elements
 };
 
 class CutterComp {
@@ -54,6 +55,9 @@ class CutterComp {
   Status start(const CompSettings& settings, const Motion& startup);
   // Any programmed motion while compensation is active (lines, arcs, Z-only lines).
   Status add(const Motion& programmed, std::vector<Motion>& out);
+  // A block executed while compensation is active that produced no motion at all (M code, G04,
+  // S/F only). It counts against maxNonPlaneBlocks like a Z-only move.
+  Status blockWithoutMotion(const std::string& program, int line);
   // The G40 block's programmed motion (G0/G1 with XY motion): flushes everything and ends comp.
   Status cancel(const Motion& programmed, std::vector<Motion>& out);
   // True when the last error of start/add/cancel was the control's interference alarm (offset
@@ -71,12 +75,14 @@ class CutterComp {
   Status emitElement(const Element& e, Vec2 endXY, std::vector<Motion>& out);
   void emitLine(const Motion& meta, Vec2 toXY, double z, std::vector<Motion>& out);
   void flushHeld(std::vector<Motion>& out);
+  Status countNonPlaneBlock(const std::string& program, int line);
 
   bool active_ = false;
   CompSettings s_;
   std::optional<Element> pending_;   // last XY element, end point not yet resolved
   Vec3 tool_{};                      // current tool-centre position (end of what was emitted)
   std::vector<Motion> held_;         // Z-only moves after pending_
+  int nonPlaneBlocks_ = 0;           // blocks without XY motion since pending_ (held_ and motionless)
   bool interference_ = false;        // see lastErrorWasInterference()
 };
 

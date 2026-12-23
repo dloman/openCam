@@ -467,6 +467,27 @@ checks, interpreter, cycle time, V4) on `withBlockDelete(setup, run)`. The resul
 A fixed switch (`true` / `false`) is one run, as before, and its issues carry no `blockDelete`.
 Checking twice doubles the time only for programs with `/` lines.
 
+## Interpreter refusals that no machine-file key changes
+
+Besides the keys above, the interpreter refuses ("cannot verify", at the line) program forms
+whose reading on the classic Haas is not documented (`engine/sim/interp/gcode_interpreter.h`):
+
+- A length word without a decimal point (`X1`, `I-1`, `R2`, `Q1`; X Y Z I J K R Q). The control
+  reads it in the least increment (`X1` = 0.0001 in), not in whole units. `X0` is accepted.
+  Fusion posts always write the decimal point. G M N O T S H D L P are unaffected; an integer F
+  only warns (Setting 77).
+- Two different codes of one modal group in one block (`G1 G0`, `G90 G91`, `G54 G55`,
+  `G41 G42`, `G98 G99`, ...). `G80 G00` / `G80 G01` (cancel, then the new motion) is allowed.
+- A canned cycle hole that starts with the tool below R (G77 excepted): whether the control
+  moves XY first or rises to R first is not documented.
+- In cutter compensation, more consecutive blocks without XY motion than
+  `comp_max_non_plane_blocks`: Z-only moves and blocks that move nothing (M08, G04, S/F only)
+  both count.
+
+Fixed, not a key: Setting 28 ON (a canned-cycle block without X/Y drills at the current
+position), the shop's value ([shop-haas-settings.md](../hsim/shop-haas-settings.md)). A control
+with Setting 28 OFF needs a key before hsim can check its programs.
+
 ## Template for the shop
 
 `fixtures/hsim/jobs/shop_template.job.json` is an inch job for `shop-haas-vmc` with the
