@@ -95,8 +95,10 @@ hsim needs everything the control knows that the program does not say. It comes 
     "power_up_units": "mm",
     "d_offset_measure": "diameter",
     "comp_startup": "type_a",
+    "comp_style": "fanuc",
     "g73_retract": 0.5,
     "g83_clearance": 1.0,
+    "g83_retract_above_r": 0,
     "arc_radius_tolerance": 0.002,
     "block_delete": true,
     "max_subprogram_nesting": 4,
@@ -106,7 +108,11 @@ hsim needs everything the control knows that the program does not say. It comes 
     "g76_g77_shift": "x_minus",
     "coordinate_system": "haas",
     "g154_selects_work_offset": "unset",
-    "optional_stop": "unset"
+    "optional_stop": "unset",
+    "g28_cancels_length_offset": "unset",
+    "tool_change_xy": "unset",
+    "circular_pocket_path": "unset",
+    "g53_ignores_length_offset": "unset"
   },
   "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2,
              "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
