@@ -473,3 +473,21 @@ Checking twice doubles the time only for programs with `/` lines.
 Haimer as reference tool T1 (`reference_tool`), a vise, and two tools (T2, T3), every value marked in `placeholders` (`g52_at_start` is
 `"unset"` until read off the control). Copy it per job, replace
 each value with what the control shows, and delete its placeholder entry.
+
+**Offset pages in the browser app.** The app's "Offset pages" dialog (`app/web/offset_page.js`,
+`offset_page_view.js`) shows the job's `length_offsets`, `diameter_offsets`, `work_offsets` and
+`g52_at_start` as the control's TOOL OFFSET page (rows 1..`tool_capacity` of the loaded machine:
+H geometry, H wear, D geometry, D wear) and WORK ZERO OFFSET page (G52, G54..G59), for typing them
+in from photos, in the job's units (inch: up to 4 decimals). A blank cell is not zero: a row is
+written only when all its cells are filled (a partly filled row, or a cell that is not a number,
+is an error and nothing is written); a blank row is left out of the file (G52 blank: `"unset"`).
+A value listed in `placeholders` starts blank with the file's guess as a hint; typing its row
+removes the placeholder entries for that row (`length_offsets.2`, `work_offsets.G54`, ... and
+entries inside it), while a placeholder row left blank keeps its value and its entry. Copy the
+whole TOOL OFFSET page, tools of other jobs included (see "Tools from other jobs" above). Rows
+show L = H - S and, for job tools, the difference to `gauge_length` against
+`length_check_tolerance`, a non-zero H on the reference tool, and a job tool whose H row is blank
+(hints only; the pre-run checks decide). Rows can be pasted (`<tool> <Hgeo> <Hwear> <Dgeo> <Dwear>`
+or `G54 <x> <y> <z>`). Registers are written in numeric order, work offsets G54..G59 first; a file
+loaded and written unchanged is returned byte for byte. The edited job is read by the engine
+(`hsim_validate_setup`) before it is downloaded or used.

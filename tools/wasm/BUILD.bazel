@@ -70,6 +70,7 @@ node_test(
         "//app/web:examples",
         "//app/web:hsim_call.js",
         "//app/web:machine_model.js",
+        "//app/web:offset_page.js",
         "//app/web:path_model.js",
         "//app/web:playback.js",
         "//app/web:result_model.js",

@@ -55,6 +55,7 @@
       </select>
     </label>
     <button id="editor-open" title="Fill in the placeholder values of the machine and job files from the control's screens, then download the files">Setup editor</button>
+    <button id="offsets-open" title="Type the control's TOOL OFFSET and WORK ZERO OFFSET pages into the job file (from photos of the control)">Offset pages</button>
     <button id="checklist-open" title="Print the list of values to read off the control (one line per placeholder)">Checklist</button>
     <button id="about-open" title="Licences, source code, and what hsim checks">About</button>
   </header>
@@ -178,6 +179,7 @@
       <button id="editor-download-machine" title="Write the edited machine file (checked by the engine first)">Download machine file</button>
       <button id="editor-use" title="Run the loaded program with the edited files (they are not saved until downloaded)">Use in simulator</button>
       <button id="editor-print" title="Print the values still to collect at the machine">Print checklist</button>
+      <button id="editor-offsets" title="Type the control's TOOL OFFSET and WORK ZERO OFFSET pages into the job file">Offset pages</button>
       <form method="dialog"><button>Close</button></form>
     </div>
     <p class="muted">Every placeholder of the loaded files, grouped by the control screen it is read from.
@@ -186,6 +188,27 @@
       Everything stays in this browser.</p>
     <div id="editor-status" class="editor-status" role="status" aria-live="polite"></div>
     <div id="editor-body" class="editor-body"></div>
+  </dialog>
+
+  <dialog id="offsets" class="editor offsets">
+    <div class="editor-head">
+      <h2>Offset pages</h2>
+      <span class="spacer"></span>
+      <button id="offsets-check" title="Read the edited job file with the engine's own reader">Check job file</button>
+      <button id="offsets-download" title="Write the edited job file (checked by the engine first)">Download job file</button>
+      <button id="offsets-use" title="Run the loaded program with the edited job file (not saved until downloaded)">Use in simulator</button>
+      <form method="dialog"><button>Close</button></form>
+    </div>
+    <div id="offsets-status" class="editor-status" role="status" aria-live="polite"></div>
+    <details class="offsets-paste">
+      <summary>Paste rows</summary>
+      <p class="muted">One row per line: tool number, H geometry, H wear, D geometry, D wear (tabs, spaces or
+        commas between them; trailing values may be left off), or <code>G54 X Y Z</code> (also G52, G55..G59).
+        A block pasted straight into a cell fills from that cell.</p>
+      <textarea id="offsets-paste" rows="5" spellcheck="false"></textarea>
+      <button id="offsets-paste-apply">Fill the table</button>
+    </details>
+    <div id="offsets-body" class="offsets-body"></div>
   </dialog>
 
   <section id="checklist" class="checklist" aria-hidden="true"></section>
