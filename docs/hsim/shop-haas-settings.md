@@ -1,6 +1,10 @@
 # Shop Haas: control settings
 
 Status: read from photos of the control's settings pages, 2026-12-21 (task H5, first part).
+
+To collect the open values in one session at the machine, print
+[machine-day-checklist.md](machine-day-checklist.md).
+
 Applies to: `fixtures/hsim/machines/shop_haas_vmc.machine.json`.
 
 The control is a classic Haas control (CRT, settings numbered up to 118). **It is set to inch
