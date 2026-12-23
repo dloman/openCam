@@ -71,12 +71,12 @@ CYCLE_TIME=(engine/sim/cycle_time/calibration.cc engine/sim/cycle_time/cycle_tim
 build cycle_time_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" "${SETUP[@]}" "${CYCLE_TIME[@]}" \
   engine/sim/cycle_time/cycle_time_test.cc
 # Machine simulation (V4): fake CollisionWorld tests only (the FCL tests need Bazel).
-MACHINE=(engine/sim/machine/line_words.cc engine/sim/machine/heightmap_mesh.cc
+MACHINE=(engine/sim/machine/det_trig.cc engine/sim/machine/line_words.cc engine/sim/machine/heightmap_mesh.cc
          engine/sim/machine/height_bound.cc engine/sim/machine/kinematics.cc
          engine/sim/machine/machine_sim.cc engine/sim/machine/result_dump.cc engine/sim/machine/tool_bodies.cc engine/sim/machine/tool_changer.cc)
 build machine_fake_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" \
   "${SETUP[@]}" "${HEIGHTMAP[@]}" engine/fakes/fake_collision_world.cc "${MACHINE[@]}" engine/sim/machine/test_setup.cc \
-  engine/sim/machine/height_bound_test.cc engine/sim/machine/kinematics_test.cc \
+  engine/sim/machine/det_trig_test.cc engine/sim/machine/height_bound_test.cc engine/sim/machine/kinematics_test.cc \
   engine/sim/machine/machine_sim_fake_test.cc engine/sim/machine/machine_sim_state_test.cc
 # hsim web API (A4) and the hsim fault set (V9): both link the FCL CollisionWorld adapter, and
 # FCL (with Eigen and libccd) is fetched and configured only by Bazel. They cannot link here, so
