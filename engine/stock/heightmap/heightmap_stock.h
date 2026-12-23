@@ -62,4 +62,14 @@ class HeightMapStock final : public StockModel {
   std::uint64_t next_ = 1;
 };
 
+// Exposed for tests only (heightmap_stock_test.cc): the per-cell computations of remove().
+namespace detail {
+// Lowest height the cutter's surface reaches over the cell centre p while its tip moves from a
+// to b (+infinity if it never covers p).
+double lowestHeight(Vec3 a, Vec3 b, Vec2 p, const Cutter& cutter);
+// remove() skips a cell whose height is at or below this bound: lowestHeight() is then at least
+// the bound minus rounding (far below the 1e-9 mm remove() allows), so the cell cannot change.
+double lowestHeightBound(Vec3 a, Vec3 b, Vec2 p, const Cutter& cutter);
+}  // namespace detail
+
 }  // namespace cam::stock
