@@ -51,6 +51,72 @@ setup::ToolChangerSpec smallChanger() {
 
 }  // namespace
 
+// Finding A: tool_change_xy "tool_change_position": the M06 X/Y move to the tool-change position
+// was assigned, not swept. T3 (gauge 115) hangs to work Z285 at the tool-change Z; a post
+// reaching Z300 sits on the diagonal from the cut (X50 Y30) to the tool-change XY (program X350
+// Y200). T3 reaches the cut by an L path (clear), T5 (gauge 60, tip at Z340) returns along the
+// diagonal (clear): only T3's M06 X/Y move with the old tool touches the post.
+CAM_TEST(Review, R1_ToolChangeXYMoveIsNotSwept) {
+  setup::Setup s = viseSetup();
+  s.machine.profile.toolChangeXY = setup::ToolChangeXYSetting::kToolChangePosition;
+  addPost(s, Box3{{190, 105, -100}, {210, 125, 300}});
+  const std::vector<std::string> lines = {
+      "O0001", "G90 G17 G40 G49 G80 G21",
+      "T3 M06",                                   // line 4
+      "G00 G90 G54 X350. Y30. S8000 M03",         // from TC (X350 Y200): along X350
+      "X50.",                                     // along Y30
+      "G43 H03 Z25. M08",
+      "G01 Z-1. F500.",
+      "G00 Z25.",
+      "M05",
+      "T5 M06",                                   // line 11: Z up at X50 Y30, then X/Y to TC with T3
+      "G00 G90 G54 X50. Y30. S8000 M03",
+      "G43 H05 Z25.",
+      "G01 Z-1. F500.",
+      "G00 Z25.",
+      "M05",
+      "M30"};
+  const auto r = runIt(s, lines);
+  std::printf("R1 (post on the M06 X/Y path):\n%s", describe(r).c_str());
+  const Issue* hit = findIssue(r, IssueKind::kFixtureContact, 11);
+  CAM_EXPECT(hit != nullptr);
+  CAM_EXPECT(r.status == RunStatus::kIssuesFound);
+  // Control: the post on T3's own (swept) L path is found on line 5 as before.
+  setup::Setup c = viseSetup();
+  c.machine.profile.toolChangeXY = setup::ToolChangeXYSetting::kToolChangePosition;
+  addPost(c, Box3{{340, 105, -100}, {360, 125, 300}});
+  const auto rc = runIt(c, lines);
+  std::printf("R1 control (post on T3's swept L path):\n%s", describe(rc).c_str());
+  CAM_EXPECT(rc.status == RunStatus::kIssuesFound);
+  CAM_EXPECT(findIssue(rc, IssueKind::kFixtureContact, 5) != nullptr);
+  // Without the post the program verifies: the X/Y leg is a swept rapid like any other.
+  setup::Setup clear = viseSetup();
+  clear.machine.profile.toolChangeXY = setup::ToolChangeXYSetting::kToolChangePosition;
+  const auto rk = runIt(clear, lines);
+  std::printf("R1 clear:\n%s", describe(rk).c_str());
+  CAM_EXPECT(rk.status == RunStatus::kVerified);
+}
+
+// Finding A: two M06 in a row with tool_change_xy "unset" (X/Y unknown after the first): the
+// second M06's moves start from an unknown X/Y. With the old tool at the tool-change height far
+// above everything, vertical separation accepts them (stated); a tall post that reaches up to
+// the old tool makes it "cannot verify", never verified.
+CAM_TEST(Review, ToolChangeFromUnknownXY) {
+  const std::vector<std::string> lines = {"O0001", "G90 G17 G40 G49 G80 G21", "T1 M06", "T3 M06",
+                                          "G00 G90 G54 X50. Y30. S8000 M03", "G43 H03 Z25.", "M05", "M30"};
+  setup::Setup s = viseSetup();
+  s.machine.profile.toolChangeXY = setup::ToolChangeXYSetting::kUnset;
+  const auto r = runIt(s, lines);
+  std::printf("unknown XY:\n%s", describe(r).c_str());
+  CAM_EXPECT(r.status == RunStatus::kVerified && findIssue(r, IssueKind::kCannotVerify, 5) == nullptr);
+  setup::Setup t = s;
+  addPost(t, Box3{{-200, -100, -100}, {-190, -90, 330}});   // far from the part, up to the old tool
+  const auto rt = runIt(t, lines);
+  std::printf("unknown XY, tall post:\n%s", describe(rt).c_str());
+  CAM_EXPECT(rt.status != RunStatus::kVerified);
+  CAM_EXPECT(findIssue(rt, IssueKind::kCannotVerify, 5) != nullptr);
+}
+
 // Finding B: Setting 49 "unset", M06 of the tool already in the spindle, machine with a
 // tool_changer. Z became unknown (the change may or may not happen) before the carousel check,
 // which posed the machine at Z NaN: Result::value() on an error (abort). The carousel is now

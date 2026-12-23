@@ -116,7 +116,7 @@ CAM_TEST(HsimApi, FixtureContourIsVerified) {
   CAM_EXPECT(has(out, "\"setupWcs\":\"G54\",\"workOffset\":[-350,-200,-400],\"placeholders\":[]"));
   CAM_EXPECT(has(out, "{\"name\":\"fixed jaw\",\"kind\":\"vise_jaw\",\"shape\":\"box\",\"min\":[-30,-20,-100]"));
   CAM_EXPECT(has(out, "\"stock\":{\"min\":[0,0,-20],\"max\":[100,60,0]}"));
-  CAM_EXPECT(has(out, "the move to the tool-change position at the first M06 (line 6)"));  // V4 assumption
+  CAM_EXPECT(has(out, "M06 with no tool known in the spindle (line 6): the move to the tool-change position is not checked"));  // V4 assumption
 }
 
 CAM_TEST(HsimApi, CleanRunCarriesMotionsTimelineAndMeshes) {

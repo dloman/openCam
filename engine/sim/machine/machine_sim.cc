@@ -1303,29 +1303,26 @@ class Simulator {
       return;
     }
     const Vec3 tc = *machine_.toolChangePosition;
-    if (tool_ != 0 && allKnown(q_)) {
-      // Z to the tool-change height with the old tool, as a rapid.
-      Q to = q_;
-      to[2] = tc.z;
-      Motion pseudo;
-      pseudo.kind = MotionKind::kRapid;
-      pseudo.program = program;
-      pseudo.line = line;
-      pseudo.tool = tool_;
-      pseudo.wcs = lastWcs_;
-      pseudo.localShift = lastShift_;
-      std::vector<Seg> segs = rapidSegments(q_, to);
-      boringMode_ = boringModeFor(pseudo);   // M06 stops the spindle
-      limits(to, program, line, nextMotion, &pseudo);
-      sweepAll(segs, true, pseudo, nextMotion, "M06 move to the tool-change position");
-      addStock(nextMotion, {q_, to}, true);
-      ++res_.toolChangeMoves;
-      recordPath(nextMotion, PathKind::kToolChangeMove, program, line, {q_, to}, segs, false);
-      q_ = to;
+    if (tool_ == 0) {
+      // No tool known in the spindle (no M06 before this one, or the machine model lost it
+      // after an earlier "cannot verify"): there is nothing to sweep. Z goes straight up to the
+      // tool-change height first (as G28 Z / G53 Z to the top of travel before the first M06).
+      assume("M06 with no tool known in the spindle (" + where(program, line) +
+             "): the move to the tool-change position is not checked; nothing may stand in the way of the tool "
+             "left in the spindle");
     } else {
-      assume("the move to the tool-change position at the first M06 (" + where(program, line) +
-             ") starts from an unknown position and is not checked");
-      q_[2] = tc.z;
+      // Z to the tool-change height with the old tool, as a rapid; then X/Y to the tool-change
+      // position when the machine moves them there (Z first), also with the old tool. Both
+      // legs are swept like rapids (straight and dog-leg).
+      Q up = q_;
+      up[2] = tc.z;
+      toolChangeLeg(q_, up, program, line, nextMotion, "M06 move to the tool-change position");
+      if (opt_.toolChangeXY == ToolChangeXY::kMoveToToolChangePosition) {
+        Q xy = up;
+        xy[0] = tc.x;
+        xy[1] = tc.y;
+        toolChangeLeg(up, xy, program, line, nextMotion, "M06 X/Y move to the tool-change position");
+      }
     }
     if (sameTool && skipSame == OnOffSetting::kOff)
       assume("Setting 49 (skip same tool change) is OFF: M06 of the tool already in the spindle moves Z to the "
@@ -1354,6 +1351,41 @@ class Simulator {
     // where they now are (machine_sim.h, "Tool changer").
     checkToolChanger(program, line, nextMotion, atChange);
     setTool(newTool, program, line, nextMotion);
+  }
+
+  // One leg of the M06 move with the old tool (tool_ != 0), from `from` to `to` (machine
+  // coordinates, `to` known), as a rapid: travel at the end, straight and dog-leg paths swept,
+  // stock removed as by a rapid. From a position that is not fully known the leg is accepted
+  // only by vertical separation (as motions from an unknown position), else it is "cannot
+  // verify" on the M06 line.
+  void toolChangeLeg(const Q& from, const Q& to, const std::string& program, int line, long long nextMotion,
+                     const std::string& what) {
+    Motion pseudo;
+    pseudo.kind = MotionKind::kRapid;
+    pseudo.program = program;
+    pseudo.line = line;
+    pseudo.tool = tool_;
+    pseudo.wcs = lastWcs_;
+    pseudo.localShift = lastShift_;
+    boringMode_ = boringModeFor(pseudo);   // M06 stops the spindle
+    limits(to, program, line, nextMotion, &pseudo);
+    if (!allKnown(from)) {
+      std::string why;
+      if (!verticallySeparated({from, to}, why)) {
+        cannot(program, line, nextMotion, what + " starts from an unknown position: " + why);
+        return;
+      }
+      assume("an M06 move to the tool-change position from an unknown position (" + where(program, line) +
+             ") is accepted only when every tool and machine body stays " + fmt(opt_.nearMissClearance) +
+             " mm or more above or below everything it could reach");
+      recordPath(nextMotion, PathKind::kToolChangeMove, program, line, {from, to}, {}, true);
+      return;
+    }
+    std::vector<Seg> segs = rapidSegments(from, to);
+    sweepAll(segs, true, pseudo, nextMotion, what);
+    addStock(nextMotion, {from, to}, true);
+    ++res_.toolChangeMoves;
+    recordPath(nextMotion, PathKind::kToolChangeMove, program, line, {from, to}, segs, false);
   }
 
   void setTool(int number, const std::string& program, int line, long long nextMotion) {

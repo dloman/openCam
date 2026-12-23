@@ -72,10 +72,14 @@
 //   - Program start: every axis position is unknown (the control is wherever the last program
 //     left it) unless SimOptions::initialPosition is set, and no tool is known.
 //   - M06 (InterpEvent kToolChange, before the motion at its motionIndex): Z moves to
-//     tool_change_position.z with the old tool (simulated as a rapid; skipped
-//     with a stated assumption while the start position is unknown), then X/Y as the machine
-//     file's tool_change_xy says (controller profile; "unset" falls back to
-//     SimOptions::toolChangeXY, whose default kUnknown makes X/Y unknown afterwards). The tool bodies are swapped and the stock is refreshed.
+//     tool_change_position.z with the old tool, then X/Y as the machine file's tool_change_xy
+//     says (controller profile; "unset" falls back to SimOptions::toolChangeXY, whose default
+//     kUnknown makes X/Y unknown afterwards). With tool_change_position, the X/Y move to the
+//     tool-change position (at the tool-change Z) is a second leg with the old tool. Each leg
+//     is simulated as a rapid (straight and dog-leg swept, travel checked, stock removed);
+//     from a position that is not fully known a leg is accepted only by vertical separation,
+//     else "cannot verify". With no tool known in the spindle (no M06 before) nothing is swept,
+//     with a stated assumption. The tool bodies are swapped and the stock is refreshed.
 //     M06 asking for the tool already in the spindle (spindle tool known) follows Haas
 //     Setting 49 (controller profile skip_same_tool_change): ON, nothing moves; OFF, the full
 //     move above; unset, the move is swept in case it happens and Z is unknown afterwards.
