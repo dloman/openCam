@@ -10,6 +10,7 @@
 #include "engine/sim/setup/hsim_setup.h"
 #include "engine/sim/setup/setup_test_data.h"
 #include "engine/testing/cam_test.h"
+#include "engine/testing/data_file.h"
 #include "engine/types/units.h"
 
 using namespace cam;
@@ -1289,6 +1290,42 @@ CAM_TEST(HsimSetup, ShopVacuumTemplateLoads) {
   auto again = parseJobFile(writeJobFile(j));
   CAM_ASSERT(again.ok());
   CAM_EXPECT(again.value().fixtures.size() == 2);
+}
+
+// The InfiMaker K1 placeholder (RFC 0010): a table-table B/C machine loads in hsim.machine/3,
+// every published or guessed value is marked, and the file round-trips through the writer.
+// Loading is all it does: the machine model still refuses rotary joints.
+CAM_TEST(HsimSetup, InfimakerK1PlaceholderLoads) {
+  auto r = parseMachineFile(testing::readDataFile("fixtures/hsim/machines/infimaker_k1.machine.json"));
+  if (!r.ok()) testing::reportFailure(__FILE__, __LINE__, r.error().message);
+  CAM_ASSERT(r.ok());
+  const MachineFile& f = r.value();
+  const MachineDefinition& m = f.machine;
+  CAM_EXPECT(f.id == "infimaker-k1");
+  CAM_EXPECT(m.kinematicType == KinematicType::kTableTable);
+  CAM_EXPECT(m.workpieceLink == "platter");
+  CAM_EXPECT(m.toolCapacity == 6);
+  CAM_EXPECT(!f.toolChanger.has_value());  // no umbrella changer: the K1's changer is not expressible yet
+  CAM_ASSERT(m.links.size() == 6);
+  const Link& b = m.links[2];
+  CAM_EXPECT(b.address == "B" && b.joint.type == JointType::kRotary && !b.joint.continuous);
+  CAM_EXPECT_NEAR(b.joint.min, degToRad(-30.0), 1e-12);
+  CAM_EXPECT_NEAR(b.joint.max, degToRad(110.0), 1e-12);
+  const Link& c = m.links[3];
+  CAM_EXPECT(c.address == "C" && c.joint.type == JointType::kRotary && c.joint.continuous);
+  CAM_EXPECT(c.parent == "trunnion");
+  // Every published or guessed value is marked; with any placeholder every run is "cannot verify".
+  for (const char* k : {"controller", "max_spindle_rpm", "tool_capacity", "links[2].joint.origin",
+                        "links[2].joint.min_deg", "links[2].joint.max_deg", "links[3].joint.origin",
+                        "links[3].joint.continuous", "links[4].joint.min", "links[1].joint.min", "links[5].joint.min",
+                        "capabilities.tool_center_point", "spindle.gauge_point", "bodies[0].radius",
+                        "controller_profile.control", "kinematic_type"})
+    if (!isPlaceholder(f, k)) testing::reportFailure(__FILE__, __LINE__, std::string("K1 value not marked: ") + k);
+  auto again = parseMachineFile(writeMachineFile(f));
+  if (!again.ok()) testing::reportFailure(__FILE__, __LINE__, again.error().message);
+  CAM_ASSERT(again.ok());
+  CAM_EXPECT(again.value().placeholders.size() == f.placeholders.size());
+  CAM_EXPECT(again.value().machine.kinematicType == KinematicType::kTableTable);
 }
 
 // Finding H: the two examples in docs/formats/hsim-setup.md, copied verbatim (machine file and
