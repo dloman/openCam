@@ -186,8 +186,13 @@ the M06, the changer may be anywhere in X/Y and the M06 is accepted only if ever
 stays more than the near-miss clearance below the lowest point it may reach: the lower of
 gauge line + `underside_z` and gauge line - longest tool, or, with `underside_z` a placeholder,
 gauge line - longest tool - 50 mm (an assumed margin for the pocket blocks). Otherwise the M06 is
-"cannot verify" on its line. Tools left in the carousel from other jobs are not seen: the job's
-tools are taken as the only ones in it.
+"cannot verify" on its line. **Tools from other jobs:** copy the whole TOOL OFFSET page into
+the job's `length_offsets`, not only the job's tools. An H register no job tool uses, with a
+non-zero H (or the reference tool's register), is a tool hanging in the carousel: its length is
+L = H - S (S from `tool_length_reference`; for the shop's Haimer scheme L = H + Haimer length)
+and it counts toward the longest tool. Its radius is unknown, so with any such register every M06
+uses the height bound above. A tool in the carousel whose H is not in the job file, or whose H is
+stale or was never touched off, is not seen.
 
 **Controller profile.** Settings from the control's settings pages that the program text does
 not show. All keys required. Values the shop has not confirmed are `"unset"` where the key

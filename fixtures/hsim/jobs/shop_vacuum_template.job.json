@@ -1,0 +1,294 @@
+{
+  "schema": "hsim.job/3",
+  "units": "inch",
+  "description": "TEMPLATE for a job on the shop's Haas with the VACUUM TABLE on the machine (classic control in INCH). Same as shop_template.job.json except the work holding: the stock sits on the vacuum plate (25 in long in X, 18 in deep in Y, 3/4 in thick, measured by the founder) and the vacuum switch box stands on the machine table to the right of the plate. The vacuum plate is often on the machine but not always, so it lives in the job file, not the machine file. Every number is a PLACEHOLDER: the plate size is measured, but where the plate and the switch sit relative to G54 changes with each job. Copy this file per job, fill it in, delete each value's entry from placeholders. See docs/formats/hsim-setup.md.",
+  "machine_id": "shop-haas-vmc",
+  "work_offsets": {
+    "G54": [
+      -15.0,
+      -8.0,
+      -12.0
+    ]
+  },
+  "length_offsets": {
+    "1": {
+      "geometry": 0.0,
+      "wear": 0.0
+    },
+    "2": {
+      "geometry": -2.0,
+      "wear": 0.0
+    },
+    "3": {
+      "geometry": -1.5,
+      "wear": 0.0
+    },
+    "4": {
+      "geometry": -1.0,
+      "wear": 0.0
+    }
+  },
+  "diameter_offsets": {
+    "2": {
+      "geometry": 0.5,
+      "wear": 0.0
+    },
+    "3": {
+      "geometry": 0.375,
+      "wear": 0.0
+    }
+  },
+  "tool_library": {
+    "schema": "cam.tools/1",
+    "units": "inch",
+    "tools": [
+      {
+        "id": "t2",
+        "number": 2,
+        "length_offset": 2,
+        "diameter_offset": 2,
+        "description": "PLACEHOLDER: 1/2 in 3FL flat end mill",
+        "cutter": {
+          "shape": "flat",
+          "diameter": 0.5,
+          "flute_length": 1.25,
+          "shank_diameter": 0.5,
+          "overall_length": 3.0
+        },
+        "holder": {
+          "name": "PLACEHOLDER: CAT40 ER32 collet chuck",
+          "profile": [
+            [
+              0.875,
+              0.0
+            ],
+            [
+              1.25,
+              0.6
+            ],
+            [
+              1.25,
+              1.4
+            ],
+            [
+              0.8,
+              2.5
+            ]
+          ]
+        },
+        "stick_out": 1.5,
+        "gauge_length": 4.0
+      },
+      {
+        "id": "t3",
+        "number": 3,
+        "length_offset": 3,
+        "diameter_offset": 3,
+        "description": "PLACEHOLDER: 3/8 in 118 deg jobber drill",
+        "cutter": {
+          "shape": "drill",
+          "diameter": 0.375,
+          "tip_angle_deg": 118.0,
+          "flute_length": 2.0,
+          "shank_diameter": 0.375,
+          "overall_length": 4.0
+        },
+        "holder": {
+          "name": "PLACEHOLDER: CAT40 ER32 collet chuck",
+          "profile": [
+            [
+              0.875,
+              0.0
+            ],
+            [
+              1.25,
+              0.6
+            ],
+            [
+              1.25,
+              1.4
+            ],
+            [
+              0.8,
+              2.5
+            ]
+          ]
+        },
+        "stick_out": 2.0,
+        "gauge_length": 4.5
+      },
+      {
+        "id": "t4",
+        "number": 4,
+        "length_offset": 4,
+        "diameter_offset": 4,
+        "description": "PLACEHOLDER: boring bar, 1/2 in bar, insert cutting a 3/4 in bore (cutter diameter = 2 x insert_reach)",
+        "cutter": {
+          "shape": "flat",
+          "diameter": 0.75,
+          "flute_length": 2.0,
+          "shank_diameter": 0.75,
+          "overall_length": 5.0
+        },
+        "holder": {
+          "name": "PLACEHOLDER: CT40 boring bar holder",
+          "profile": [
+            [
+              0.875,
+              0.0
+            ],
+            [
+              1.25,
+              0.6
+            ],
+            [
+              1.25,
+              1.4
+            ],
+            [
+              0.8,
+              2.5
+            ]
+          ]
+        },
+        "stick_out": 2.5,
+        "gauge_length": 5.0
+      }
+    ]
+  },
+  "setup_wcs": "G54",
+  "stock": {
+    "min": [
+      0.0,
+      0.0,
+      -0.5
+    ],
+    "max": [
+      6.0,
+      4.0,
+      0.0
+    ]
+  },
+  "fixtures": [
+    {
+      "name": "vacuum plate",
+      "kind": "plate",
+      "do_not_cut": true,
+      "shape": "box",
+      "min": [
+        -2.0,
+        -2.0,
+        -1.25
+      ],
+      "max": [
+        23.0,
+        16.0,
+        -0.5
+      ]
+    },
+    {
+      "name": "vacuum switch",
+      "kind": "plate",
+      "do_not_cut": true,
+      "shape": "box",
+      "min": [
+        26.5,
+        4.5,
+        -1.25
+      ],
+      "max": [
+        28.0,
+        8.5,
+        2.0
+      ]
+    }
+  ],
+  "subprograms": [],
+  "tool_length_reference": {
+    "kind": "reference_tool",
+    "tool": 1,
+    "gauge_length": 6.0
+  },
+  "length_check_tolerance": 0.002,
+  "g52_at_start": "unset",
+  "boring_bars": [
+    {
+      "tool": 4,
+      "bar_diameter": 0.5,
+      "insert_reach": 0.375,
+      "insert_width": 0.15,
+      "insert_height": 0.15,
+      "insert_direction_deg": "unset"
+    }
+  ],
+  "placeholders": [
+    {
+      "field": "g52_at_start",
+      "note": "G52 shift on the control's work offset page (kept through power-up, RESET and M30 with Setting 33 HAAS); enter [x, y, z] in inch, usually [0, 0, 0]"
+    },
+    {
+      "field": "tool_length_reference.gauge_length",
+      "note": "T1 Haimer length, gauge line to ball tip with the dial at zero-zero (compressed), in inch. Measure one tool's real gauge length and subtract its H: Haimer length = L - H. L = the holder's catalogue gauge-line-to-nose length (CAT40) plus the tool's stick-out measured with calipers; two or three tools should agree"
+    },
+    {
+      "field": "work_offsets.G54",
+      "note": "G54 X, Y, Z from the WORK ZERO OFFSET page (Z: Haimer resting on the part surface at zero-zero)"
+    },
+    {
+      "field": "length_offsets.1",
+      "note": "H1 (the Haimer, reference tool) from the TOOL OFFSET page: should read 0"
+    },
+    {
+      "field": "length_offsets.2",
+      "note": "H2 geometry and wear from the TOOL OFFSET page"
+    },
+    {
+      "field": "length_offsets.3",
+      "note": "H3 geometry and wear from the TOOL OFFSET page"
+    },
+    {
+      "field": "diameter_offsets.2",
+      "note": "D2 geometry and wear from the TOOL OFFSET page (diameter, Setting 40)"
+    },
+    {
+      "field": "diameter_offsets.3",
+      "note": "D3 geometry and wear from the TOOL OFFSET page (diameter, Setting 40)"
+    },
+    {
+      "field": "tool_library.tools[0]",
+      "note": "T2: cutter, holder profile, stick-out, and real gauge length (gauge line to tip; = H2 + Haimer length)"
+    },
+    {
+      "field": "tool_library.tools[1]",
+      "note": "T3: cutter, holder profile, stick-out, and real gauge length (gauge line to tip; = H3 + Haimer length)"
+    },
+    {
+      "field": "length_offsets.4",
+      "note": "H4 (boring bar) geometry and wear from the TOOL OFFSET page"
+    },
+    {
+      "field": "tool_library.tools[2]",
+      "note": "T4 boring bar: cutter (diameter = the bore the insert cuts = 2 x insert_reach), holder profile, stick-out, and real gauge length (= H4 + Haimer length)"
+    },
+    {
+      "field": "boring_bars[0]",
+      "note": "T4 boring bar: bar diameter, insert reach (spindle axis to cutting edge), insert width and height, measured on the bar. Leave insert_direction_deg \"unset\" until the machinist has looked at the oriented bar (M19) on the machine; it is not listed here because \"unset\" only makes the motions that need it cannot verify"
+    },
+    {
+      "field": "length_check_tolerance",
+      "note": "how far H plus the Haimer length may differ from each tool's gauge length (0.002 in proposed)"
+    },
+    {
+      "field": "stock",
+      "note": "stock box in G54 coordinates (part zero on the top-left corner of the stock as the Haimer found it); here a 6 x 4 x 1/2 in plate lying on the vacuum plate"
+    },
+    {
+      "field": "fixtures[0]",
+      "note": "vacuum plate, 25 x 18 x 3/4 in (measured): place it in G54 coordinates; its top is the stock's bottom (Z = minus the stock thickness)"
+    },
+    {
+      "field": "fixtures[1]",
+      "note": "vacuum switch box on the machine table right of the plate, about 1 3/4 in wide, 4 in deep (with cable fittings) and 3 1/4 in tall to the top of its button (photo estimates); place it in G54 coordinates. The cable is not modelled"
+    }
+  ]
+}

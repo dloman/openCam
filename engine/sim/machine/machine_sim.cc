@@ -520,6 +520,24 @@ class Simulator {
         maxGaugeTool_ = n;
       }
     }
+    // H registers the job's tools do not use: tools left in the carousel from other jobs, when
+    // the job file carries the whole TOOL OFFSET page. Their length follows from H = S + L; their
+    // radius is unknown, so with any of them only the height bound is used (fail closed).
+    std::set<int> usedH;
+    for (const auto& t : job_.tools) usedH.insert(t.lengthOffset);
+    const double s = job_.toolLengthReference.offset();
+    for (const auto& [h, reg] : job_.lengthOffsets) {
+      if (usedH.count(h)) continue;
+      const bool isReference = job_.toolLengthReference.kind == setup::ToolLengthReferenceKind::kReferenceTool &&
+                               h == job_.toolLengthReference.referenceTool;
+      if (reg.total() == 0.0 && !isReference) continue;   // an empty row: no tool measured
+      ++offsetOnlyTools_;
+      const double l = reg.total() - s;
+      if (l > maxGauge_) {
+        maxGauge_ = l;
+        maxGaugeTool_ = h;
+      }
+    }
     using setup::isPlaceholder;
     const auto& mf = setup_.machine;
     undersideKnown_ = !isPlaceholder(mf, "tool_changer.underside_z");
@@ -544,12 +562,19 @@ class Simulator {
       geom->mesh = mb.mesh;
       tableBodies_.push_back({mb.name, BodyRole::kMachineBody, link, mb.placement, geom, meshBox(mb.mesh)});
     }
-    const std::string tools = "the longest tool of the job (T" + std::to_string(maxGaugeTool_) + ", gauge length " +
-                              fmt(maxGauge_) + " mm) and the largest tool radius (" + fmt(maxToolRadius_) + " mm)";
+    const std::string tools = "the longest tool (T" + std::to_string(maxGaugeTool_) + ", gauge length " +
+                              fmt(maxGauge_) + " mm) and the largest tool radius of the job (" + fmt(maxToolRadius_) + " mm)";
     assume("tool changer (umbrella, " + std::to_string(spec->pockets) +
            " pockets): at every M06 the carousel, its straight slide between parked and in, and the tools hanging in "
-           "it are one envelope; the pockets hold only the job's tools, hanging from the spindle gauge line at the "
-           "tool-change Z, sized by " + tools + " (a longer tool left in the carousel from another job is not seen)");
+           "it are one envelope; the pockets hold the job's tools" +
+           (offsetOnlyTools_ ? " and " + std::to_string(offsetOnlyTools_) +
+                                   " other tool(s) whose H is in the job file (length L = H - S)"
+                             : std::string()) +
+           ", hanging from the spindle gauge line at the tool-change Z, sized by " + tools +
+           " (a tool in the carousel whose H is not in the job file, or is stale, is not seen)");
+    if (offsetOnlyTools_)
+      assume("the radius of a tool known only by its H is unknown: every M06 uses the height bound (everything on "
+             "the table more than " + fmt(opt_.nearMissClearance) + " mm below the lowest point the changer may reach)");
     if (!changerKnown_)
       assume("tool changer geometry is a placeholder: an M06 verifies only if everything on the table stays more than " +
              fmt(opt_.nearMissClearance) + " mm below the lowest point the changer may reach (tool-change gauge line - " +
@@ -593,7 +618,7 @@ class Simulator {
     if (stock) bodies.push_back(&*stock);
     auto posed = [&](const TableBody& b) { return compose(linkInRoot(at, b.link), b.local); };
 
-    if (!changerKnown_ || !xyKnown) {
+    if (!changerKnown_ || !xyKnown || offsetOnlyTools_) {
       // Bound (no X/Y geometry): the changer may be anywhere in X/Y; it reaches no lower than zLow.
       const double zLow = undersideKnown_ ? std::min(g.z + spec.undersideZ, tips) : tips - kUnknownChangerMargin;
       const TableBody* highest = nullptr;
@@ -603,7 +628,9 @@ class Simulator {
         if (z > top) top = z, highest = b;
       }
       if (highest && top >= zLow - opt_.nearMissClearance)
-        cannotHere(std::string(!changerKnown_ ? "its geometry is a placeholder" : "X/Y are not known at this M06") +
+        cannotHere(std::string(!changerKnown_ ? "its geometry is a placeholder"
+                               : !xyKnown     ? "X/Y are not known at this M06"
+                                              : "a tool known only by its H has no known radius") +
                    ", and '" + highest->name + "' reaches machine Z " + fmt(top) + ", not more than " +
                    fmt(opt_.nearMissClearance) + " mm below Z " + fmt(zLow) +
                    ", the lowest point the carousel or a tool hanging in it may reach");
@@ -2612,8 +2639,9 @@ class Simulator {
   int root_ = -1;                     // link the carousel is fixed to (the tree's root)
   bool changerKnown_ = false;         // all four geometry values are measurements (no placeholder)
   bool undersideKnown_ = false;
-  double maxGauge_ = 0.0, maxToolRadius_ = 0.0;   // over every tool of the job
+  double maxGauge_ = 0.0, maxToolRadius_ = 0.0;   // over every tool of the job (and offset-only H)
   int maxGaugeTool_ = 0;
+  int offsetOnlyTools_ = 0;   // H registers of tools not in the job: radius unknown, height bound only
   std::vector<TableBody> tableBodies_;   // fixtures and table-side machine bodies (not the stock)
 };
 

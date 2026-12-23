@@ -1264,3 +1264,28 @@ CAM_TEST(HsimSetup, ToolChangerKey) {
                         "tool_changer.underside_z"})
     CAM_EXPECT(isPlaceholder(shop.value(), k));
 }
+
+// The vacuum-table template: same scheme as shop_template, the stock on the measured vacuum
+// plate (25 x 18 x 3/4 in) and the vacuum switch box, which stands taller than the stock top.
+CAM_TEST(HsimSetup, ShopVacuumTemplateLoads) {
+  auto r = parseJobFile(jobText("shop_vacuum_template"));
+  if (!r.ok()) testing::reportFailure(__FILE__, __LINE__, r.error().message);
+  CAM_ASSERT(r.ok());
+  const JobFile& j = r.value();
+  CAM_EXPECT(j.machineId == "shop-haas-vmc");
+  CAM_EXPECT(j.toolLengthReference.kind == ToolLengthReferenceKind::kReferenceTool);
+  CAM_ASSERT(j.fixtures.size() == 2);
+  const Box3& plate = j.fixtures[0].shape.box;
+  CAM_EXPECT(j.fixtures[0].kind == FixtureKind::kPlate);
+  CAM_EXPECT_NEAR(plate.max.x - plate.min.x, 25.0 * 25.4, 1e-9);
+  CAM_EXPECT_NEAR(plate.max.y - plate.min.y, 18.0 * 25.4, 1e-9);
+  CAM_EXPECT_NEAR(plate.max.z - plate.min.z, 0.75 * 25.4, 1e-9);
+  CAM_EXPECT_NEAR(plate.max.z, j.stock.min.z, 1e-9);  // the stock lies on the plate
+  CAM_EXPECT(j.fixtures[1].shape.box.max.z > j.stock.max.z);
+  bool fixturePlaceholders = false;
+  for (const auto& p : j.placeholders) fixturePlaceholders |= p.field == "fixtures[0]" || p.field == "fixtures[1]";
+  CAM_EXPECT(fixturePlaceholders);
+  auto again = parseJobFile(writeJobFile(j));
+  CAM_ASSERT(again.ok());
+  CAM_EXPECT(again.value().fixtures.size() == 2);
+}

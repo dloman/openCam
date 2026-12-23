@@ -176,6 +176,47 @@ CAM_TEST(ToolChanger, LongToolInTheCarouselHitsATallPart) {
   CAM_EXPECT(stockHit);
 }
 
+// The whole TOOL OFFSET page in the job file: an H register no job tool uses is a tool left in
+// the carousel. Its length is L = H - S (S = 0 here, kind tool_length); its radius is unknown, so
+// every M06 falls back to the height bound. An H of 0 is an empty row.
+CAM_TEST(ToolChanger, OffsetOnlyToolCountsByLengthAndUsesTheBound) {
+  {
+    // H7 = 300 (no T7 in the job): hangs to base Z-300, so the short post (Z-150) is not
+    // provably far: cannot verify on both M06 lines, never a contact (no radius, no envelope).
+    setup::Setup s = changerSetup();
+    s.job.lengthOffsets[7] = {300, 0};
+    addPost(s, 250);
+    const auto r = run(s, knownStart());
+    CAM_EXPECT(countOn(r, IssueKind::kCannotVerify, kFirstM06) == 1);
+    CAM_EXPECT(countOn(r, IssueKind::kCannotVerify, kSecondM06) == 1);
+    CAM_EXPECT(countOn(r, IssueKind::kToolChangerContact, kFirstM06) == 0);
+    bool named = false;
+    for (const auto& is : r.issues)
+      named |= is.line == kFirstM06 && is.message.find("known only by its H") != std::string::npos;
+    if (!named) std::printf("%s", describe(r).c_str());
+    CAM_EXPECT(named);
+  }
+  {
+    // H7 = 100, shorter than T3 (115): the bound is zLow = min(-60, -115); the post is far.
+    setup::Setup s = changerSetup();
+    s.job.lengthOffsets[7] = {90, 10};
+    addPost(s, 250);
+    const auto r = run(s, knownStart());
+    if (r.status != RunStatus::kVerified) std::printf("%s", describe(r).c_str());
+    CAM_EXPECT(r.status == RunStatus::kVerified);
+    bool stated = false;
+    for (const auto& a : r.assumptions) stated |= a.find("1 other tool(s) whose H is in the job file") != std::string::npos;
+    CAM_EXPECT(stated);
+  }
+  {
+    // An empty row (H = 0) is not a tool: the exact envelope check still runs and finds the post.
+    setup::Setup s = changerSetup();
+    s.job.lengthOffsets[7] = {0, 0};
+    addPost(s, 300);
+    CAM_EXPECT(countOn(run(s, knownStart()), IssueKind::kToolChangerContact, kFirstM06) == 1);
+  }
+}
+
 CAM_TEST(ToolChanger, PlaceholdersAreCannotVerifyUnlessProvablyFar) {
   for (const char* field : {"tool_changer.diameter", "tool_changer.center_in", "tool_changer"}) {
     setup::Setup s = changerSetup();

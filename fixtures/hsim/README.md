@@ -12,6 +12,7 @@ Machine and job files in the formats of `docs/formats/hsim-setup.md`.
 | `jobs/vise_basic.job.json`, `jobs/vise_tall.job.json`, `jobs/clamps_plate.job.json` | The three V9 provisional setups (`tests/hsim/setups/*.json`) converted to `hsim.job/3` (`g52_at_start: [0, 0, 0]`) (`tool_length_reference: tool_length`, H = gauge length), for `test_vmc`. Each job keeps the table as a fixture box, as V9 had it. |
 | `fusion/` | Hand-written programs in the style of the shop's Fusion 360 post, with an inch test machine (`g53_ignores_length_offset: true`) and a five-tool vise job, for `tests/hsim/fusion_post_test.cc`. See `fusion/README.md` |
 | `jobs/shop_template.job.json` | **TEMPLATE**, in inch, for `shop-haas-vmc`: the Haimer is reference tool T1 with H1 = 0 (`reference_tool`), other H values touched off on the table setter relative to it, G54 Z set with the Haimer on the part, a vise and two tools (T2, T3). Every value is a PLACEHOLDER (listed in its `placeholders`), so pre-run reports "cannot verify" until the founder fills it in from the control's offset pages. Copy it per job. |
+| `jobs/shop_vacuum_template.job.json` | **TEMPLATE**, like `shop_template` but with the vacuum table instead of the vise: the vacuum plate (25 x 18 x 3/4 in, measured) under a 6 x 4 x 1/2 in stock and the vacuum switch box (photo estimates, taller than the stock top) on the table beside it. Where both sit relative to G54 changes per job, so both are PLACEHOLDERS. |
 
 ## What the founder needs to supply for the shop machine
 

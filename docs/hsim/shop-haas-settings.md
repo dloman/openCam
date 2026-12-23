@@ -192,16 +192,21 @@ are deliberately not recorded here.
     carousel's outer diameter over the pocket blocks; (c) spindle axis to carousel centre in X and
     Y, parked; (d) the same slid in (stop a tool change part-way, or ask the Haas service manual
     for the carousel travel); (e) does the head move up further during the exchange (it only adds
-    clearance; hsim does not need it). Also: **are tools from other jobs left in the carousel?**
-    hsim sizes the hanging tools from the job's own tool list; a longer tool left in a pocket
-    would hang lower than hsim assumes.
+    clearance; hsim does not need it). **Tools from other jobs** stay in the carousel. hsim
+    sizes the hanging tools from the job's tool list plus every other H register in the job file,
+    so copy the whole TOOL OFFSET page into each job (founder: photo of the page to come). A tool
+    loaded without being touched off, or with a stale H, is not seen. A real tool-management
+    mechanism (which tool is in which pocket, with its holder) is planned for later.
 16. **Renishaw TS27R tool setter** (permanent, right rear of the machine table, base on the
     table): modelled as a table body `tool_setter`, a placeholder box from the founder's photos
     (0.5 - 7 in left of the table's right edge, 0.75 - 5 in forward of its rear edge, 0 - 4 in
     above the table top; stylus disc about 3 3/4 in above the table, 5 1/2 in from the right edge,
-    2 in from the rear). Confirm the box, and the table body's own edges it is placed from. Open:
-    the black two-button box on a cable in front of the setter (height unknown; not modelled).
-    The vacuum table (3/4 in thick, 18 x 25 in) is a job fixture, not part of the machine file.
+    2 in from the rear). Confirm the box, and the table body's own edges it is placed from. The
+    black two-button box on a cable in front of the setter is the vacuum table's switch (about
+    3 1/4 in tall to the top of its button, 1 - 2 1/2 in from the table's right edge, 7 1/2 - 11 1/2
+    in forward of the rear edge; founder's photos). The vacuum plate (25 in in X, 18 in in Y,
+    3/4 in thick, measured) is often on the machine but not always: plate and switch are job
+    fixtures, not machine bodies; see `fixtures/hsim/jobs/shop_vacuum_template.job.json`.
 17. **P-Cool nozzle box** on the right (+X) side of the spindle head: a placeholder head body
     `pcool_nozzle_box` (about 5 x 5 in, from 1/2 in above the nose face up, starting about 4 in
     right of the spindle axis; Y position and height guessed). Confirm its size and position. The
