@@ -1711,3 +1711,20 @@ CAM_TEST(Review, NonMotionBlocksInCompAreLimited) {
   CAM_EXPECT(interpret(head + "M8\n(COMMENT)\n" + tail, o).ok());
   CAM_EXPECT(interpret(head + "Z-1.1\n" + tail, o).ok());
 }
+
+// Review finding 2: a canned cycle started with the tool below R. The interpreter used to emit
+// one diagonal rapid from (x0, y0, z0) to (hole, R); the control either moves XY at z0 first and
+// then Z up to R, or raises Z first, and which one is not documented. Refused (cannot verify).
+CAM_TEST(Review, CycleFromBelowRIsNotADiagonal) {
+  const std::string p = "G90 G0 X0. Y0. Z-5.\nG98 G81 X50. Y0. Z-10. R2. F100.\nG80\nM30\n";
+  auto r = interpret(p);
+  CAM_ASSERT(!r.ok());
+  CAM_EXPECT(contains(r.error().message, "line 2:"));
+  CAM_EXPECT(contains(r.error().message, "below the R plane"));
+  CAM_EXPECT(interpretRefusal(p) == RefusalKind::kCannotVerify);
+  // Starting at R or above is unchanged: no diagonal rapid.
+  auto ok = interpret("G90 G0 X0. Y0. Z2.\nG98 G81 X50. Y0. Z-10. R2. F100.\nG80\nM30\n");
+  CAM_ASSERT(ok.ok());
+  for (const auto& m : ok.value().motions)
+    if (m.fromCycle) CAM_EXPECT(m.from.z == m.to.z || (m.from.x == m.to.x && m.from.y == m.to.y));
+}

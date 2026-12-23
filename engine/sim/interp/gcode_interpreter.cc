@@ -1298,6 +1298,15 @@ class Machine {
   Status runCycleAt(Vec2 hole) {
     if (!known(pos_.z)) return err(K::kUnknownPosition, "canned cycle from an unknown Z");
     const int g = motion_;
+    // Tool below R at the start of a hole (review finding 2): the control either moves XY at the
+    // current Z and then rapids up to R, or raises Z first; the order is not documented, and
+    // `clear` below would draw one diagonal rapid that is neither. G77 is exempt: its R is the
+    // bottom of the part and the tool rapids in at its current level.
+    if (g != 77 && pos_.z < cycleR_ - kEps)
+      return err(K::kCannotVerify, "canned cycle started with the tool at Z" + fmt(pos_.z / scale_) +
+                                       ", below the R plane R" + fmt(cycleR_ / scale_) +
+                                       ": the order of the XY move and the rise to R is not documented "
+                                       "(cannot verify)");
     const double retractZ = returnToInitial_ ? initialZ_ : cycleR_;
     const double clear = g == 77 ? pos_.z : std::max(pos_.z, cycleR_);
     auto at = [&](double z) { return Vec3{hole.x, hole.y, z}; };
