@@ -1,0 +1,48 @@
+{
+  "schema": "hsim.job/3",
+  "units": "mm",
+  "description": "100 x 60 x 50 block in a vise on 10 mm parallels. Jaws clamp in Y; jaw tops 10 mm below the part top. Converted from tests/hsim/setups/vise_tall.json (V9); all G-code and numbers are test data, not measurements of the shop's machine.",
+  "machine_id": "test-vmc-synthetic",
+  "work_offsets": {
+    "G54": [-350.0, -200.0, -400.0]
+  },
+  "length_offsets": {
+    "6": {"geometry": 95.0, "wear": 0.0},
+    "7": {"geometry": 100.0, "wear": 0.0}
+  },
+  "diameter_offsets": {
+    "6": {"geometry": 10.0, "wear": 0.0},
+    "7": {"geometry": 10.0, "wear": 0.0}
+  },
+  "tool_library": {
+    "schema": "cam.tools/1",
+    "units": "mm",
+    "tools": [
+      {"id": "t6", "number": 6, "length_offset": 6, "diameter_offset": 6,
+       "description": "10 mm 3FL flat end mill, 32 mm flutes",
+       "cutter": {"shape": "flat", "diameter": 10.0, "flute_length": 32.0, "shank_diameter": 10.0, "overall_length": 85.0},
+       "holder": {"name": "CT40 ER32 collet chuck", "profile": [[22.0, 0.0], [31.75, 15.0], [31.75, 35.0], [20.0, 60.0]]},
+       "stick_out": 35.0, "gauge_length": 95.0},
+      {"id": "t7", "number": 7, "length_offset": 7, "diameter_offset": 7,
+       "description": "10 mm 3FL flat end mill, 12 mm flutes, long reach",
+       "cutter": {"shape": "flat", "diameter": 10.0, "flute_length": 12.0, "shank_diameter": 10.0, "overall_length": 80.0},
+       "holder": {"name": "CT40 ER32 collet chuck", "profile": [[22.0, 0.0], [31.75, 15.0], [31.75, 35.0], [20.0, 60.0]]},
+       "stick_out": 40.0, "gauge_length": 100.0}
+    ]
+  },
+  "setup_wcs": "G54",
+  "stock": {"min": [0.0, 0.0, -50.0], "max": [100.0, 60.0, 0.0]},
+  "fixtures": [
+    {"name": "fixed jaw", "kind": "vise_jaw", "do_not_cut": true, "shape": "box", "min": [-30.0, -20.0, -130.0], "max": [130.0, 0.0, -10.0]},
+    {"name": "moving jaw", "kind": "vise_jaw", "do_not_cut": true, "shape": "box", "min": [-30.0, 60.0, -130.0], "max": [130.0, 80.0, -10.0]},
+    {"name": "front parallel", "kind": "parallel", "do_not_cut": true, "shape": "box", "min": [-10.0, 2.0, -60.0], "max": [110.0, 8.0, -50.0]},
+    {"name": "back parallel", "kind": "parallel", "do_not_cut": true, "shape": "box", "min": [-10.0, 52.0, -60.0], "max": [110.0, 58.0, -50.0]},
+    {"name": "vise base", "kind": "vise_body", "do_not_cut": true, "shape": "box", "min": [-30.0, 0.0, -130.0], "max": [130.0, 60.0, -60.0]},
+    {"name": "table", "kind": "table", "do_not_cut": true, "shape": "box", "min": [-300.0, -150.0, -170.0], "max": [400.0, 210.0, -130.0]}
+  ],
+  "subprograms": [],
+  "tool_length_reference": {"kind": "tool_length"},
+  "length_check_tolerance": 0.05,
+  "g52_at_start": [0, 0, 0],
+  "placeholders": []
+}

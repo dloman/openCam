@@ -46,3 +46,15 @@ cc_library(
         "//engine/types",
     ],
 )
+
+cc_library(
+    name = "collision_world_conformance",
+    testonly = True,
+    srcs = ["collision_world_conformance.cc"],
+    hdrs = ["collision_world_conformance.h"],
+    deps = [
+        "//engine/ports:collision_world",
+        "//engine/testing:testing_no_main",
+        "//engine/types",
+    ],
+)

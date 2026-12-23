@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Package V8: cycle-time estimate for hsim (docs/hsim/cycle-time.md).
+cc_library(
+    name = "cycle_time",
+    srcs = [
+        "calibration.cc",
+        "cycle_time.cc",
+        "program_events.cc",
+    ],
+    hdrs = [
+        "calibration.h",
+        "cycle_time.h",
+        "program_events.h",
+    ],
+    deps = [
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/setup",
+        "//engine/types",
+    ],
+)
+
+cc_test(
+    name = "cycle_time_test",
+    srcs = ["cycle_time_test.cc"],
+    data = [
+        "//fixtures/gcode/haas_corpus:programs",
+        "//fixtures/hsim:files",
+    ],
+    deps = [
+        ":cycle_time",
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/setup",
+        "//engine/testing",
+        "//engine/types",
+    ],
+)

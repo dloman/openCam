@@ -23,6 +23,7 @@ approved_licenses:
   - Apache-2.0
   - Apache-2.0 WITH LLVM-exception   # Wasmtime; approved by the founder 2026-12-14
   - PSF-2.0                 # CPython; approved by the founder 2026-12-14
+  - CC0-1.0                 # public-domain dedication (dlmalloc in the Emscripten runtime); approved by the founder 2026-12-21
   - BSD-2-Clause
   - BSD-3-Clause
   - MIT
@@ -95,6 +96,58 @@ dependencies:
     shipped: false
     replacement: none-planned
 
+  - name: three
+    kind: library
+    package: //third_party/three
+    version: "0.188.0"   # npm tarball three-0.188.0.tgz, sha256 6a831e501974e52888e996ef7f02dd6e4d964e469717f3171249a14049d8b8d9 (npm sha512 integrity matched)
+    license: MIT
+    tier: A
+    port: Renderer   # JavaScript interface in app/web/renderer.js (task A4, hsim)
+    adapter: //app/adapters/three
+    include_prefixes: []   # JavaScript only: imported as "three" through the import map in app/web/index.html, by the adapter alone
+    owner: app
+    shipped: false
+    replacement: none-planned
+
+  - name: fcl
+    kind: library
+    package: //third_party/fcl
+    version: "0.7.0"   # tag 0.7.0 (latest release, checked on GitHub 2026-12-21), archive sha256 90409e940b24045987506a6b239424a4222e2daf648c86dd146cbcb692ebdcbc (matches the BCR fcl module); built without octomap by third_party/fcl/fcl.BUILD
+    license: BSD-3-Clause   # LICENSE in the archive; no source file under another license (checked 2026-12-21)
+    tier: A
+    port: CollisionWorld
+    adapter: //engine/adapters/fcl
+    include_prefixes: ["fcl/"]
+    owner: verification
+    shipped: false
+    replacement: none-planned   # Coal (BSD-2-Clause) is the fallback (task V4)
+
+  - name: eigen
+    kind: library
+    package: //third_party/eigen
+    version: "3.4.1"   # BCR module eigen 3.4.1.bcr.2, archive sha256 b93c667d1b69265cdb4d9f30ec21f8facbbe8b307cf34c0b9942834c6d4fdbe2; dependency of FCL only
+    license: MPL-2.0   # not marked "Incompatible With Secondary Licenses"; a few files Apache-2.0 / BSD-3-Clause; LGPL files excluded by the BCR target and blocked by EIGEN_MPL2_ONLY
+    tier: A
+    port: CollisionWorld   # reached only through FCL's headers in the FCL adapter
+    adapter: //engine/adapters/fcl
+    include_prefixes: ["Eigen/", "unsupported/Eigen/"]
+    owner: verification
+    shipped: false
+    replacement: none-planned
+
+  - name: ccd
+    kind: library
+    package: //third_party/ccd
+    version: "2.1"   # libccd v2.1 (latest release), BCR module ccd 2.1.0.bcr.2, archive sha256 542b6c47f522d581fbf39e51df32c7d1256ac0c626e7c2b41f1040d4b9d50d1e; dependency of FCL only, double precision
+    license: BSD-3-Clause   # BSD-LICENSE in the archive; the LGPL test framework under src/testsuites is not built
+    tier: A
+    port: CollisionWorld   # linked into FCL; the adapter never includes libccd headers
+    adapter: //engine/adapters/fcl
+    include_prefixes: ["ccd/"]
+    owner: verification
+    shipped: false
+    replacement: none-planned
+
   - name: libarea-fitarcs
     kind: ported
     version: "2752cd989f53e9e2f52663e731ebfdf3bff2ebe8"
@@ -129,5 +182,54 @@ dependencies:
     license: LGPL-2.1-or-later   # notices kept in post/posts/haas/haas_post.py
     tier: A
     owner: output
+    shipped: false
+    replacement: none-planned
+
+  # Emscripten runtime: code from the Emscripten toolchain that is compiled into the shipped
+  # WebAssembly engine (hsim_engine.js / .wasm), unlike the compiler itself, which is a build tool
+  # (MODULE.bazel). Version follows the emsdk module (emscripten-version.txt in the toolchain).
+  # Licenses read from the toolchain's own LICENSE files on 2026-12-21. Their notices must ship
+  # with the hsim site (app/web), together with three.js and FCL/Eigen/libccd.
+  - name: emscripten-runtime
+    kind: library
+    version: "7.0.5"   # emsdk 7.0.5
+    license: MIT   # Emscripten is "MIT OR NCSA" (emscripten/LICENSE); used under MIT. JS glue, libc wrappers, emscripten system/lib code
+    tier: A
+    port: none   # toolchain runtime under our own code, like the C++ standard library in native builds
+    include_prefixes: []
+    owner: app
+    shipped: false
+    replacement: none-planned
+
+  - name: emscripten-musl
+    kind: library
+    version: "7.0.5"   # musl as bundled in emscripten 7.0.5 (system/lib/libc/musl)
+    license: MIT   # system/lib/libc/musl/COPYRIGHT
+    tier: A
+    port: none   # C library under our own code
+    include_prefixes: []
+    owner: app
+    shipped: false
+    replacement: none-planned
+
+  - name: emscripten-llvm-runtimes
+    kind: library
+    version: "7.0.5"   # libc++, libc++abi, compiler-rt, libunwind as bundled in emscripten 7.0.5
+    license: Apache-2.0 WITH LLVM-exception   # system/lib/{libcxx,libcxxabi,compiler-rt,libunwind}/LICENSE.TXT
+    tier: A
+    port: none   # C++ standard library under our own code
+    include_prefixes: []
+    owner: app
+    shipped: false
+    replacement: none-planned
+
+  - name: emscripten-dlmalloc
+    kind: library
+    version: "7.0.5"   # system/lib/dlmalloc.c, Emscripten's default allocator (MALLOC=dlmalloc)
+    license: CC0-1.0   # "released to the public domain, as explained at creativecommons.org/publicdomain/zero/1.0/" (dlmalloc.c header)
+    tier: A
+    port: none   # memory allocator under our own code
+    include_prefixes: []
+    owner: app
     shipped: false
     replacement: none-planned

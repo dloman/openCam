@@ -33,6 +33,11 @@ class HeightMapStock final : public StockModel {
   Result<Region2D> materialAtZ(SnapshotId snapshot, double z) const override;
   Result<double> topAt(SnapshotId snapshot, Vec2 xy) const override;
 
+  // Not part of the StockModel port (callers that hold a HeightMapStock directly):
+  // Frees a snapshot; later use of its id is kNotFound. Snapshots share nothing, so the others
+  // are unaffected. Long simulations release each snapshot once a newer one replaces it.
+  Status release(SnapshotId snapshot);
+
   struct Grid {
     Vec2 origin;          // min corner of the stock box in XY
     int nx = 0, ny = 0;
@@ -42,7 +47,12 @@ class HeightMapStock final : public StockModel {
     double& at(int i, int j) { return h[static_cast<std::size_t>(j) * nx + i]; }
     double at(int i, int j) const { return h[static_cast<std::size_t>(j) * nx + i]; }
     Vec2 center(int i, int j) const { return origin + Vec2{(i + 0.5) * cell, (j + 0.5) * cell}; }
+    // A column cut down to the stock bottom holds no material (through holes, cut-offs).
+    bool empty(int i, int j) const { return at(i, j) <= bottom + 1e-9; }
   };
+  // Read-only view of a snapshot's grid (the cell layout createBox() documents above), for
+  // readers that need every cell (the V4 stock mesh export).
+  Result<std::shared_ptr<const Grid>> snapshotGrid(SnapshotId snapshot) const { return find(snapshot); }
 
  private:
   Result<std::shared_ptr<const Grid>> find(SnapshotId id) const;

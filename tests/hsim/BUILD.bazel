@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Task V9: hsim fault-injection set, clean set, and the release-gate runner.
+filegroup(
+    name = "assets",
+    srcs = ["manifest.json"] + glob([
+        "faults/*.nc",
+        "clean/*.nc",
+        "jobs/*.json",
+        "machines/*.json",
+    ]),
+)
+
+cc_library(
+    name = "fault_set",
+    testonly = True,
+    srcs = [
+        "fault_set.cc",
+        "hsim_json.cc",
+    ],
+    hdrs = [
+        "fault_set.h",
+        "hsim_json.h",
+    ],
+    deps = [
+        "//engine/adapters/fcl",
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/machine",
+        "//engine/sim/setup",
+        "//engine/types",
+    ],
+)
+
+cc_test(
+    name = "fault_set_test",
+    # Every case runs twice through the V4 machine simulation (about two minutes in fastbuild).
+    size = "medium",
+    timeout = "long",
+    srcs = ["fault_set_test.cc"],
+    data = [
+        ":assets",
+        "//fixtures/hsim:files",
+        "//fixtures/hsim:fusion",
+    ],
+    deps = [
+        ":fault_set",
+        "//engine/testing",
+    ],
+)
+
+# Hand-written programs in the style of the shop's Fusion 360 Haas post (fixtures/hsim/fusion).
+cc_test(
+    name = "fusion_post_test",
+    size = "medium",
+    srcs = ["fusion_post_test.cc"],
+    data = [
+        ":assets",
+        "//fixtures/hsim:fusion",
+    ],
+    deps = [
+        ":fault_set",
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/setup",
+        "//engine/testing",
+    ],
+)

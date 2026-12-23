@@ -6,7 +6,7 @@ follow-up decision record in `docs/decisions/`.
 
 Background: the project is a CNC CAM engine (C++ engine, later a desktop UI and possibly a hosted
 service). It is licensed AGPL-3.0-or-later as a pure AGPL project: no CLA, no proprietary dual
-license, contributions under the DCO 1.1. Revenue is planned from support, services, and hosting.
+license, contributions under the project license (no DCO sign-off since 2026-12-22). Revenue is planned from support, services, and hosting.
 
 ## 1. License choice
 
@@ -14,8 +14,9 @@ license, contributions under the DCO 1.1. Revenue is planned from support, servi
       FSF's future versions apply. Do we accept that?
 - [ ] Without a CLA, the project can never relicense, offer a commercial license, or move off
       the AGPL without every contributor's consent. Confirm the founder accepts this for good.
-- [ ] Does DCO sign-off (CONTRIBUTING.md, enforced in CI by `.github/workflows/dco.yml`) give
-      enough provenance assurance? Do contributions made in employees' work time need employer
+- [ ] The founder dropped DCO sign-off (2026-12-22): contributors only confirm, by opening a
+      pull request, that they may submit the work (CONTRIBUTING.md). Is that enough provenance
+      assurance? Do contributions made in employees' work time need employer
       disclaimers? (The AGPL text's "How to Apply" section mentions this.)
 - [ ] Copyright line: is "Copyright (C) 2026 The cam contributors" acceptable, or should files
       name a legal entity or individual authors? Is a project name or trademark needed first?

@@ -24,6 +24,41 @@ Tool makeTool(const char* id, const char* desc, int number, Cutter c, double sti
   t.cuttingData.push_back(cd);
   return t;
 }
+
+// Axis-aligned box [lo, hi] as a closed, outward-oriented mesh (same winding as cube()).
+Mesh boxMesh(Vec3 lo, Vec3 hi) {
+  Mesh m;
+  m.vertices = {{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z},
+                {lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}};
+  m.indices = {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+               1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7};
+  return m;
+}
+
+Link linearLink(const char* name, const char* parent, const char* address, Vec3 axis,
+                const LinearAxisLimits& limits) {
+  Link l;
+  l.name = name;
+  l.parent = parent;
+  l.address = address;
+  l.joint.type = JointType::kLinear;
+  l.joint.axis = axis;
+  l.joint.min = limits.min;
+  l.joint.max = limits.max;
+  l.joint.maxFeed = limits.maxFeed;
+  l.joint.rapidRate = limits.rapidRate;
+  return l;
+}
+
+Link baseLink() {
+  Link l;
+  l.name = "base";
+  return l;  // no parent, fixed joint
+}
+
+MachineBody body(const char* name, const char* link, Vec3 lo, Vec3 hi) {
+  return MachineBody{name, link, boxMesh(lo, hi), Frame::identity()};
+}
 }  // namespace
 
 Tool flatEndMill10() {
@@ -91,6 +126,80 @@ MachineDefinition genericHaasVmc() {
   m.capabilities.cutterCompensation = true;
   m.capabilities.arcsIJKIncremental = true;
   m.capabilities.maxArcSweepRad = kPi;  // conservative: split arcs over 180 deg
+
+  // Kinematics (RFC 0007): the table carries X on the saddle, which carries Y; the head carries
+  // Z. The table moves opposite to the program's X and Y, so the tool moves + relative to the part.
+  m.links = {baseLink(), linearLink("saddle", "base", "Y", {0, -1, 0}, m.y),
+             linearLink("table", "saddle", "X", {-1, 0, 0}, m.x),
+             linearLink("head", "base", "Z", {0, 0, 1}, m.z)};
+  m.workpieceLink = "table";
+  m.spindle.link = "head";
+  m.spindle.gaugePoint = {0.0, 0.0, 0.0};  // gauge line at machine zero in the home pose
+  m.spindle.toolDirection = {0.0, 0.0, -1.0};
+  m.kinematicType = KinematicType::kThreeAxis;
+  // Home pose: the spindle is over the table's +X/+Y end of travel; the table centre comes under
+  // the spindle at X-381 Y-203. Table top 610 mm below the gauge line at Z0 (102 mm at Z-508).
+  m.bodies = {body("table", "table", {-838.0, -381.0, -710.0}, {76.0, -25.0, -610.0}),
+              body("spindle_nose", "head", {-70.0, -70.0, 0.0}, {70.0, 70.0, 120.0})};
+  m.toolChangePosition = Vec3{0.0, 0.0, 0.0};
+  return m;
+}
+
+MachineDefinition genericTrunnionAC() {
+  MachineDefinition m;
+  m.name = "Generic 5-axis trunnion VMC (A tilt, C rotary table)";
+  m.controller = ControllerFamily::kHaas;
+  m.x = {-762.0, 0.0, 16500.0, 25400.0};
+  m.y = {-406.0, 0.0, 16500.0, 25400.0};
+  m.z = {-508.0, 0.0, 16500.0, 25400.0};
+  m.maxSpindleRpm = 12000.0;
+  m.toolCapacity = 20;
+  m.capabilities.cycles = {"G73", "G81", "G82", "G83", "G84", "G85"};
+  m.capabilities.maxArcSweepRad = kPi;
+  m.capabilities.tiltedPlane = true;
+  m.capabilities.toolCenterPoint = true;
+  m.capabilities.inverseTimeFeed = true;
+
+  // Platter (C table) top at z = -610 in the home pose, centred at (-381, -203); the A pivot is
+  // 150 mm below the platter top.
+  const Vec3 platterCentre{-381.0, -203.0, -610.0};
+  const Vec3 pivot{-381.0, -203.0, -760.0};
+
+  Link cradle;
+  cradle.name = "cradle";
+  cradle.parent = "table_x";
+  cradle.address = "A";
+  cradle.joint.type = JointType::kRotary;
+  cradle.joint.axis = {1, 0, 0};
+  cradle.joint.origin = pivot;
+  cradle.joint.min = degToRad(-120.0);
+  cradle.joint.max = degToRad(30.0);
+  cradle.joint.maxFeed = degToRad(10000.0);    // rad/min
+  cradle.joint.rapidRate = degToRad(18000.0);
+
+  Link platter;
+  platter.name = "platter";
+  platter.parent = "cradle";
+  platter.address = "C";
+  platter.joint.type = JointType::kRotary;
+  platter.joint.axis = {0, 0, 1};
+  platter.joint.origin = platterCentre;
+  platter.joint.continuous = true;
+  platter.joint.maxFeed = degToRad(20000.0);
+  platter.joint.rapidRate = degToRad(36000.0);
+
+  m.links = {baseLink(), linearLink("saddle", "base", "Y", {0, -1, 0}, m.y),
+             linearLink("table_x", "saddle", "X", {-1, 0, 0}, m.x), cradle, platter,
+             linearLink("head", "base", "Z", {0, 0, 1}, m.z)};
+  m.workpieceLink = "platter";
+  m.spindle.link = "head";
+  m.spindle.gaugePoint = {0.0, 0.0, 0.0};
+  m.spindle.toolDirection = {0.0, 0.0, -1.0};
+  m.kinematicType = KinematicType::kTableTable;
+  m.bodies = {body("cradle", "cradle", {-581.0, -353.0, -800.0}, {-181.0, -53.0, -640.0}),
+              body("platter", "platter", {-481.0, -303.0, -640.0}, {-281.0, -103.0, -610.0}),
+              body("spindle_nose", "head", {-70.0, -70.0, 0.0}, {70.0, 70.0, 120.0})};
+  m.toolChangePosition = Vec3{0.0, 0.0, 0.0};
   return m;
 }
 
@@ -133,7 +242,7 @@ cldata::Stream clSimpleContour() {
   s.push_back(ProgramStart{"1001", "FIXTURE SIMPLE CONTOUR", true});
   s.push_back(SectionStart{"op-contour", "Contour", "G54", Plane::kXY});
   s.push_back(ToolChange{t.number, t.lengthOffset, t.diameterOffset, t.description, t.assembly.cutter});
-  s.push_back(Spindle{9549.0, true});
+  s.push_back(cldata::Spindle{9549.0, true});
   s.push_back(CoolantRecord{Coolant::kFlood});
   s.push_back(Rapid{{-15.0, -5.0, 25.0}});
   s.push_back(Rapid{{-15.0, -5.0, 5.0}});
@@ -165,7 +274,7 @@ cldata::Stream clDrillCycle() {
   s.push_back(ProgramStart{"1002", "FIXTURE PECK DRILL", true});
   s.push_back(SectionStart{"op-drill", "Peck drill", "G54", Plane::kXY});
   s.push_back(ToolChange{t.number, t.lengthOffset, t.diameterOffset, t.description, t.assembly.cutter});
-  s.push_back(Spindle{5617.0, true});
+  s.push_back(cldata::Spindle{5617.0, true});
   s.push_back(CoolantRecord{Coolant::kFlood});
   s.push_back(Rapid{{15.0, 15.0, 25.0}});
   Cycle c;
@@ -190,7 +299,7 @@ cldata::Stream clHelixRamp() {
   s.push_back(ProgramStart{"1003", "FIXTURE HELIX RAMP", true});
   s.push_back(SectionStart{"op-helix", "Helix bore", "G54", Plane::kXY});
   s.push_back(ToolChange{t.number, t.lengthOffset, t.diameterOffset, t.description, t.assembly.cutter});
-  s.push_back(Spindle{9549.0, true});
+  s.push_back(cldata::Spindle{9549.0, true});
   s.push_back(Rapid{{54.0, 30.0, 25.0}});
   s.push_back(Rapid{{54.0, 30.0, 1.0}});
   // Two full helical turns from z=1 to z=-5 around (50,30), radius 4, CCW, then a flat circle.
@@ -212,7 +321,7 @@ cldata::Stream clTwoTools() {
     const bool isSpot = t == &spot;
     s.push_back(SectionStart{isSpot ? "op-spot" : "op-drill", isSpot ? "Spot" : "Drill", "G54", Plane::kXY});
     s.push_back(ToolChange{t->number, t->lengthOffset, t->diameterOffset, t->description, t->assembly.cutter});
-    s.push_back(Spindle{isSpot ? 4775.0 : 5617.0, true});
+    s.push_back(cldata::Spindle{isSpot ? 4775.0 : 5617.0, true});
     s.push_back(Rapid{{15.0, 15.0, 25.0}});
     Cycle c;
     c.type = isSpot ? CycleType::kDrillDwell : CycleType::kDrill;

@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     Copyright (C) 2026 The cam contributors -->
+<!-- hsim: NC program simulator for the shop's Haas (decision 0009, task A4). Static page; runs
+     entirely in this browser. Programs, machine and job files are never uploaded. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>hsim: Haas program check</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <!-- Pinned three.js (third_party/three); only adapters/three imports it. -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/controls/OrbitControls.js": "./vendor/three/OrbitControls.js"
+      }
+    }
+  </script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="toolbar">
+    <strong class="brand">hsim</strong>
+    <label class="button" title="Machine file (hsim.machine/3)">Machine…<input id="open-machine" type="file" accept=".json,application/json" hidden></label>
+    <span id="machine-name" class="filename">no machine</span>
+    <label class="button" title="Job file (hsim.job/3, mm or inch): offsets, tools, tool length reference, stock, fixtures">Job…<input id="open-job" type="file" accept=".json,application/json" hidden></label>
+    <span id="job-name" class="filename">no job</span>
+    <label class="button" title="Main NC program">Program…<input id="open-program" type="file" accept=".nc,.tap,.txt,.ngc,.cnc,text/plain" hidden></label>
+    <span id="program-name" class="filename">no program</span>
+    <label class="button" title="Subprogram files the job lists (M98); select several at once">Subprograms…<input id="open-subprograms" type="file" accept=".nc,.tap,.txt,.ngc,.cnc,text/plain" multiple hidden></label>
+    <span id="subprogram-names" class="filename">no subprograms</span>
+    <select id="example" title="Load a bundled example: fixture program with an example machine and job">
+      <option value="">Examples…</option>
+      <option value="contour">Simple contour (O1001), test machine: clean</option>
+      <option value="peck">Peck drill (O1002), test machine: clean</option>
+      <option value="crash">Rapid into the vise jaw, test machine: fixture contact</option>
+      <option value="nolength">Missing G43 (tool length), test machine: holder crash</option>
+      <option value="unknown">Unknown code, test machine: cannot verify</option>
+      <option value="placeholder">Simple contour on the shop Haas (PLACEHOLDER machine)</option>
+      <option value="shop">Shop inch job template (table setter, placeholders) on the shop Haas</option>
+      <option value="note">Simple contour with G187 P1: note, still verified</option>
+      <option value="g53">G52 shift, G53 retract, G28 home: machine paths and offset changes</option>
+      <option value="load100k">Load test: 100,000 motions (synthetic; about a minute)</option>
+      <option value="load1m">Load test: 1,000,000 motions (synthetic; many minutes, much memory)</option>
+    </select>
+    <span class="spacer"></span>
+    <span class="hint">or drop files anywhere</span>
+    <label title="Units of every readout (the engine works in mm; the shop's control is in inch)">Units
+      <select id="units">
+        <option value="inch">in</option>
+        <option value="mm">mm</option>
+      </select>
+    </label>
+    <button id="editor-open" title="Fill in the placeholder values of the machine and job files from the control's screens, then download the files">Setup editor</button>
+    <button id="offsets-open" title="Type the control's TOOL OFFSET and WORK ZERO OFFSET pages into the job file (from photos of the control)">Offset pages</button>
+    <button id="checklist-open" title="Print the list of values to read off the control (one line per placeholder)">Checklist</button>
+    <button id="about-open" title="Licences, source code, and what hsim checks">About</button>
+  </header>
+
+  <div id="banner" class="banner banner-idle" role="status" aria-live="polite">
+    <span id="banner-title">Open a machine file, a job file, and an NC program</span>
+    <span id="banner-detail"></span>
+    <span class="spacer"></span>
+    <button id="cancel" title="Stop this check (the result is then not verified)" hidden>Cancel</button>
+  </div>
+  <div id="progress" class="progress" hidden><div id="progress-bar"></div></div>
+
+  <main class="layout">
+    <section class="panel program-panel">
+      <h2>Program <select id="program-select" title="Program shown" hidden></select></h2>
+      <div id="program"></div>
+    </section>
+    <section class="panel view-panel">
+      <div class="view-tools">
+        <label><input type="checkbox" id="show-machine" checked> machine</label>
+        <label><input type="checkbox" id="show-fixtures" checked> fixtures</label>
+        <label><input type="checkbox" id="show-stock" checked> stock</label>
+        <label><input type="checkbox" id="show-path" checked> path</label>
+        <label><input type="checkbox" id="show-tool" checked> tool</label>
+        <button id="frame" title="Fit the view to the work area">Fit</button>
+      </div>
+      <div id="viewport"></div>
+      <div class="legend">
+        <span><i style="background:#e5484d"></i>rapid</span>
+        <span><i style="background:#30a46c"></i>feed</span>
+        <span><i style="background:#0091ff"></i>arc</span>
+        <span><i style="background:#8e4ec6"></i>cycle feed</span>
+        <span><i style="background:#f76b15"></i>cycle rapid</span>
+        <span title="Faint: G28 / G53 / M06 moves, and the other paths V4 checked for the same move (dog-leg, Z first)"><i class="ghost"></i>other paths checked</span>
+        <span><b class="dot dot-error"></b>contact</span>
+        <span><b class="dot dot-warning"></b>near miss</span>
+        <span><b class="dot dot-cannot_verify"></b>cannot verify</span>
+      </div>
+      <div class="transport">
+        <button id="rewind" title="Back to start (Home)">|◀</button>
+        <button id="back" title="Previous block (←)">◀ Block</button>
+        <button id="play" title="Play / pause (space)">Play</button>
+        <button id="step" title="Single block (→)">Block ▶</button>
+        <label title="Accelerated time: machine seconds per second">Speed
+          <select id="speed">
+            <option value="1">1x</option>
+            <option value="2">2x</option>
+            <option value="5">5x</option>
+            <option value="10" selected>10x</option>
+            <option value="25">25x</option>
+            <option value="50">50x</option>
+            <option value="100">100x</option>
+            <option value="max">max</option>
+          </select>
+        </label>
+        <input id="scrub" type="range" min="0" max="10000" value="0" step="1" title="Scrub through the program">
+        <span id="clock" class="clock">0.0 s / 0.0 s</span>
+        <label title="Rapid override for the cycle-time estimate and playback clock (Haas: 5, 25, 50, 100 %)">Rapid
+          <select id="rapid-override">
+            <option value="100" selected>100%</option>
+            <option value="50">50%</option>
+            <option value="25">25%</option>
+            <option value="5">5%</option>
+          </select>
+        </label>
+        <label title="Feed override for the cycle-time estimate and playback clock (Haas: 10..200 %)">Feed
+          <select id="feed-override">
+            <option value="10">10%</option><option value="20">20%</option><option value="30">30%</option>
+            <option value="40">40%</option><option value="50">50%</option><option value="60">60%</option>
+            <option value="70">70%</option><option value="80">80%</option><option value="90">90%</option>
+            <option value="100" selected>100%</option><option value="110">110%</option><option value="120">120%</option>
+            <option value="130">130%</option><option value="140">140%</option><option value="150">150%</option>
+            <option value="160">160%</option><option value="170">170%</option><option value="180">180%</option>
+            <option value="190">190%</option><option value="200">200%</option>
+          </select>
+        </label>
+        <label id="block-delete-view-box" hidden title="The machine file says block delete either way: the program was checked with the switch ON and OFF. The playback shows one of the two runs">Block delete
+          <select id="block-delete-view">
+            <option value="off" selected>OFF</option>
+            <option value="on">ON</option>
+          </select>
+        </label>
+        <button id="prev-issue" title="Previous issue (P)">◀ Issue</button>
+        <button id="next-issue" title="Next issue (N)">Issue ▶</button>
+      </div>
+      <div id="readout" class="readout"></div>
+    </section>
+    <section class="panel issues-panel">
+      <h2>Issues <span id="issue-count" class="count">0</span> <span id="issue-breakdown" class="breakdown"></span></h2>
+      <div id="setup-info" class="setup-info"></div>
+      <div id="placeholders" class="placeholders" hidden></div>
+      <ol id="issues"></ol>
+      <details id="cycle-box" class="section" open>
+        <summary>Cycle time <span id="cycle-total" class="summary-value"></span></summary>
+        <div id="cycle-time" class="section-body"></div>
+      </details>
+      <details id="setup-box" class="section">
+        <summary>Setup: offsets, tools, placeholders</summary>
+        <div id="setup-panel" class="section-body"></div>
+      </details>
+      <details>
+        <summary>What the result depends on (assumptions)</summary>
+        <ul id="assumptions"></ul>
+      </details>
+      <details id="display-notes-box" hidden>
+        <summary>Display notes</summary>
+        <ul id="display-notes"></ul>
+      </details>
+      <p class="caution">hsim narrows risk; it does not replace care. Prove out first runs with single
+        block and feed and rapid override (decision 0009). Times are the V8 cycle-time estimate; it
+        uses placeholder values until the shop measures them (listed under Cycle time).</p>
+    </section>
+  </main>
+
+  <dialog id="editor" class="editor">
+    <div class="editor-head">
+      <h2>Setup editor</h2>
+      <span class="spacer"></span>
+      <button id="editor-check" title="Read the edited files with the engine's own readers">Check files</button>
+      <button id="editor-download-job" title="Write the edited job file (checked by the engine first)">Download job file</button>
+      <button id="editor-download-machine" title="Write the edited machine file (checked by the engine first)">Download machine file</button>
+      <button id="editor-use" title="Run the loaded program with the edited files (they are not saved until downloaded)">Use in simulator</button>
+      <button id="editor-print" title="Print the values still to collect at the machine">Print checklist</button>
+      <button id="editor-offsets" title="Type the control's TOOL OFFSET and WORK ZERO OFFSET pages into the job file">Offset pages</button>
+      <form method="dialog"><button>Close</button></form>
+    </div>
+    <p class="muted">Every placeholder of the loaded files, grouped by the control screen it is read from.
+      A value leaves the placeholder list only when "confirmed from the control" is ticked; typed values
+      that are not confirmed are written but stay placeholders, so hsim keeps saying "cannot verify".
+      Everything stays in this browser.</p>
+    <div id="editor-status" class="editor-status" role="status" aria-live="polite"></div>
+    <div id="editor-body" class="editor-body"></div>
+  </dialog>
+
+  <dialog id="offsets" class="editor offsets">
+    <div class="editor-head">
+      <h2>Offset pages</h2>
+      <span class="spacer"></span>
+      <button id="offsets-check" title="Read the edited job file with the engine's own reader">Check job file</button>
+      <button id="offsets-download" title="Write the edited job file (checked by the engine first)">Download job file</button>
+      <button id="offsets-use" title="Run the loaded program with the edited job file (not saved until downloaded)">Use in simulator</button>
+      <form method="dialog"><button>Close</button></form>
+    </div>
+    <div id="offsets-status" class="editor-status" role="status" aria-live="polite"></div>
+    <details class="offsets-paste">
+      <summary>Paste rows</summary>
+      <p class="muted">One row per line: tool number, H geometry, H wear, D geometry, D wear (tabs, spaces or
+        commas between them; trailing values may be left off), or <code>G54 X Y Z</code> (also G52, G55..G59).
+        A block pasted straight into a cell fills from that cell.</p>
+      <textarea id="offsets-paste" rows="5" spellcheck="false"></textarea>
+      <button id="offsets-paste-apply">Fill the table</button>
+    </details>
+    <div id="offsets-body" class="offsets-body"></div>
+  </dialog>
+
+  <section id="checklist" class="checklist" aria-hidden="true"></section>
+
+  <dialog id="about">
+    <h2>About hsim</h2>
+    <p>hsim checks NC programs for the shop's Haas mill on this computer: the engine is compiled to
+      WebAssembly and runs in this browser. Programs, machine and job files are never uploaded.</p>
+    <p><strong>hsim is free software</strong>, part of openCam, licensed under the
+      <a href="licenses/openCam-AGPL-3.0-LICENSE.txt" target="_blank">GNU Affero General Public License,
+      version 3 or later</a>, with NO WARRANTY. Copyright (C) 2026 The cam contributors.</p>
+    <p><strong>Corresponding source.</strong> As the AGPL requires, the complete source code of this
+      program (engine, WebAssembly build, and this web app) is available from
+      <a id="source-link" href="https://github.com/dloman/openCam" target="_blank" rel="noopener">the
+      openCam repository</a>; this site is built by <code>tools/wasm/serve.sh</code>
+      (<code>//tools/wasm:hsim_site</code>). If you received a copy of this site, you are entitled to
+      the source of the version you received from whoever gave it to you.</p>
+    <h3>Third-party software in this site</h3>
+    <table class="licenses">
+      <tr><th>Component</th><th>Version</th><th>Licence</th><th>Notice</th></tr>
+      <tr><td>three.js (3D viewer)</td><td>0.188.0</td><td>MIT</td><td><a href="vendor/three/LICENSE" target="_blank">LICENSE</a></td></tr>
+      <tr><td>FCL, Flexible Collision Library (contact checks)</td><td>0.7.0</td><td>BSD-3-Clause</td><td><a href="licenses/fcl-0.7.0-LICENSE.txt" target="_blank">LICENSE</a></td></tr>
+      <tr><td>Eigen (used by FCL)</td><td>3.4.1</td><td>MPL-2.0 (some files Apache-2.0, BSD-3-Clause)</td><td><a href="licenses/eigen-3.4.1-COPYING.MPL2.txt" target="_blank">MPL-2.0</a>, <a href="licenses/eigen-3.4.1-COPYING.APACHE.txt" target="_blank">Apache</a>, <a href="licenses/eigen-3.4.1-COPYING.BSD.txt" target="_blank">BSD</a>, <a href="licenses/eigen-3.4.1-COPYING.README.txt" target="_blank">README</a>. Source: <a href="https://gitlab.com/libeigen/eigen/-/tree/3.4.1" target="_blank" rel="noopener">gitlab.com/libeigen/eigen</a></td></tr>
+      <tr><td>libccd (used by FCL)</td><td>2.1</td><td>BSD-3-Clause</td><td><a href="licenses/libccd-2.1-BSD-LICENSE.txt" target="_blank">BSD-LICENSE</a></td></tr>
+      <tr><td>Emscripten runtime (JavaScript glue, libc wrappers)</td><td>7.0.5</td><td>MIT (Emscripten is MIT or NCSA)</td><td><a href="licenses/emscripten-7.0.5-LICENSE.txt" target="_blank">LICENSE</a></td></tr>
+      <tr><td>musl libc (as bundled in Emscripten)</td><td>7.0.5</td><td>MIT</td><td><a href="licenses/emscripten-musl-COPYRIGHT.txt" target="_blank">COPYRIGHT</a></td></tr>
+      <tr><td>libc++, libc++abi, compiler-rt, libunwind (as bundled in Emscripten)</td><td>7.0.5</td><td>Apache-2.0 WITH LLVM-exception</td><td><a href="licenses/emscripten-llvm-runtimes-LICENSE.txt" target="_blank">LICENSE.TXT</a></td></tr>
+      <tr><td>dlmalloc (as bundled in Emscripten)</td><td>7.0.5</td><td>CC0-1.0 (public domain)</td><td><a href="licenses/emscripten-dlmalloc-NOTICE.txt" target="_blank">notice</a></td></tr>
+    </table>
+    <p class="muted">Registered in <code>tools/deps_registry/registry.yaml</code>. Licence files are
+      served from this site, so they work offline.</p>
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
+</body>
+</html>

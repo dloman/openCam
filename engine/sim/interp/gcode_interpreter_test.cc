@@ -96,7 +96,9 @@ CAM_TEST(GcodeInterpreter, PeckDrillMatchesCLDataCycle) {
 }
 
 CAM_TEST(GcodeInterpreter, InchAndIncremental) {
-  auto r = interpret("G20 G90 G0 X1. Y0 Z0.5\nG91 G1 X1. F10.\nM30\n");
+  InterpOptions inch;
+  inch.allowInchPrograms = true;
+  auto r = interpret("G20 G90 G0 X1. Y0. Z0.5\nG91 G1 X1. F10.\nM30\n", inch);
   CAM_ASSERT(r.ok());
   const auto& m = r.value().motions;
   CAM_ASSERT(m.size() == 2);
@@ -105,21 +107,102 @@ CAM_TEST(GcodeInterpreter, InchAndIncremental) {
   CAM_EXPECT_NEAR(m[1].feed, 254.0, 1e-12);
 }
 
+// Inch control (Haas Setting 9 = INCH, the shop's control): the program starts in inch, G20 is
+// accepted, and G21 is refused with its line. Option values stay in mm.
+CAM_TEST(GcodeInterpreter, InchControl) {
+  InterpOptions opt;
+  opt.controlInInch = true;
+  auto r = interpret("G90 G0 X1. Y2. Z0.5\nG20 G1 X2. F10.\nG2 X3. Y2. I0.5 J0. F20.\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  const auto& m = r.value().motions;
+  CAM_ASSERT(m.size() == 3);
+  CAM_EXPECT(nearlyEqual(m[0].to, Vec3{25.4, 50.8, 12.7}, 1e-12));
+  CAM_EXPECT(nearlyEqual(m[1].to, Vec3{50.8, 50.8, 12.7}, 1e-12));
+  CAM_EXPECT_NEAR(m[1].feed, 254.0, 1e-12);
+  CAM_EXPECT(nearlyEqual(m[2].center, Vec3{63.5, 50.8, 12.7}, 1e-12));
+  CAM_EXPECT_NEAR(m[2].feed, 508.0, 1e-12);
+
+  auto g21 = interpret("G90 G0 X1. Y0. Z0.5\nG21\nG0 X10.\nM30\n", opt);
+  CAM_ASSERT(!g21.ok());
+  CAM_EXPECT(g21.error().message.find("line 2") != std::string::npos);
+  CAM_EXPECT(g21.error().message.find("G21 (mm) on a control set up in inch") != std::string::npos);
+}
+
+// Fail closed: the parser refuses a word the interpreter does not read, with its line, instead of
+// dropping it (an A word on the shop's 3-axis machine, Settings 30/78 OFF).
+CAM_TEST(GcodeInterpreter, UnreadWordsAreRefused) {
+  for (const char* word : {"A90.", "B45.", "C10.", "U1.", "W2.", "E1."}) {
+    auto r = interpret(std::string("G90 G0 X0. Y0. Z10.\nG0 ") + word + "\nM30\n");
+    CAM_ASSERT(!r.ok());
+    CAM_EXPECT(r.error().message.find("line 2") != std::string::npos);
+    CAM_EXPECT(r.error().message.find("unsupported word") != std::string::npos);
+  }
+}
+
+// Haas Setting 52: G83's chip-clearing retracts go above R by the setting; the final retract to R
+// (G99) does not.
+CAM_TEST(GcodeInterpreter, PeckRetractAboveR) {
+  InterpOptions opt;
+  opt.peckClearance = 0.254;
+  opt.peckRetractAboveR = 0.12954;
+  auto r = interpret("G90 G0 X0. Y0. Z10.\nG99 G83 Z-6. R2. Q3. F100.\nG80\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  std::vector<double> rapidZ;
+  for (const auto& m : r.value().motions)
+    if (m.fromCycle && m.kind == MotionKind::kRapid) rapidZ.push_back(m.to.z);
+  // Already over the hole at Z10: down to R2, then pecks 2 -> -1 -> -4 -> -6: clear to R + 0.12954 and back
+  // to 0.254 above the last depth twice, then the G99 retract to R.
+  const std::vector<double> want = {2.0, 2.12954, -0.746, 2.12954, -3.746, 2.0};
+  CAM_ASSERT(rapidZ.size() == want.size());
+  for (std::size_t i = 0; i < want.size(); ++i) CAM_EXPECT_NEAR(rapidZ[i], want[i], 1e-12);
+}
+
+// Fail closed (hsim F17): by default G20 is refused with its line, because on a control set up in
+// mm the offsets would be read in different units than the program.
+CAM_TEST(GcodeInterpreter, InchRefusedByDefault) {
+  auto r = interpret("G90 G17\nG20\nG0 X1. Y0. Z0.5\nM30\n");
+  CAM_ASSERT(!r.ok());
+  CAM_EXPECT(r.error().message.find("line 2") != std::string::npos);
+  CAM_EXPECT(r.error().message.find("G20") != std::string::npos);
+  auto g21 = interpret("G90 G17 G21\nG0 X1. Y0. Z0.5\nM30\n");
+  CAM_EXPECT(g21.ok());
+}
+
+// Fail closed (hsim F16): a centre word along the plane normal, or R together with I/J/K, stops
+// the run with the line instead of being ignored.
+CAM_TEST(GcodeInterpreter, ArcCentreWordsMustMatchThePlane) {
+  auto g18j = interpret("G90 G18 G0 X10. Y0. Z0.\nG2 X0. Z10. I-10. J5. F100\nM30\n");
+  CAM_ASSERT(!g18j.ok());
+  CAM_EXPECT(g18j.error().message.find("line 2") != std::string::npos);
+  CAM_EXPECT(g18j.error().message.find("J is not a centre word") != std::string::npos);
+  auto g17k = interpret("G90 G17 G0 X10. Y0. Z0.\nG3 X0. Y10. I-10. K1. F100\nM30\n");
+  CAM_EXPECT(!g17k.ok());
+  auto g19i = interpret("G90 G19 G0 X0. Y10. Z0.\nG3 Y0. Z10. J-10. I1. F100\nM30\n");
+  CAM_EXPECT(!g19i.ok());
+  auto both = interpret("G90 G17 G0 X10. Y0. Z0.\nG3 X0. Y10. R10. I-10. F100\nM30\n");
+  CAM_ASSERT(!both.ok());
+  CAM_EXPECT(both.error().message.find("both R and I/J/K") != std::string::npos);
+  // The right words for each plane still work.
+  CAM_EXPECT(interpret("G90 G17 G0 X10. Y0. Z0.\nG3 X0. Y10. I-10. J0. F100\nM30\n").ok());
+  CAM_EXPECT(interpret("G90 G18 G0 X10. Y0. Z0.\nG3 X0. Z10. I-10. K0. F100\nM30\n").ok());
+  CAM_EXPECT(interpret("G90 G19 G0 X0. Y10. Z0.\nG3 Y0. Z10. J-10. K0. F100\nM30\n").ok());
+}
+
 CAM_TEST(GcodeInterpreter, RFormatArcs) {
   // Quarter circle radius 10 from (10,0) to (0,10), CCW, center (0,0).
-  auto r = interpret("G90 G17 G0 X10 Y0 Z0\nG3 X0 Y10 R10 F100\nM30\n");
+  auto r = interpret("G90 G17 G0 X10. Y0. Z0.\nG3 X0. Y10. R10. F100\nM30\n");
   CAM_ASSERT(r.ok());
   const auto& a = r.value().motions.back();
   CAM_EXPECT(a.kind == MotionKind::kArc && a.ccw);
   CAM_EXPECT(nearlyEqual(a.center, Vec3{0, 0, 0}, 1e-9));
   // Same endpoints, R negative selects the long (270 degree) arc: center (10,10).
-  auto r2 = interpret("G90 G17 G0 X10 Y0 Z0\nG3 X0 Y10 R-10 F100\nM30\n");
+  auto r2 = interpret("G90 G17 G0 X10. Y0. Z0.\nG3 X0. Y10. R-10. F100\nM30\n");
   CAM_ASSERT(r2.ok());
   CAM_EXPECT(nearlyEqual(r2.value().motions.back().center, Vec3{10, 10, 0}, 1e-9));
 }
 
 CAM_TEST(GcodeInterpreter, HelixInXY) {
-  auto r = interpret("G90 G0 X4 Y0 Z1\nG3 X4 Y0 Z-2 I-4 J0 F500\nM30\n");
+  auto r = interpret("G90 G0 X4. Y0. Z1.\nG3 X4. Y0. Z-2. I-4. J0. F500\nM30\n");
   CAM_ASSERT(r.ok());
   const auto& a = r.value().motions.back();
   CAM_EXPECT(a.kind == MotionKind::kArc);
@@ -130,28 +213,28 @@ CAM_TEST(GcodeInterpreter, HelixInXY) {
 CAM_TEST(GcodeInterpreter, ErrorsCarryLineNumbers) {
   auto unknownG = interpret("G90\nG187\n");
   CAM_EXPECT(!unknownG.ok() && unknownG.error().message.find("line 2") != std::string::npos);
-  auto badArc = interpret("G0 X0 Y0 Z0\nG2 X10 Y0 I3 J0 F100\n");
+  auto badArc = interpret("G0 X0. Y0. Z0.\nG2 X10. Y0. I3. J0. F100\n");
   CAM_EXPECT(!badArc.ok() && badArc.error().message.find("radius mismatch") != std::string::npos);
-  auto unknownStart = interpret("G2 X10 Y0 I5 J0 F100\n");
+  auto unknownStart = interpret("G2 X10. Y0. I5. J0. F100\n");
   CAM_EXPECT(!unknownStart.ok());
-  auto comp = interpret("G41 D1 G1 X1 F100\n");
+  auto comp = interpret("G41 D1 G1 X1. F100\n");
   CAM_EXPECT(!comp.ok() && comp.error().message.find("compensation") != std::string::npos);
-  auto noFeed = interpret("G0 X0 Y0 Z0\nG1 X5\n");
+  auto noFeed = interpret("G0 X0. Y0. Z0.\nG1 X5.\n");
   CAM_EXPECT(!noFeed.ok());
-  auto badWord = interpret("G0 X0 E5\n");
+  auto badWord = interpret("G0 X0. E5\n");
   CAM_EXPECT(!badWord.ok());
-  auto twice = interpret("G0 X1 X2\n");
+  auto twice = interpret("G0 X1. X2.\n");
   CAM_EXPECT(!twice.ok());
-  auto peckNoQ = interpret("G0 X0 Y0 Z10\nG83 X0 Y0 Z-5 R1 F100\n");
+  auto peckNoQ = interpret("G0 X0. Y0. Z10.\nG83 X0. Y0. Z-5. R1. F100\n");
   CAM_EXPECT(!peckNoQ.ok());
 }
 
 CAM_TEST(GcodeInterpreter, CommentsBlockDeleteAndEnd) {
-  auto r = interpret("%\n(header)\nG0 X1 Y1 Z1 ; trailing\n/G0 X99\nM30\nG0 X5\n%\n");
+  auto r = interpret("%\n(header)\nG0 X1. Y1. Z1. ; trailing\n/G0 X99.\nM30\nG0 X5.\n%\n");
   CAM_ASSERT(r.ok());
   CAM_EXPECT(r.value().motions.size() == 1);   // block-deleted line and lines after M30 ignored
   CAM_EXPECT(r.value().reachedEnd);
-  auto noEnd = interpret("G0 X1 Y1 Z1\n");
+  auto noEnd = interpret("G0 X1. Y1. Z1.\n");
   CAM_ASSERT(noEnd.ok());
   CAM_EXPECT(!noEnd.value().warnings.empty());
 }
@@ -159,7 +242,7 @@ CAM_TEST(GcodeInterpreter, CommentsBlockDeleteAndEnd) {
 CAM_TEST(GcodeInterpreter, ChipBreakAndTapCycles) {
   InterpOptions opt;
   opt.chipBreakRetract = 0.5;
-  auto r = interpret("G90 G0 X0 Y0 Z10\nG98 G73 X0 Y0 Z-4 R1 Q2 F100\nG80\nM30\n", opt);
+  auto r = interpret("G90 G0 X0. Y0. Z10.\nG98 G73 X0. Y0. Z-4. R1. Q2. F100\nG80\nM30\n", opt);
   CAM_ASSERT(r.ok());
   int feeds = 0;
   double minZ = 1e9, lastZ = 0;
@@ -171,7 +254,7 @@ CAM_TEST(GcodeInterpreter, ChipBreakAndTapCycles) {
   CAM_EXPECT(feeds == 3);        // 1 -> -1 -> -3 -> -4
   CAM_EXPECT_NEAR(minZ, -4.0, 1e-12);
   CAM_EXPECT_NEAR(lastZ, 10.0, 1e-12);  // G98 returns to the initial level
-  auto tap = interpret("G90 G0 X0 Y0 Z10\nS500 M3\nG99 G84 X0 Y0 Z-8 R2 F625\nG80\nM30\n");
+  auto tap = interpret("G90 G0 X0. Y0. Z10.\nS500 M3\nG99 G84 X0. Y0. Z-8. R2. F625\nG80\nM30\n");
   CAM_ASSERT(tap.ok());
   const auto& mv = tap.value().motions;
   CAM_EXPECT(mv.back().kind == MotionKind::kLinear || mv.back().to.z == 2.0);

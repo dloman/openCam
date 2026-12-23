@@ -4,12 +4,11 @@ This project is licensed under AGPL-3.0-or-later. There is no contributor licens
 contributions stay under the contributor's copyright and are licensed to everyone under the
 project license.
 
-## Developer Certificate of Origin
+## Your right to contribute
 
-Every commit must be signed off (`git commit -s`), certifying the
-[Developer Certificate of Origin 1.1](https://developercertificate.org/): that you have the
-right to submit the work under the project's license. Commits without a `Signed-off-by:` line
-are not merged.
+By opening a pull request you confirm that you have the right to submit the work under the
+project's license. No `Signed-off-by:` line is required (the DCO sign-off rule was dropped by
+the founder on 2026-12-22).
 
 ## Reusing code from other projects
 

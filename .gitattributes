@@ -1,3 +1,12 @@
 # Golden outputs are compared byte for byte on every platform: never convert line endings.
 post/runtime/testdata/golden/** -text
 tests/golden/** -text
+# Test data is read and edited byte for byte by the tests (search strings contain "\n"):
+# check it out with LF on every platform. hsim itself accepts CRLF programs (tested in
+# app/core_api/web/hsim_api_test.cc, CrlfProgramGivesTheSameResult).
+fixtures/**/*.json text eol=lf
+fixtures/**/*.nc text eol=lf
+fixtures/**/*.step text eol=lf
+tests/hsim/**/*.json text eol=lf
+tests/hsim/**/*.nc text eol=lf
+app/web/examples/** text eol=lf

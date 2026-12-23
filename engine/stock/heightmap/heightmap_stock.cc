@@ -180,6 +180,11 @@ Result<std::shared_ptr<const HeightMapStock::Grid>> HeightMapStock::find(Snapsho
   return it->second;
 }
 
+Status HeightMapStock::release(SnapshotId snapshot) {
+  if (snapshots_.erase(snapshot.value) == 0) return makeError(ErrorCode::kNotFound, "heightmap: unknown snapshot");
+  return Status::Ok();
+}
+
 Result<RemovalResult> HeightMapStock::remove(SnapshotId base, const Toolpath& tp, const ToolAssembly& tool) {
   auto src = find(base);
   if (!src.ok()) return src.error();
@@ -193,18 +198,24 @@ Result<RemovalResult> HeightMapStock::remove(SnapshotId base, const Toolpath& tp
   RemovalResult out;
   const double R = 0.5 * tool.cutter.diameter;
   const double hr = holderRadius(tool);
+  const double cutterMinOffset = std::min(0.0, profileOffset(tool.cutter, R));
   std::size_t lastRapidIssue = static_cast<std::size_t>(-1), lastHolderIssue = static_cast<std::size_t>(-1);
 
   for (std::size_t k = 0; k < segs.size(); ++k) {
     const Seg& s = segs[k];
     const std::size_t mi = moveOf[k];
     // Holder check before removal (holder is above the tip by stickOut).
-    if (hr > 0.0 && tool.stickOut > 0.0) {
+    // Skipped when the holder segment never goes below the stock top: the holder cylinder is
+    // flat-bottomed, so lowestAt() >= the segment's lowest z >= top >= every cell height, and
+    // no cell could report (same result as visiting them, without the cost).
+    const double holderLow = std::min(s.a.z, s.b.z) + tool.stickOut;
+    if (hr > 0.0 && tool.stickOut > 0.0 && holderLow < g->top) {
       const Seg hs{s.a + Vec3{0, 0, tool.stickOut}, s.b + Vec3{0, 0, tool.stickOut}};
       Cutter holderCyl;
       holderCyl.diameter = 2.0 * hr;
       forCells(*g, hs, hr, [&](int i, int j) {
         if (lastHolderIssue == mi) return;
+        if (g->empty(i, j)) return;
         const double low = lowestAt(hs, g->center(i, j), holderCyl);
         if (low < g->at(i, j) - kEps) {
           out.issues.push_back({StockIssue::Kind::kHolderCollision, mi, s.a});
@@ -212,7 +223,12 @@ Result<RemovalResult> HeightMapStock::remove(SnapshotId base, const Toolpath& tp
         }
       });
     }
+    // Same reasoning for the cutter: every height lowestAt() returns is at least the segment's
+    // lowest z plus the profile's lowest offset (0, or the cone's offset at R if negative), so
+    // a segment wholly above the stock top neither removes nor reports anything.
+    if (std::min(s.a.z, s.b.z) + cutterMinOffset >= g->top) continue;
     forCells(*g, s, R, [&](int i, int j) {
+      if (g->empty(i, j)) return;  // cut through: nothing left to hit or remove
       const double low = lowestAt(s, g->center(i, j), tool.cutter);
       double& h = g->at(i, j);
       if (low < h - kEps) {
@@ -237,7 +253,8 @@ Result<bool> HeightMapStock::isClear(SnapshotId snapshot, Vec3 a, Vec3 b, const 
   const Seg s{a, b};
   bool clear = true;
   forCells(g, s, 0.5 * tool.cutter.diameter, [&](int i, int j) {
-    if (clear && lowestAt(s, g.center(i, j), tool.cutter) < g.at(i, j) - kEps) clear = false;
+    if (clear && !g.empty(i, j) && lowestAt(s, g.center(i, j), tool.cutter) < g.at(i, j) - kEps)
+      clear = false;
   });
   return clear;
 }

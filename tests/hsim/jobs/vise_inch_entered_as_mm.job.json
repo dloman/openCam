@@ -1,0 +1,31 @@
+{
+  "schema": "hsim.job/3",
+  "units": "inch",
+  "description": "Fault setup (tests/hsim F25): a job file marked inch whose numbers were copied from the mm job vise_basic, so the reader scales every one of them by 25.4 (G54 X -350 in = -8890 mm). Only the short tool T5 is listed: its H5 60 in = 1524 mm is still under the 2000 mm register bound, the 95 mm tools would be refused by the reader. Test data, not measurements of the shop's machine.",
+  "machine_id": "test-vmc-synthetic",
+  "work_offsets": {"G54": [-350.0, -200.0, -400.0]},
+  "length_offsets": {"5": {"geometry": 60.0, "wear": 0.0}},
+  "diameter_offsets": {"5": {"geometry": 10.0, "wear": 0.0}},
+  "tool_library": {
+    "schema": "cam.tools/1",
+    "units": "inch",
+    "tools": [
+      {"id": "t5", "number": 5, "length_offset": 5, "diameter_offset": 5, "description": "10 mm stub end mill in a short holder", "cutter": {"shape": "flat", "diameter": 10.0, "flute_length": 15.0, "shank_diameter": 10.0, "overall_length": 50.0}, "holder": {"name": "CT40 ER16 short collet chuck", "profile": [[16.0, 0.0], [16.0, 25.0], [11.0, 40.0]]}, "stick_out": 20.0, "gauge_length": 60.0}
+    ]
+  },
+  "setup_wcs": "G54",
+  "stock": {"min": [0.0, 0.0, -20.0], "max": [100.0, 60.0, 0.0]},
+  "fixtures": [
+    {"name": "fixed jaw", "kind": "vise_jaw", "do_not_cut": true, "shape": "box", "min": [-30.0, -20.0, -100.0], "max": [130.0, 0.0, -5.0]},
+    {"name": "moving jaw", "kind": "vise_jaw", "do_not_cut": true, "shape": "box", "min": [-30.0, 60.0, -100.0], "max": [130.0, 80.0, -5.0]},
+    {"name": "front parallel", "kind": "parallel", "do_not_cut": true, "shape": "box", "min": [-10.0, 2.0, -30.0], "max": [110.0, 8.0, -20.0]},
+    {"name": "back parallel", "kind": "parallel", "do_not_cut": true, "shape": "box", "min": [-10.0, 52.0, -30.0], "max": [110.0, 58.0, -20.0]},
+    {"name": "vise base", "kind": "vise_body", "do_not_cut": true, "shape": "box", "min": [-30.0, 0.0, -100.0], "max": [130.0, 60.0, -30.0]},
+    {"name": "table", "kind": "table", "do_not_cut": true, "shape": "box", "min": [-300.0, -150.0, -140.0], "max": [400.0, 210.0, -100.0]}
+  ],
+  "subprograms": [],
+  "tool_length_reference": {"kind": "tool_length"},
+  "length_check_tolerance": 0.05,
+  "g52_at_start": [0, 0, 0],
+  "placeholders": []
+}

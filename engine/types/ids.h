@@ -30,6 +30,13 @@ struct SnapshotId {
   auto operator<=>(const SnapshotId&) const = default;
 };
 
+// Body in a CollisionWorld. Assigned 1, 2, 3, ... in the order bodies are added. 0 is invalid.
+struct CollisionBodyId {
+  std::uint64_t value = 0;
+  bool valid() const { return value != 0; }
+  auto operator<=>(const CollisionBodyId&) const = default;
+};
+
 // Project-level identifiers are strings (human-readable, stable in files).
 struct OperationId {
   std::string value;

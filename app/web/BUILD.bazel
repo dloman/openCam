@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Task A4: hsim static web app (plain ES modules, no bundler). Assembled with the WebAssembly
+# engine and the pinned three.js into a servable folder by //tools/wasm:hsim_site.
+package(default_visibility = ["//visibility:public"])
+
+filegroup(
+    name = "site_files",
+    srcs = [
+        "app.js",
+        "hsim_call.js",
+        "index.html",
+        "load_test.js",
+        "machine_model.js",
+        "offset_page.js",
+        "offset_page_view.js",
+        "path_model.js",
+        "playback.js",
+        "program_view.js",
+        "renderer.js",
+        "result_model.js",
+        "setup_editor.js",
+        "setup_editor_view.js",
+        "style.css",
+        "units.js",
+        "worker.js",
+    ],
+)
+
+# Licence notices served by the About panel (verbatim copies of the third-party licence files of
+# the libraries linked into the WebAssembly engine, and openCam's AGPL). three.js's LICENSE ships
+# with it under vendor/three.
+filegroup(
+    name = "licenses",
+    srcs = glob(["licenses/*.txt"]),
+)
+
+# Example programs for the bundled examples menu (hand-written test data for the test machine;
+# not proof that any program is safe). Others come from //fixtures/hsim:files and //fixtures:gcode.
+filegroup(
+    name = "examples",
+    srcs = glob(["examples/*.nc"]),
+)
+
+exports_files([
+    "hsim_call.js",
+    "load_test.js",
+    "machine_model.js",
+    "offset_page.js",
+    "path_model.js",
+    "playback.js",
+    "result_model.js",
+    "setup_editor.js",
+    "units.js",
+])

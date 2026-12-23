@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+# Task A4: three.js renderer adapter for the hsim viewer (implements app/web/renderer.js).
+# The only package that may reach //third_party/three.
+package(default_visibility = ["//visibility:public"])
+
+filegroup(
+    name = "three_renderer",
+    srcs = ["three_renderer.js"],
+)
+
+# The pinned three.js files the adapter imports (served under vendor/three/).
+filegroup(
+    name = "three_runtime",
+    srcs = [
+        "//third_party/three:license",
+        "//third_party/three:orbit_controls",
+        "//third_party/three:three_core",
+        "//third_party/three:three_module",
+    ],
+)

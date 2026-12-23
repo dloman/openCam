@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# hsim setup fixtures (task V7): machine files and job files in the formats of
+# docs/formats/hsim-setup.md. None of these numbers are measurements; see README.md.
+filegroup(
+    name = "files",
+    srcs = glob([
+        "machines/*.json",
+        "jobs/*.json",
+    ]),
+)
+
+# Hand-written programs in the style of the shop's Fusion 360 Haas post, with their test machine
+# and job (fixtures/hsim/fusion/README.md). Test data, unverified on a machine.
+filegroup(
+    name = "fusion",
+    srcs = glob([
+        "fusion/*.nc",
+        "fusion/*.json",
+    ]),
+)

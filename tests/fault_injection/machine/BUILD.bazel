@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Task V4 milestone 1: the machine simulation (runProgramOnMachine, FCL CollisionWorld) on the
+# hsim fault and clean sets (tests/hsim manifest, V7 setup files), cross-checked against the V9
+# runner.
+cc_test(
+    name = "machine_fault_test",
+    size = "medium",
+    timeout = "long",
+    srcs = ["machine_fault_test.cc"],
+    data = [
+        "//fixtures/hsim:files",
+        "//fixtures/hsim:fusion",
+        "//tests/hsim:assets",
+    ],
+    deps = [
+        "//engine/adapters/fcl",
+        "//engine/sim/machine",
+        "//engine/sim/setup",
+        "//engine/testing",
+        "//tests/hsim:fault_set",
+    ],
+)

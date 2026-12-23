@@ -1,0 +1,31 @@
+{
+  "schema": "hsim.job/3",
+  "units": "inch",
+  "description": "4 x 2.5 x 0.75 in part in a vise, every value entered in inch as read off an inch control (the reader converts x 25.4). For the inch-control variant tests/hsim/machines/test_vmc_inch.machine.json. Test data for tests/hsim, not measurements of the shop's machine.",
+  "machine_id": "test-vmc-synthetic",
+  "work_offsets": {"G54": [-14.0, -8.0, -16.0]},
+  "length_offsets": {"1": {"geometry": 3.75, "wear": 0.0}},
+  "diameter_offsets": {"1": {"geometry": 0.375, "wear": 0.0}},
+  "tool_library": {
+    "schema": "cam.tools/1",
+    "units": "inch",
+    "tools": [
+      {"id": "t1", "number": 1, "length_offset": 1, "diameter_offset": 1, "description": "3/8 in 3FL flat end mill", "cutter": {"shape": "flat", "diameter": 0.375, "flute_length": 0.875, "shank_diameter": 0.375, "overall_length": 3.0}, "holder": {"name": "CT40 ER32 collet chuck", "profile": [[0.875, 0.0], [1.25, 0.6], [1.25, 1.4], [0.8, 2.4]]}, "stick_out": 1.375, "gauge_length": 3.75}
+    ]
+  },
+  "setup_wcs": "G54",
+  "stock": {"min": [0.0, 0.0, -0.75], "max": [4.0, 2.5, 0.0]},
+  "fixtures": [
+    {"name": "fixed jaw", "kind": "vise_jaw", "do_not_cut": true, "shape": "box", "min": [-1.2, -0.8, -4.0], "max": [5.2, 0.0, -0.2]},
+    {"name": "moving jaw", "kind": "vise_jaw", "do_not_cut": true, "shape": "box", "min": [-1.2, 2.5, -4.0], "max": [5.2, 3.3, -0.2]},
+    {"name": "front parallel", "kind": "parallel", "do_not_cut": true, "shape": "box", "min": [-0.4, 0.08, -1.15], "max": [4.4, 0.32, -0.75]},
+    {"name": "back parallel", "kind": "parallel", "do_not_cut": true, "shape": "box", "min": [-0.4, 2.18, -1.15], "max": [4.4, 2.42, -0.75]},
+    {"name": "vise base", "kind": "vise_body", "do_not_cut": true, "shape": "box", "min": [-1.2, 0.0, -4.0], "max": [5.2, 2.5, -1.15]},
+    {"name": "table", "kind": "table", "do_not_cut": true, "shape": "box", "min": [-12.0, -6.0, -5.5], "max": [16.0, 8.0, -4.0]}
+  ],
+  "subprograms": [],
+  "tool_length_reference": {"kind": "tool_length"},
+  "length_check_tolerance": 0.002,
+  "g52_at_start": [0, 0, 0],
+  "placeholders": []
+}

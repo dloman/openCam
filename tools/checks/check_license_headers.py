@@ -12,7 +12,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SUFFIXES = {".h", ".hpp", ".cc", ".cpp", ".c", ".py", ".sh", ".bazel", ".js", ".dart"}
-SKIP_DIRS = {".git", "third_party", "build-smoke"}
+SKIP_DIRS = {".git", ".claude", "third_party", "build-smoke"}  # .claude: agent worktrees
 SPDX = re.compile(r"SPDX-License-Identifier:\s*(\S+)")
 
 

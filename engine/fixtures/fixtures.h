@@ -20,7 +20,14 @@ Tool tapM8x1_25();        // T4: M8 x 1.25 spiral-point tap
 
 // --- Machine ---------------------------------------------------------------
 // Generic 3-axis VMC with Haas-like conventions and travel; not a real model's spec.
+// Kinematics (RFC 0007): base -> saddle (Y, axis -Y) -> table (X, axis -X, workpiece link);
+// base -> head (Z, axis +Z, spindle link, gauge point at machine zero); kThreeAxis; box bodies
+// "table" and "spindle_nose"; tool change at machine zero.
 MachineDefinition genericHaasVmc();
+// Generic 5-axis trunnion (RFC 0007 example): base -> saddle (Y) -> table_x (X) -> cradle (A,
+// axis +X, -120..30 deg, pivot 150 mm below the platter top) -> platter (C, axis +Z,
+// continuous, workpiece link); base -> head (Z, spindle link); kTableTable. Not a real model.
+MachineDefinition genericTrunnionAC();
 
 // --- Toolpaths (engine-internal) ----------------------------------------------
 // Closed rectangular contour at z = -2 around [0,100] x [0,60] with a 5 mm (radius of
