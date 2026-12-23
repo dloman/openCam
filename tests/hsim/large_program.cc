@@ -233,8 +233,10 @@ void adaptive(Writer& w, const LargeProgramOptions& o) {
       }
       forward = !forward;
     }
-    // Back to the helix start for the next level (inside the cleared level).
-    w.move(1, cx + helixR, cy, std::nullopt, feed);
+    // Link to the helix start of the next level as the post writes it: single-axis retract as
+    // G0, the multi-axis move above the stock as G1 at the positioning feed, then the descent.
+    w.move(0, std::nullopt, std::nullopt, kRetract);
+    w.move(1, cx + helixR, cy, std::nullopt, kPositioningFeed);
   }
   endOperation(w);
 }

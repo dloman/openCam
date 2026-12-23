@@ -144,9 +144,10 @@ CAM_TEST(LargeProgram, ShortFluteShankContactsUnchanged) {
   o.holes = 2;
   const std::string json = run(machine, job, fusionStyleLargeProgram(o));
   CAM_EXPECT(member(json, "status") == "issues found");
-  // Recorded before the 2026-12-23 performance changes (bench: --preset 1k --finish-step 0.4
-  // --finish-stepover 0.5 --advance 0.5 --holes 2 on the short-flute job).
-  const std::vector<int> expected{392, 393, 394, 395, 396, 397, 398, 399, 400, 406, 407, 408, 414};
+  // Recorded with the engine before the 2026-12-23 performance changes (e076b94; bench:
+  // --preset 1k --finish-step 0.4 --finish-stepover 0.5 --advance 0.5 --holes 2 on the
+  // short-flute job).
+  const std::vector<int> expected{393, 394, 395, 396, 397, 398, 399, 400, 401, 407, 408, 409, 415};
   std::vector<int> lines;
   for (const auto& i : issues(json)) {
     if (i.severity == "info") continue;

@@ -15,17 +15,18 @@ programs in the shape of the shop's post: DPRNT notes, a block-deleted tool chec
 `T<next>` preload, sequence numbers on every block, four decimals on every coordinate. Each has:
 
 1. adaptive-style clearing with a 1/2 in flat end mill: helical ramp (G3), then trochoidal loops
-   of short G1 moves, row by row and level by level, in a 3 x 1.5 in pocket;
+   of short G1 moves, row by row and level by level, in a 3 x 1.5 in pocket; between levels a
+   `G0 Z` retract and a `G1 X.. Y.. F300.` positioning move (checked as a rapid by V4);
 2. a 3D parallel finish with a 1/4 in ball end mill over a dome: zig-zag rows of G1 X Y Z moves
    of 0.003 in (0.076 mm, 10k) or 0.002 in (0.051 mm, 100k and 300k);
 3. spot drilling (G81) and 4. peck drilling (G83) of a row of holes in the border.
 
 | preset | lines | bytes | motions | adaptive levels | finish rows x points | holes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `1k` | 2,159 | 43 kB | 2,165 | 1 | 6 x 55 (1.27 mm steps) | 6 |
-| `10k` | 10,119 | 223 kB | 10,419 | 1 | 6 x 917 | 20 |
-| `100k` | 103,587 | 2.3 MB | 104,727 | 2 | 51 x 1,375 | 60 |
-| `300k` | 304,587 | 7.0 MB | 306,987 | 3 | 157 x 1,375 | 120 |
+| `1k` | 2,160 | 43 kB | 2,166 | 1 | 6 x 55 (1.27 mm steps) | 6 |
+| `10k` | 10,120 | 223 kB | 10,420 | 1 | 6 x 917 | 20 |
+| `100k` | 103,589 | 2.3 MB | 104,729 | 2 | 51 x 1,375 | 60 |
+| `300k` | 304,590 | 7.0 MB | 306,990 | 3 | 157 x 1,375 | 120 |
 
 They run on `fixtures/hsim/fusion/test_vmc_inch_g53.machine.json` with
 `tests/hsim/jobs/vise_fusion_large.job.json` (the Fusion test plate and vise, plus T7 ball end
@@ -54,15 +55,17 @@ byte-identical before and after for every program here.
 
 | program | native before | native after | wasm (Node) before | wasm after | native peak RSS | wasm heap |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1k | 3.6 s | 3.5 s | not run | 5.7 s | 0.71 GB | 0.65 GB |
-| 10k | 9.1 s | 8.7 s | 16.5 s | 12.2 s | 0.76 GB | 0.73 GB |
-| 100k | 27.6 s | 20.4 s | 42.9 s | 29.8 s | 0.80 GB | 0.70 GB |
-| 300k | 52.8 s | 26.9 s | 72.4 s | 43.0 s | 0.67 GB | 0.58 GB |
-| 10k, block delete "either" (two runs) | 18.6 s | 15.5 s | 23.7 s | 22.8 s | 1.0 GB | 0.83 GB |
-| 1k, short flutes (110 shank contacts) | 133 s | 72 s | 202 s | 110 s | see below | 0.73 GB |
+| 1k | 3.8 s | 3.8 s | not run | 5.7 s | 0.71 GB | 0.65 GB |
+| 10k | 9.4 s | 9.2 s | 16.5 s | 12.2 s | 0.76 GB | 0.73 GB |
+| 100k | 30.4 s | 22.0 s | 42.9 s | 29.8 s | 0.80 GB | 0.70 GB |
+| 300k | 56.3 s | 26.4 s | 72.4 s | 43.0 s | 0.67 GB | 0.58 GB |
+| 10k, block delete "either" (two runs) | 17.5 s | 16.5 s | 23.7 s | 22.8 s | 1.0 GB | 0.83 GB |
+| 1k, short flutes (110 shank contacts) | 135 s | 71 s | 202 s | 110 s | see below | 0.73 GB |
 
-Native times are back-to-back runs of the two builds; the wasm "before" runs shared the machine
-with other work and are slower than an idle run would be.
+Native times are back-to-back runs of the two builds. The wasm runs used the programs as
+generated before the positioning-feed link between adaptive levels was added (one line fewer per
+level); the wasm "before" runs shared the machine with other work and are slower than an idle run
+would be.
 
 Result sizes of the clean programs: JSON 29-32 kB (the issue list holds only the notes), blob
 7.8 MB (10k), 22 MB (100k), 51 MB (300k): per-motion arrays and the machine timeline.
@@ -99,12 +102,12 @@ Each keeps every result byte-identical; the arguments are in the code for review
    non-flute contact `confirmStock` exports and uploads the stock, then `ownCut`'s first piece
    exported the same height-map snapshot again. When the snapshot is the one of the last
    export, the refresh is recorded as before (snapshot list, mesh index) and the geometry kept.
-   Short-flute program 133 s -> 72 s.
+   Short-flute program 135 s -> 71 s.
 2. **V2: skip cells the tool cannot cut** (`heightmap_stock.cc`, `lowestBound`). Before sampling
    the profile over a cell, a lower bound on what the sampling can return (lowest tip Z plus the
    least profile offset at the cell's distance from the segment) is compared with the cell's
    height; if it reaches the height the cell cannot change. Property test and a dense-finish
-   reference test in `heightmap_stock_test.cc`. 300k program 52.8 s -> 26.9 s.
+   reference test in `heightmap_stock_test.cc`. 300k program 56.3 s -> 26.4 s.
 
 Checked and left: the FCL adapter's mesh preparation (`prepare`, maps for welding and edge
 checks): rewriting it with sorted vectors gained under 10 % of the upload time, not worth a change
