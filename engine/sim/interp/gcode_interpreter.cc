@@ -24,7 +24,9 @@
 //     at the F feed; the tool stays in the pocket at the end [WB p.49-52].
 //   - Canned cycles: L0 on the cycle block = no cycle until the next position; L repeats only make
 //     sense in G91 [WB p.70]. G00/G01 cancel a canned cycle [WB p.17]. Setting 28 ON: the defining
-//     block without X/Y runs one cycle [WB p.71]. G98 returns to the Z where the cycle was first
+//     block without X/Y runs one cycle [WB p.71]. ASSUMPTION, checked for the shop: Setting 28 is
+//     ON on the shop's control (settings page photos, docs/hsim/shop-haas-settings.md), and the
+//     interpreter always models ON (see doCycle). G98 returns to the Z where the cycle was first
 //     defined [WB p.72].
 //   - G73/G83: Q, or I (first peck) J (reduction) K (minimum); P dwell at depth [WB p.75, p.88].
 //     Setting 22 is the G83 re-approach clearance above the last peck [WB p.75].
@@ -1308,6 +1310,10 @@ class Machine {
     return count;
   }
 
+  // Setting 28 ("Can cycle act w/o X/Y") is taken as ON: a cycle-defining block with no X and no
+  // Y drills one hole at the current XY [WB p.71]. ON is the shop control's value, read from its
+  // settings page photos (docs/hsim/shop-haas-settings.md); with it OFF that block would drill
+  // nothing. Not an InterpOptions value: a control set OFF needs one before hsim can check it.
   Status doCycle(const Block& b) {
     cycleCode_ = motion_;
     patternCode_ = 0;

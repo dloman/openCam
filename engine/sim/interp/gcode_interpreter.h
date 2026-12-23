@@ -49,7 +49,8 @@
 // Controller-specific behavior is explicit in InterpOptions (peck clearance, chip-break retract,
 // D-register measure, comp start-up type, nesting limit). Values that decide where the tool goes
 // and have no safe default are "unset" and make the program an error until the machine profile
-// sets them.
+// sets them. Fixed, not an option: Setting 28 ON (a canned-cycle block without X/Y drills at the
+// current position), the value on the shop's control (docs/hsim/shop-haas-settings.md).
 #pragma once
 
 #include <cstddef>
