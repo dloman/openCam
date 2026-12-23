@@ -5,6 +5,7 @@
 // centre below was computed by hand from the programmed contour and the comp radius; the working
 // is in the comments. Tolerance 1e-9 mm unless stated.
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -1727,4 +1728,51 @@ CAM_TEST(Review, CycleFromBelowRIsNotADiagonal) {
   CAM_ASSERT(ok.ok());
   for (const auto& m : ok.value().motions)
     if (m.fromCycle) CAM_EXPECT(m.from.z == m.to.z || (m.from.x == m.to.x && m.from.y == m.to.y));
+}
+
+// Review finding 3: two codes of one modal group in a block used to be "last one wins".
+CAM_TEST(Review, TwoMotionCodesInOneBlockAreRefused) {
+  const std::string p = "G90 G0 X0. Y0. Z5.\nG1 G0 X10. F100.\nM30\n";
+  auto r = interpret(p);
+  CAM_ASSERT(!r.ok());
+  CAM_EXPECT(contains(r.error().message, "line 2: G1 and G0 are in the same modal group"));
+  CAM_EXPECT(interpretRefusal(p) == RefusalKind::kCannotVerify);
+  CAM_EXPECT(!interpret("G90 G0 X0. Y0. Z5.\nG1 G2 X10. R5. F100.\nM30\n").ok());
+  CAM_EXPECT(!interpret("G90 G0 X0. Y0. Z5.\nG0 G81 X10. Z-1. R1. F100.\nG80\nM30\n").ok());
+  // G0 then G80 in one block: refused (G80 last would leave no motion mode for the axis words).
+  CAM_EXPECT(!interpret("G90 G0 X0. Y0. Z5.\nG0 G80 Z10.\nM30\n").ok());
+}
+CAM_TEST(Review, G90G91InOneBlockAreRefused) {
+  auto r = interpret("G90 G0 X0. Y0. Z5.\nG91 G90 X10.\nM30\n");
+  CAM_ASSERT(!r.ok());
+  CAM_EXPECT(contains(r.error().message, "line 2: G91 and G90 are in the same modal group"));
+}
+CAM_TEST(Review, TwoWorkOffsetsInOneBlockAreRefused) {
+  CAM_EXPECT(interpretRefusal("G90 G54 G55 G0 X0. Y0. Z5.\nM30\n") == RefusalKind::kCannotVerify);
+  InterpOptions o;
+  o.g154SelectsWorkOffset = true;
+  CAM_EXPECT(!interpret("G90 G54 G110 G0 X0. Y0. Z5.\nM30\n", o).ok());
+  CAM_EXPECT(!interpret("G90 G55 G154 P1 G0 X0. Y0. Z5.\nM30\n", o).ok());
+}
+CAM_TEST(Review, OtherSameGroupPairsAreRefused) {
+  for (const char* p : {"G17 G18 G0 X0. Y0. Z5.\nM30\n", "G98 G99 G0 X0. Y0. Z5.\nM30\n",
+                        "G21 G20 G0 X0. Y0. Z5.\nM30\n", "G0 X-20. Y0. Z5.\nG41 G42 D1 G1 X0. Y0. F100.\nM30\n"}) {
+    InterpOptions o;
+    o.allowInchPrograms = true;
+    CAM_EXPECT(interpretRefusal(p, o) == RefusalKind::kCannotVerify);
+  }
+}
+// Codes of different groups (and the non-modal G28 / G53) still combine as posts write them;
+// "G80 G00" is the one same-group pair allowed (cancel, then rapid).
+CAM_TEST(Review, DifferentGroupsInOneBlockStillWork) {
+  InterpOptions o;
+  o.homeWorkOffsets = {{"G54", {-300, -200, -400}}};
+  o.homeG52AtStart = Vec3{0, 0, 0};
+  o.allowMachineCoordinateMoves = true;
+  auto r = interpret("G90 G17 G40 G49 G80 G21\nG00 G90 G54 X1. Y2.\nZ5.\nG98 G81 X4. Z-1. R1. F100.\n"
+                     "G80 G00 Z20.\nG90 G53 G0 Z0.\nG91 G28 Z0.\nG90\nM30\n", o);
+  if (!r.ok()) std::printf("%s\n", r.error().message.c_str());
+  CAM_ASSERT(r.ok());
+  // Same code twice is not ambiguous.
+  CAM_EXPECT(interpret("G90 G90 G0 X0. Y0. Z5.\nM30\n").ok());
 }

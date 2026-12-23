@@ -273,6 +273,24 @@ class Machine {
     return g == 73 || g == 74 || g == 76 || g == 77 || g == 81 || g == 82 || g == 83 || g == 84 || g == 85 ||
            g == 86 || g == 89;
   }
+  // Modal group of a G code given x10 (0: non-modal, or a code with no group conflict to check).
+  // 1 motion (G00-G03, canned cycles, G80), 2 plane, 3 G90/G91, 6 units, 7 cutter comp,
+  // 8 tool length, 10 canned-cycle return, 12 work offset (G54-G59, G110-G129, G154).
+  static int modalGroup(int gi) {
+    switch (gi) {
+      case 0: case 10: case 20: case 30: case 730: case 740: case 760: case 770: case 810: case 820: case 830:
+      case 840: case 850: case 860: case 870: case 880: case 890: case 800:
+        return 1;
+      case 170: case 180: case 190: return 2;
+      case 900: case 910: return 3;
+      case 200: case 210: return 6;
+      case 400: case 410: case 420: return 7;
+      case 430: case 440: case 490: return 8;
+      case 980: case 990: return 10;
+      case 540: case 550: case 560: case 570: case 580: case 590: case 1540: return 12;
+      default: return gi >= 1100 && gi <= 1290 && gi % 10 == 0 ? 12 : 0;
+    }
+  }
   static bool cycleUsesQ(int g) { return g == 73 || g == 83 || g == 76 || g == 77; }
   static bool cycleUsesP(int g) { return g == 73 || g == 82 || g == 83 || g == 76 || g == 89; }
   static std::string fmt(double v) {
@@ -327,9 +345,24 @@ class Machine {
     int pocket = 0, pattern = 0, nonModal = 0;
     int compRequest = 0;  // +1 G41, -1 G42
     std::string wcsRequest;
+    std::map<int, int> groupCode;  // modal group -> the code (x10) the block gave for it
     for (double g : b.g) {
       const int gi = static_cast<int>(std::lround(g * 10));  // G code x10 (G43.4 -> 434)
       if (std::fabs(g * 10 - gi) > 1e-6) return err(K::kUnsupportedCode, "unsupported G code G" + fmt(g));
+      // Two different codes of one modal group in a block (review finding 3): a Fanuc-style
+      // control takes the last one or alarms, and which is not documented for the classic Haas;
+      // refused instead of silently taking the last. Exception: "G80 G00" / "G80 G01" (cancel,
+      // then the new motion mode; posts write it, and either reading gives the same result).
+      if (const int grp = modalGroup(gi); grp != 0) {
+        const auto [it, fresh] = groupCode.emplace(grp, gi);
+        if (!fresh && it->second != gi) {
+          const bool cancelThenMove = grp == 1 && it->second == 800 && (gi == 0 || gi == 10);
+          if (!cancelThenMove)
+            return err(K::kCannotVerify, "G" + fmt(it->second / 10.0) + " and G" + fmt(g) +
+                                             " are in the same modal group in one block (cannot verify)");
+          it->second = gi;
+        }
+      }
       switch (gi) {
         case 0: case 10: case 20: case 30: motionG = gi / 10; break;
         case 730: case 740: case 760: case 770: case 810: case 820: case 830: case 840: case 850: case 860:
