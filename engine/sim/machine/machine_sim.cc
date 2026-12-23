@@ -2657,6 +2657,14 @@ class Simulator {
         res_.issues.push_back(is);
       }
     }
+    // Founder decision: a program without a single motion verifies nothing ("O1 / M30", or a
+    // file that is all comments): cannot verify, never "verified".
+    if (res_.interpretedMotions == 0) {
+      Issue is;
+      is.message = "cannot verify: no motion in the program, so there is nothing to verify";
+      res_.issues.push_back(is);
+      cannotVerify = true;
+    }
     res_.status = error ? RunStatus::kIssuesFound : cannotVerify ? RunStatus::kCannotVerify : RunStatus::kVerified;
     return std::move(res_);
   }

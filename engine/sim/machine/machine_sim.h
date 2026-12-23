@@ -10,7 +10,8 @@
 // was simulated and nothing was found. A motion that cannot be modelled exactly (or
 // conservatively, as stated below) is a kCannotVerify issue carrying its program and line;
 // never a silent pass. simulatedMotions must equal interpretedMotions, or the result is
-// kCannotVerify.
+// kCannotVerify. A program with no motion at all is kCannotVerify ("no motion in the program";
+// founder decision): nothing was verified.
 //
 // Where the state comes from. The interpreter (V1/V6) reports every motion with the modal state
 // of its block (Motion::wcs, incremental, lengthComp, hRegister, tool, g28Block, machineCoords /

@@ -1034,3 +1034,14 @@ CAM_TEST(Adversarial, ReferenceToolSpunBetweenMotions) {
   CAM_EXPECT(has(out, "\"stage\":\"simulation\",\"kind\":\"reference_tool_in_spindle\",\"severity\":\"error\""));
   CAM_EXPECT(has(out, "line 10: the spindle turns with T5 in it"));
 }
+
+// Finding G (founder decision): a program with no motion is "cannot verify" ("no motion in the
+// program"), never verified.
+CAM_TEST(Adversarial, EmptyProgram) {
+  for (const char* p : {"", "%\n%\n", "%\nO1\nM30\n%\n", "(nothing)\n", "%\nO1\nS1000 M03\nG04 P1.\nM05\nM30\n%\n"}) {
+    const std::string out = run(p);
+    CAM_EXPECT(!has(out, "\"status\":\"verified\""));
+    CAM_EXPECT(has(out, "no motion in the program"));
+  }
+  CAM_EXPECT(has(run("%\nO1\nM30\n%\n"), "\"status\":\"cannot verify\""));
+}
