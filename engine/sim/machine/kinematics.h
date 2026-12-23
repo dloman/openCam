@@ -17,7 +17,12 @@
 // Contract
 //   - KinematicModel::create() runs validate() (RFC 0007) and fails with its error.
 //   - linkPoses() needs a value for every addressed joint and nothing else (kInvalidArgument
-//     otherwise); non-finite values are kInvalidArgument. Joint limits are NOT checked here.
+//     otherwise); non-finite values, and rotary values outside the trig domain
+//     (|q| > kDetTrigMaxArg, about 1.6e6 rad), are kInvalidArgument. Joint limits are NOT
+//     checked here.
+//   - Rotations use the deterministic trig of det_trig.h (card V10, RFC 0010 section 7) and
+//     contraction-free arithmetic, so rotary poses are the same bits natively and in the wasm
+//     build; multiples of 90 deg are exact. Linear joints are exact translations.
 //   - Exact to floating point; deterministic; no allocation of unordered containers.
 #pragma once
 

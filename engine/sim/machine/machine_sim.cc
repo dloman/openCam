@@ -367,7 +367,9 @@ class Simulator {
     kin_ = std::make_unique<KinematicModel>(std::move(k).value());
     if (!kin_->pureTranslation() || kin_->addresses().size() != 3 || kin_->linkOfAddress("X") < 0 ||
         kin_->linkOfAddress("Y") < 0 || kin_->linkOfAddress("Z") < 0) {
-      setupIssue("only machines whose moving joints are exactly linear X, Y and Z are simulated so far (milestone 1)");
+      setupIssue("only machines whose moving joints are exactly linear X, Y and Z are simulated so far (milestone 1); "
+                 "programs for rotary machines need rotary words in the interpreter (V5) and the stock under "
+                 "rotation (V12/V13)");
       return false;
     }
     spindle_ = kin_->linkIndex(machine_.spindle.link);
