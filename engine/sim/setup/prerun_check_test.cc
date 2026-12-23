@@ -656,9 +656,12 @@ CAM_TEST(PrerunCheck, ReferenceToolLoadedWithoutSpindleIsAWarning) {
       "M30\n"                       // 8
       "M03\n";                      // 9  after M30: tool unknown
   const auto issues = onlyKind(check(referenceToolSetup(), probe), IssueKind::kReferenceToolInSpindle);
-  CAM_ASSERT(issues.size() == 1);
+  CAM_ASSERT(issues.size() == 2);
   CAM_EXPECT(issues[0].severity == Severity::kWarning && issues[0].line == 3);
   CAM_EXPECT(issues[0].message.find("M06 loads T1, the reference tool") == 0);
+  // Line 9 runs only from a call: the spindle tool is not known there, so it may be the
+  // reference tool (cannot verify).
+  CAM_EXPECT(issues[1].severity == Severity::kCannotVerify && issues[1].line == 9);
 
   // Loaded twice, spun only the second time: a warning for the first load, an error for the spin.
   const auto twice = onlyKind(check(referenceToolSetup(), "T1 M06\nT2 M06\nT1 M06\nM03\nM30\n"),
@@ -667,10 +670,23 @@ CAM_TEST(PrerunCheck, ReferenceToolLoadedWithoutSpindleIsAWarning) {
   CAM_EXPECT(twice[0].severity == Severity::kWarning && twice[0].line == 1);
   CAM_EXPECT(twice[1].severity == Severity::kError && twice[1].line == 4);
 
-  // A subprogram does not know its spindle tool: nothing to report.
+  // A subprogram does not know its spindle tool by file order: its spindle start cannot be
+  // verified (the machine model checks the tool it follows on motions).
   ProgramUsage u = scan("T2 M06\nM98 P1000\nM30\n");
   mergeUsage(u, scanProgramUsage("M03\nM99\n", "O1000", true));
-  CAM_EXPECT(onlyKind(prerunCheck(referenceToolSetup(), u), IssueKind::kReferenceToolInSpindle).empty());
+  const auto sub = onlyKind(prerunCheck(referenceToolSetup(), u), IssueKind::kReferenceToolInSpindle);
+  CAM_ASSERT(sub.size() == 1);
+  CAM_EXPECT(sub[0].severity == Severity::kCannotVerify && sub[0].program == "O1000" && sub[0].line == 1);
+
+  // Finding E: an M06 inside a call is not seen by file order: after M98 the tool is unknown,
+  // so the spindle start after it is "cannot verify" (it was taken to be T2 before).
+  const auto after = onlyKind(check(referenceToolSetup(), "T2 M06\nS1000 M03\nM05\nT1\nM98 P1000\nS1000 M03\nM30\n"),
+                              IssueKind::kReferenceToolInSpindle);
+  CAM_ASSERT(after.size() == 1);
+  CAM_EXPECT(after[0].severity == Severity::kCannotVerify && after[0].line == 6);
+  const ProgramUsage su = scan("T2 M06\nM97 P100\nG43 H02 Z5.\nM30\n");
+  CAM_ASSERT(su.lengthOffsets.size() == 1);
+  CAM_EXPECT(su.lengthOffsets[0].activeTool == 0);
 
   // Other tool length references have no reference tool.
   CAM_EXPECT(onlyKind(check(viseBasicSetup(), probe), IssueKind::kReferenceToolInSpindle).empty());

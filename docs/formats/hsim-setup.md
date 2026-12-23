@@ -95,8 +95,10 @@ hsim needs everything the control knows that the program does not say. It comes 
     "power_up_units": "mm",
     "d_offset_measure": "diameter",
     "comp_startup": "type_a",
+    "comp_style": "fanuc",
     "g73_retract": 0.5,
     "g83_clearance": 1.0,
+    "g83_retract_above_r": 0,
     "arc_radius_tolerance": 0.002,
     "block_delete": true,
     "max_subprogram_nesting": 4,
@@ -106,7 +108,11 @@ hsim needs everything the control knows that the program does not say. It comes 
     "g76_g77_shift": "x_minus",
     "coordinate_system": "haas",
     "g154_selects_work_offset": "unset",
-    "optional_stop": "unset"
+    "optional_stop": "unset",
+    "g28_cancels_length_offset": "unset",
+    "tool_change_xy": "unset",
+    "circular_pocket_path": "unset",
+    "g53_ignores_length_offset": "unset"
   },
   "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2,
              "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
@@ -428,11 +434,13 @@ there are none (a warning blocks "verified" too).
 | `missing_work_offset` | error | a work offset the program uses is not in the job |
 | `program_scan` | cannot verify | a line the scan cannot read: macro syntax, G154 without P, a non-integer work offset code (G54.1), broken comments. G10 is modelled (the machine model applies offset changes) and G110-G129 count as G154 P1-P20 |
 | `g52_at_start_unset` | cannot verify | the job's `g52_at_start` is `"unset"` (setup issue, line 0) |
-| `reference_tool_in_spindle` | error / warning | `tool_length_reference` kind `reference_tool` only. Error: a block starts the spindle (M03, M04, or a cycle that turns it: G74, G84, G76, G77) while the reference tool (a probe or indicator such as a Haimer) is in the spindle, on that block. Warning: an M06 loads the reference tool and the spindle is not started before the next tool change, on the M06 block (probing and indicating are legitimate, but hsim does not model them). Only blocks where the spindle tool is known are checked |
+| `reference_tool_in_spindle` | error / cannot verify / warning | `tool_length_reference` kind `reference_tool` only. Error: a block starts the spindle (M03, M04, or a cycle that turns it: G74, G84, G76, G77) while the reference tool (a probe or indicator such as a Haimer) is in the spindle, on that block. Cannot verify: a block starts the spindle where the scan does not know the spindle tool (no M06 before it in its text, after an M97/M98 call, or in a subprogram): it may be the reference tool, left in by the last program or loaded in a call. Warning: an M06 loads the reference tool and the spindle is not started before the next tool change, on the M06 block (probing and indicating are legitimate, but hsim does not model them). The machine model (V4) also reports `reference_tool_in_spindle` (error) on the first motion with the spindle on, or the M03/M04 block between motions in plain file order, while the tool it follows (through subprogram calls) is the reference tool |
+| `spindle_speed_above_max` | error | an S word above the machine file's `max_spindle_rpm`, on that block (founder decision: an error, not a warning; the control would not run the speed the program asks for). Every S word of the main program and its subprograms is checked, whether or not it runs |
 
 The scan tracks the spindle tool by file order (T ... M6; an M06 acts before an M03 / M04 or a
-cycle in the same block). It is unknown at the start of each text and after M30, M2, or M99
-(later blocks run only from calls).
+cycle in the same block). It is unknown at the start of each text, after M30, M2, or M99
+(later blocks run only from calls), and after every M97 / M98 block (the call may change the
+tool).
 
 ## Simulation inputs (`buildSimulationInputs`)
 

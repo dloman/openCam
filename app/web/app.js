@@ -79,6 +79,7 @@ const kKindLabel = {
   axis_overtravel: "axis over travel",
   feed_over_limit: "feed over limit",
   spindle_off_feed: "feed with spindle off",
+  spindle_speed_above_max: "spindle speed above machine max",
   cannot_verify: "cannot verify",
 };
 

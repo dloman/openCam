@@ -3,6 +3,7 @@
 // Readers and writers for the hsim machine and job files: fixtures load, round trips, and a
 // strict error for every kind of bad input, naming the field.
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -1288,4 +1289,150 @@ CAM_TEST(HsimSetup, ShopVacuumTemplateLoads) {
   auto again = parseJobFile(writeJobFile(j));
   CAM_ASSERT(again.ok());
   CAM_EXPECT(again.value().fixtures.size() == 2);
+}
+
+// Finding H: the two examples in docs/formats/hsim-setup.md, copied verbatim (machine file and
+// job file). They must parse: a reader copying the doc gets a valid file. Keep in step with the
+// doc (the machine example lacked required controller_profile keys).
+namespace {
+const char* kDocMachine = R"DOC(
+{
+  "schema": "hsim.machine/3",
+  "units": "mm",
+  "id": "shop-haas-vmc",
+  "name": "Shop Haas VMC",
+  "description": "free text (optional)",
+  "controller": "haas",
+  "max_spindle_rpm": 8100,
+  "tool_capacity": 20,
+  "capabilities": {"cycles": ["G73", "G81", "G82", "G83", "G84", "G85"],
+                   "cutter_compensation": true, "arcs_ijk_incremental": true,
+                   "max_arc_sweep_deg": 0, "tilted_plane": false,
+                   "tool_center_point": false, "inverse_time_feed": false},
+  "links": [
+    {"name": "base", "parent": "", "address": "", "joint": {"type": "fixed"}},
+    {"name": "saddle", "parent": "base", "address": "Y",
+     "joint": {"type": "linear", "axis": [0, -1, 0], "min": -406, "max": 0,
+               "max_feed": 12700, "rapid_rate": 25400}},
+    {"name": "table", "parent": "saddle", "address": "X",
+     "joint": {"type": "linear", "axis": [-1, 0, 0], "min": -762, "max": 0,
+               "max_feed": 12700, "rapid_rate": 25400}},
+    {"name": "head", "parent": "base", "address": "Z",
+     "joint": {"type": "linear", "axis": [0, 0, 1], "min": -508, "max": 0,
+               "max_feed": 12700, "rapid_rate": 25400}}
+  ],
+  "spindle": {"link": "head", "gauge_point": [0, 0, 0], "tool_direction": [0, 0, -1]},
+  "workpiece_link": "table",
+  "kinematic_type": "three_axis",
+  "tool_change_position": [0, 0, 0],
+  "tool_changer": {"type": "umbrella", "pockets": 20, "center_in": [-279, 0], "center_parked": [-533, 0],
+                   "diameter": 683, "underside_z": -22.2},
+  "bodies": [
+    {"name": "table", "link": "table", "shape": "box", "min": [-838, -381, -710], "max": [76, -25, -610]},
+    {"name": "spindle_nose", "link": "head", "shape": "cylinder",
+     "base_center": [0, 0, 0], "axis": [0, 0, 1], "radius": 70, "length": 120}
+  ],
+  "controller_profile": {
+    "control": "Haas classic control, software M15.xx",
+    "power_up_units": "mm",
+    "d_offset_measure": "diameter",
+    "comp_startup": "type_a",
+    "comp_style": "fanuc",
+    "g73_retract": 0.5,
+    "g83_clearance": 1.0,
+    "g83_retract_above_r": 0,
+    "arc_radius_tolerance": 0.002,
+    "block_delete": true,
+    "max_subprogram_nesting": 4,
+    "comp_max_non_plane_blocks": 1,
+    "dwell_p_without_decimal": "milliseconds",
+    "skip_same_tool_change": "on",
+    "g76_g77_shift": "x_minus",
+    "coordinate_system": "haas",
+    "g154_selects_work_offset": "unset",
+    "optional_stop": "unset",
+    "g28_cancels_length_offset": "unset",
+    "tool_change_xy": "unset",
+    "circular_pocket_path": "unset",
+    "g53_ignores_length_offset": "unset"
+  },
+  "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2,
+             "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
+  "shop_rules": {"h_must_match_t": true, "d_must_match_t": true, "positioning_feed": 7620},
+  "placeholders": [{"field": "links[1].joint.min", "note": "Y travel not measured yet"}]
+}
+)DOC";
+const char* kDocJob = R"DOC(
+{
+  "schema": "hsim.job/3",
+  "units": "mm",
+  "description": "100 x 60 x 20 part in a 6 inch vise (optional)",
+  "machine_id": "shop-haas-vmc",
+  "work_offsets": {"G54": [-350.0, -200.0, -400.0], "G154 P1": [-120.5, -80.0, -410.0]},
+  "length_offsets": {"1": {"geometry": 95.0, "wear": -0.02}},
+  "diameter_offsets": {"1": {"geometry": 10.0, "wear": 0.0}},
+  "tool_library": {
+    "schema": "cam.tools/1",
+    "units": "mm",
+    "tools": [
+      {"id": "t1", "number": 1, "description": "10 mm 3FL flat end mill",
+       "cutter": {"shape": "flat", "diameter": 10.0, "flute_length": 22.0,
+                  "shank_diameter": 10.0, "overall_length": 75.0},
+       "holder": {"name": "CT40 ER32 collet chuck",
+                  "profile": [[22.0, 0.0], [31.75, 15.0], [31.75, 35.0], [20.0, 60.0]]},
+       "stick_out": 35.0, "gauge_length": 95.0}
+    ]
+  },
+  "setup_wcs": "G54",
+  "stock": {"min": [0.0, 0.0, -20.0], "max": [100.0, 60.0, 0.0]},
+  "fixtures": [
+    {"name": "fixed jaw", "kind": "vise_jaw", "do_not_cut": true,
+     "shape": "box", "min": [-30.0, -20.0, -100.0], "max": [130.0, 0.0, -5.0]},
+    {"name": "stop pin", "kind": "plate", "do_not_cut": true,
+     "shape": "cylinder", "base_center": [-10, 30, -20], "axis": [0, 0, 1], "radius": 4, "length": 15}
+  ],
+  "subprograms": [{"number": 1000, "path": "O1000.nc"}],
+  "tool_length_reference": {"kind": "table_setter", "setter_top_z": -305.0},
+  "length_check_tolerance": 0.05,
+  "g52_at_start": [0.0, 0.0, 0.0],
+  "boring_bars": [],
+  "placeholders": [{"field": "tool_length_reference.setter_top_z", "note": "not measured yet"}]
+}
+)DOC";
+}  // namespace
+
+CAM_TEST(Adversarial, DocExamplesParse) {
+  auto m = cam::sim::setup::parseMachineFile(kDocMachine);
+  if (!m.ok()) std::printf("doc machine example: %s\n", m.error().message.c_str());
+  CAM_EXPECT(m.ok());
+  auto j = cam::sim::setup::parseJobFile(kDocJob);
+  if (!j.ok()) std::printf("doc job example: %s\n", j.error().message.c_str());
+  CAM_EXPECT(j.ok());
+}
+
+// Finding I: writeJobFile writes the tools sorted by id ("t1" < "t11" < "t2"), while a tool
+// placeholder path indexes the read file's order: the path must follow its tool. vise_basic
+// lists t1 t2 t3 t5 t11; written, t11 is tools[1].
+CAM_TEST(HsimSetup, ToolPlaceholderPathsFollowTheWrittenToolOrder) {
+  auto read = parseJobFile(jobText("vise_basic"));
+  CAM_ASSERT(read.ok());
+  JobFile j = read.value();
+  CAM_ASSERT(j.toolFileNumbers == (std::vector<int>{1, 2, 3, 5, 11}));
+  j.placeholders.push_back({"tool_library.tools[4].stick_out", "T11 stick-out not measured"});
+  j.placeholders.push_back({"tool_library.tools[1].gauge_length", "T2 gauge length not measured"});
+  const std::string text = writeJobFile(j);
+  CAM_EXPECT(text.find("\"tool_library.tools[1].stick_out\"") != std::string::npos);    // t11
+  CAM_EXPECT(text.find("\"tool_library.tools[2].gauge_length\"") != std::string::npos); // t2
+  auto again = parseJobFile(text);
+  CAM_ASSERT(again.ok());
+  const JobFile& k = again.value();
+  CAM_ASSERT(k.placeholders.size() == 2 && k.toolFileNumbers == (std::vector<int>{1, 11, 2, 3, 5}));
+  CAM_EXPECT(k.toolFileNumbers[1] == 11 && k.toolFileNumbers[2] == 2);
+  // Written again: stable.
+  CAM_EXPECT(writeJobFile(k) == text);
+  // A JobFile built in code (no file order): paths index JobFile::tools (T order).
+  JobFile c = read.value();
+  c.toolFileNumbers.clear();
+  c.placeholders = {{"tool_library.tools[4].stick_out", "T11"}};
+  CAM_EXPECT(writeJobFile(c).find("\"tool_library.tools[1].stick_out\"") != std::string::npos);
 }

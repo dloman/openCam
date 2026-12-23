@@ -72,6 +72,7 @@ cc_library(
         "heightmap_mesh_test.cc",
         "machine_boring_test.cc",
         "machine_fast_path_test.cc",
+        "machine_review_test.cc",
         "machine_sim_fcl_test.cc",
         "machine_tool_changer_test.cc",
     ],

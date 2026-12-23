@@ -62,10 +62,18 @@ struct SpindleStart {
   int toolChangeLine = 0;     // line of the M06 that loaded activeTool in this program; 0 = not known
 };
 
+// An S word (spindle speed, rpm as written).
+struct SpeedUse {
+  std::string program;
+  int line = 0;
+  double rpm = 0.0;
+};
+
 struct ProgramUsage {
   std::vector<WordUse> toolCalls;        // every T word
   std::vector<WordUse> toolChanges;      // every M06: value = tool now in the spindle (0 = not known)
   std::vector<SpindleStart> spindleStarts;
+  std::vector<SpeedUse> spindleSpeeds;   // every S word
   std::vector<WordUse> lengthOffsets;    // every non-zero H word
   std::vector<WordUse> diameterOffsets;  // every non-zero D word
   std::vector<WorkOffsetUse> workOffsets;
@@ -78,8 +86,9 @@ struct ProgramUsage {
 // does (comments in parentheses or after ';', '%' lines, block delete per `blockDelete`). The
 // tool in the spindle follows T ... M6 in file order (an M06 acts before an M03 / M04 or cycle in
 // the same block). It is unknown (0) at the start of every
-// text (the control keeps whatever tool the last program left) and again after M30, M2, or M99,
-// because blocks after those run only from M97 / M98 calls. Macro syntax (#, [ ]), G154 without
+// text (the control keeps whatever tool the last program left), again after M30, M2, or M99,
+// because blocks after those run only from M97 / M98 calls, and after every M97 / M98 block,
+// because the call may change the tool. Macro syntax (#, [ ]), G154 without
 // P1..P99, and non-integer work offset codes are recorded as problems. G110-G129 are recorded as
 // G154 P1-P20. G10 is not a problem: the machine model applies offset changes (machine_sim.h).
 ProgramUsage scanProgramUsage(std::string_view text, const std::string& program, bool blockDelete);
@@ -132,6 +141,7 @@ enum class IssueKind {
                               // reference tool (a probe / indicator) and starts the spindle while
                               // it is in (error, on the starting block), or loads it without ever
                               // starting the spindle (warning, on the M06 block)
+  kSpindleSpeedAboveMax,      // an S word above the machine's max_spindle_rpm (error, on that block)
 };
 
 struct Issue {

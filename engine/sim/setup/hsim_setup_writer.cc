@@ -2,7 +2,9 @@
 // Copyright (C) 2026 The cam contributors
 // Writers for the hsim machine and job files. Deterministic: fixed key order, shortest
 // round-trip numbers, collections in their canonical order.
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include "engine/sim/setup/hsim_setup.h"
 #include "engine/sim/setup/json_text.h"
@@ -14,6 +16,7 @@ namespace {
 
 using detail::number;
 using detail::quoted;
+using detail::remapToolField;
 using detail::vec;
 
 std::string boolean(bool b) { return b ? "true" : "false"; }
@@ -253,6 +256,27 @@ std::string writeMachineFile(const MachineFile& f) {
 }
 
 std::string writeJobFile(const JobFile& j) {
+  // tools::writeToolLibrary writes the tools sorted by id ("t1" < "t10" < "t2"), not in the
+  // order the placeholder paths "tool_library.tools[i]" index (the read file's order, or
+  // JobFile::tools): rewrite those paths to the written order.
+  std::vector<std::size_t> byId(j.tools.size());
+  for (std::size_t i = 0; i < byId.size(); ++i) byId[i] = i;
+  std::sort(byId.begin(), byId.end(), [&](std::size_t a, std::size_t b) { return j.tools[a].id < j.tools[b].id; });
+  std::vector<std::size_t> writtenOf(j.tools.size());   // JobFile::tools index -> written index
+  for (std::size_t k = 0; k < byId.size(); ++k) writtenOf[byId[k]] = k;
+  std::vector<std::size_t> pathToWritten;               // placeholder path index -> written index
+  if (j.toolFileNumbers.empty()) {
+    pathToWritten = writtenOf;
+  } else {
+    for (int n : j.toolFileNumbers) {
+      std::size_t k = 0;
+      while (k < j.tools.size() && j.tools[k].number != n) ++k;
+      pathToWritten.push_back(k < j.tools.size() ? writtenOf[k] : std::string::npos);   // npos: left unchanged
+    }
+  }
+  std::vector<Placeholder> placeholders = j.placeholders;
+  for (Placeholder& p : placeholders) p.field = remapToolField(p.field, pathToWritten);
+
   std::string o = "{\n";
   o += "  \"schema\": " + quoted(kJobSchema) + ",\n";
   o += "  \"units\": \"mm\",\n";
@@ -310,7 +334,7 @@ std::string writeJobFile(const JobFile& j) {
     }
     o += "\n  ],\n";
   }
-  o += placeholdersText(j.placeholders);
+  o += placeholdersText(placeholders);
   return o + "}\n";
 }
 

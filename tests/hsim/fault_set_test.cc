@@ -343,3 +343,18 @@ CAM_TEST(HsimJson, ParsesAndRejects) {
   CAM_EXPECT(!parseJson(R"({"a": 1} x)").ok());         // trailing text
   CAM_EXPECT(!parseJson(R"(["unterminated)").ok());
 }
+
+// Finding F: the web app (hsim_api.cc) turns an interpreter warning into "issues found"; runToday
+// dropped them, so a clean case the product would not verify could pass the gate.
+CAM_TEST(Adversarial, RunTodayDropsInterpreterWarnings) {
+  auto s = loadSetup(&readWorkspaceFile, "fixtures/hsim/machines/test_vmc.machine.json",
+                     "fixtures/hsim/jobs/vise_basic.job.json");
+  CAM_ASSERT(s.ok());
+  // No M30: hsim_api reports interpreter_warning "program has no M30/M2" -> "issues found"
+  // (hsim_api_test MissingM30IsAWarning).
+  const auto f = runToday("T1 M06\nG00 G90 G54 X150. Y30.\nG43 H01 Z25.\nM30\n", s.value());
+  CAM_EXPECT(!hasBlocking(f));
+  const auto g = runToday("T1 M06\nG00 G90 G54 X150. Y30.\nG43 H01 Z25.\n", s.value());
+  CAM_EXPECT(hasBlocking(g));
+  CAM_EXPECT(std::any_of(g.begin(), g.end(), [](const Finding& x) { return x.kind == "interpreter_warning"; }));
+}

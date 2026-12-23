@@ -80,7 +80,7 @@
  *     prerunCheck) report nothing, the interpreter accepted every block without a warning (notes,
  *     severity "info", are not warnings and are ignored by this rule), and the
  *     V4 machine simulation returned "verified" (every motion simulated, no error, nothing it could
- *     not model). Any input or pre-run issue (a pre-run warning such as reference_tool_in_spindle
+ *     not model; a program with no motion is "cannot verify"). Any input or pre-run issue (a pre-run warning such as reference_tool_in_spindle
  *     included) gives "cannot verify"; otherwise V4's verdict is used ("issues found" when V4
  *     found an error, "cannot verify" when it could not model something).
  *     V4 warnings (near misses) are listed and do not change V4's verdict.

@@ -116,7 +116,7 @@ CAM_TEST(HsimApi, FixtureContourIsVerified) {
   CAM_EXPECT(has(out, "\"setupWcs\":\"G54\",\"workOffset\":[-350,-200,-400],\"placeholders\":[]"));
   CAM_EXPECT(has(out, "{\"name\":\"fixed jaw\",\"kind\":\"vise_jaw\",\"shape\":\"box\",\"min\":[-30,-20,-100]"));
   CAM_EXPECT(has(out, "\"stock\":{\"min\":[0,0,-20],\"max\":[100,60,0]}"));
-  CAM_EXPECT(has(out, "the move to the tool-change position at the first M06 (line 6)"));  // V4 assumption
+  CAM_EXPECT(has(out, "M06 with no tool known in the spindle (line 6): the move to the tool-change position is not checked"));  // V4 assumption
 }
 
 CAM_TEST(HsimApi, CleanRunCarriesMotionsTimelineAndMeshes) {
@@ -929,4 +929,119 @@ CAM_TEST(HsimApiBlockDelete, ProgramWithoutSlashLinesRunsOnce) {
   const std::string bad = run(eitherMachine(), viseJob(), kRapidIntoStock);
   CAM_EXPECT(has(issueWith(bad, "\"kind\":\"rapid_into_stock\""), "\"blockDelete\":\"both\""));
   CAM_EXPECT(!has(bad, "Block delete either way"));
+}
+
+// ---- review findings (review-fixes-v4) ----
+
+// Finding C: M03 with speed 0 cuts. S0: the spindle does not turn (error, spindle_off_feed);
+// M03 with no S word at all: the speed is whatever the last program left (cannot verify).
+CAM_TEST(Adversarial, SpindleSpeedZeroCuts) {
+  std::string prog = edit(file("fixtures/gcode/haas_simple_contour.nc"), "S9549 M03", "S0 M03");
+  const std::string out = run(prog);
+  CAM_EXPECT(!has(out, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "feed move with spindle speed S0: the spindle does not turn"));
+  CAM_EXPECT(has(out, "\"kind\":\"spindle_off_feed\""));
+  // No S and no M03: the spindle is off (unchanged behaviour).
+  const std::string out2 = run(edit(file("fixtures/gcode/haas_simple_contour.nc"), "S9549 M03", ""));
+  CAM_EXPECT(!has(out2, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out2, "feed move with the spindle stopped"));
+}
+
+CAM_TEST(Adversarial, SpindleM03WithoutAnyS) {
+  const std::string out = run(edit(file("fixtures/gcode/haas_simple_contour.nc"), "S9549 M03", "M03"));
+  CAM_EXPECT(!has(out, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "no S word since program start"));
+  CAM_EXPECT(!has(out, "\"kind\":\"spindle_off_feed\""));
+}
+
+// Finding D (founder decision: error): S above the machine's max_spindle_rpm (12000 on the test
+// machine) on the block that commands it.
+CAM_TEST(Adversarial, SpindleSpeedAboveMachineMax) {
+  const std::string out = run(edit(file("fixtures/gcode/haas_simple_contour.nc"), "S9549 M03", "S99000 M03"));
+  CAM_EXPECT(!has(out, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "{\"stage\":\"prerun\",\"kind\":\"spindle_speed_above_max\",\"severity\":\"error\""));
+  CAM_EXPECT(has(out, "S99000 is above the machine's maximum spindle speed 12000 rpm"));
+  // At the maximum: fine.
+  CAM_EXPECT(has(run(edit(file("fixtures/gcode/haas_simple_contour.nc"), "S9549 M03", "S12000 M03")),
+                 "\"status\":\"verified\""));
+}
+
+// Finding E: the reference tool (T5, a Haimer) loaded by an M06 inside a subprogram, then spun
+// by the main program. The pre-run scan followed the tool by file order and still had T1.
+namespace {
+std::string refToolJob() {
+  // vise_basic with T5 as the reference tool (gauge 60): H = L - 60, G54 Z moved by +60 so the
+  // gauge line positions are the same as with tool_length.
+  std::string j = viseJob();
+  j = edit(j, "\"tool_length_reference\": {\"kind\": \"tool_length\"}",
+           "\"tool_length_reference\": {\"kind\": \"reference_tool\", \"tool\": 5, \"gauge_length\": 60.0}");
+  j = edit(j, "\"G54\": [-350.0, -200.0, -400.0]", "\"G54\": [-350.0, -200.0, -340.0]");
+  j = edit(j, "\"1\": {\"geometry\": 95.0, \"wear\": 0.0}", "\"1\": {\"geometry\": 35.0, \"wear\": 0.0}");
+  j = edit(j, "\"2\": {\"geometry\": 90.0, \"wear\": 0.0}", "\"2\": {\"geometry\": 30.0, \"wear\": 0.0}");
+  j = edit(j, "\"3\": {\"geometry\": 115.0, \"wear\": 0.0}", "\"3\": {\"geometry\": 55.0, \"wear\": 0.0}");
+  j = edit(j, "\"5\": {\"geometry\": 60.0, \"wear\": 0.0}", "\"5\": {\"geometry\": 0.0, \"wear\": 0.0}");
+  j = edit(j, "\"11\": {\"geometry\": 75.0, \"wear\": 0.0}", "\"11\": {\"geometry\": 15.0, \"wear\": 0.0}");
+  j = edit(j, "\"subprograms\": []", "\"subprograms\": [{\"number\": 2000, \"path\": \"O2000.nc\"}]");
+  return j;
+}
+}  // namespace
+
+CAM_TEST(Adversarial, RefJobBaselineVerifies) {
+  const std::string main =
+      "%\nO1\nT1 M06\nG00 G90 G54 X150. Y30. S5000 M03\nG43 H01 Z25.\nM98 P2000\nG28 G91 Z0.\nG90\nM30\n%\n";
+  const std::string out = run(testMachine(), refToolJob(), main, {{"O2000.nc", "%\nO2000\nG00 Z30.\nM99\n%\n"}});
+  CAM_EXPECT(has(out, "\"status\":\"verified\""));
+}
+
+// No motion while the Haimer turns: V4 sees nothing; the pre-run scan no longer knows the tool
+// after the M98 call (cannot verify).
+CAM_TEST(Adversarial, ReferenceToolSpunAfterSubprogramM06) {
+  const std::string main =
+      "%\nO1\nT1 M06\nG00 G90 G54 X150. Y30. S5000 M03\nG43 H01 Z25.\nG28 G91 Z0.\nG90\nM05\nT5\nM98 P2000\n"
+      "S1000 M03\nG04 P1.\nM05\nM30\n%\n";
+  const std::string out = run(testMachine(), refToolJob(), main, {{"O2000.nc", "%\nO2000\nM06\nM99\n%\n"}});
+  CAM_EXPECT(!has(out, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "{\"stage\":\"prerun\",\"kind\":\"reference_tool_in_spindle\",\"severity\":\"cannot_verify\""));
+}
+
+// With motion while it turns: V4 knows T5 is in the spindle (it follows the M06 in the call):
+// error on the first motion with the spindle on (line 12).
+CAM_TEST(Adversarial, ReferenceToolSpunAfterSubprogramM06WithMotion) {
+  const std::string main =
+      "%\nO1\nT1 M06\nG00 G90 G54 X150. Y30. S5000 M03\nG43 H01 Z25.\nG28 G91 Z0.\nG90\nM05\nT5\nM98 P2000\n"
+      "S1000 M03\nG00 G90 G54 X150. Y40.\nG00 X120. Y30.\nM05\nM30\n%\n";
+  const std::string out = run(testMachine(), refToolJob(), main, {{"O2000.nc", "%\nO2000\nM06\nM99\n%\n"}});
+  CAM_EXPECT(!has(out, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "\"stage\":\"simulation\",\"kind\":\"reference_tool_in_spindle\",\"severity\":\"error\""));
+  CAM_EXPECT(has(out, "line 12: the spindle turns with T5 in it"));
+}
+
+// No M06 at all: the tool left in the spindle by the last program (possibly the Haimer) is spun.
+CAM_TEST(Adversarial, SpindleStartWithUnknownToolNoMotion) {
+  const std::string out = run(testMachine(), refToolJob(), "%\nO1\nS1000 M03\nG04 P2.\nM05\nM30\n%\n",
+                              {{"O2000.nc", "%\nO2000\nM99\n%\n"}});
+  CAM_EXPECT(!has(out, "\"status\":\"verified\""));
+  CAM_EXPECT(has(out, "the tool in it is not known here"));
+}
+
+// V4 in plain file order: the reference tool loaded, then an M03 block and a dwell, no motion
+// while it turns (the pre-run scan also reports it by file order).
+CAM_TEST(Adversarial, ReferenceToolSpunBetweenMotions) {
+  const std::string main =
+      "%\nO1\nT1 M06\nG00 G90 G54 X150. Y30. S5000 M03\nG43 H01 Z25.\nG28 G91 Z0.\nG90\nM05\nT5 M06\n"
+      "S1000 M03\nG04 P1.\nM05\nT1 M06\nG00 G90 G54 X150. Y30. S5000 M03\nM30\n%\n";
+  const std::string out = run(testMachine(), refToolJob(), main, {{"O2000.nc", "%\nO2000\nM99\n%\n"}});
+  CAM_EXPECT(has(out, "\"stage\":\"simulation\",\"kind\":\"reference_tool_in_spindle\",\"severity\":\"error\""));
+  CAM_EXPECT(has(out, "line 10: the spindle turns with T5 in it"));
+}
+
+// Finding G (founder decision): a program with no motion is "cannot verify" ("no motion in the
+// program"), never verified.
+CAM_TEST(Adversarial, EmptyProgram) {
+  for (const char* p : {"", "%\n%\n", "%\nO1\nM30\n%\n", "(nothing)\n", "%\nO1\nS1000 M03\nG04 P1.\nM05\nM30\n%\n"}) {
+    const std::string out = run(p);
+    CAM_EXPECT(!has(out, "\"status\":\"verified\""));
+    CAM_EXPECT(has(out, "no motion in the program"));
+  }
+  CAM_EXPECT(has(run("%\nO1\nM30\n%\n"), "\"status\":\"cannot verify\""));
 }

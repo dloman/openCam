@@ -322,6 +322,11 @@ struct JobFile {
   std::map<int, OffsetRegister> lengthOffsets;    // H register -> value
   std::map<int, OffsetRegister> diameterOffsets;  // D register -> value (Setting 40 measure)
   std::vector<Tool> tools;                   // sorted by T number; unique numbers
+  // T numbers in the order of the file's tool_library.tools (set by the reader), which is the
+  // order placeholder paths "tool_library.tools[i]" index. Empty (a JobFile built in code):
+  // those paths index `tools`. writeJobFile writes the tools in its own order (by id) and
+  // rewrites the paths to match.
+  std::vector<int> toolFileNumbers;
   std::string setupWcs;                      // work offset the stock and fixtures are given in
   Box3 stock;                                // in setupWcs coordinates
   std::vector<FixtureSpec> fixtures;

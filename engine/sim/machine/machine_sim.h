@@ -10,7 +10,8 @@
 // was simulated and nothing was found. A motion that cannot be modelled exactly (or
 // conservatively, as stated below) is a kCannotVerify issue carrying its program and line;
 // never a silent pass. simulatedMotions must equal interpretedMotions, or the result is
-// kCannotVerify.
+// kCannotVerify. A program with no motion at all is kCannotVerify ("no motion in the program";
+// founder decision): nothing was verified.
 //
 // Where the state comes from. The interpreter (V1/V6) reports every motion with the modal state
 // of its block (Motion::wcs, incremental, lengthComp, hRegister, tool, g28Block, machineCoords /
@@ -72,10 +73,14 @@
 //   - Program start: every axis position is unknown (the control is wherever the last program
 //     left it) unless SimOptions::initialPosition is set, and no tool is known.
 //   - M06 (InterpEvent kToolChange, before the motion at its motionIndex): Z moves to
-//     tool_change_position.z with the old tool (simulated as a rapid; skipped
-//     with a stated assumption while the start position is unknown), then X/Y as the machine
-//     file's tool_change_xy says (controller profile; "unset" falls back to
-//     SimOptions::toolChangeXY, whose default kUnknown makes X/Y unknown afterwards). The tool bodies are swapped and the stock is refreshed.
+//     tool_change_position.z with the old tool, then X/Y as the machine file's tool_change_xy
+//     says (controller profile; "unset" falls back to SimOptions::toolChangeXY, whose default
+//     kUnknown makes X/Y unknown afterwards). With tool_change_position, the X/Y move to the
+//     tool-change position (at the tool-change Z) is a second leg with the old tool. Each leg
+//     is simulated as a rapid (straight and dog-leg swept, travel checked, stock removed);
+//     from a position that is not fully known a leg is accepted only by vertical separation,
+//     else "cannot verify". With no tool known in the spindle (no M06 before) nothing is swept,
+//     with a stated assumption. The tool bodies are swapped and the stock is refreshed.
 //     M06 asking for the tool already in the spindle (spindle tool known) follows Haas
 //     Setting 49 (controller profile skip_same_tool_change): ON, nothing moves; OFF, the full
 //     move above; unset, the move is swept in case it happens and Z is unknown afterwards.
@@ -121,7 +126,9 @@
 //     move is a cut (stated in assumptions).
 //   - Arcs: chords with deviation <= maxChordDeviation (curvature bound R * phi^2 / 8, valid
 //     for helices), plus the start/end radius mismatch; that total is added to every clearance
-//     on the arc, so chords never hide a contact.
+//     on the arc, so chords never hide a contact. Travel is checked at the chord vertices and
+//     at the arc's own axis extremes (every multiple of 90 deg inside the sweep), so the arc's
+//     bulge past its chords never hides an over-travel.
 //
 // Contacts (per motion, per moving body and world, the first contact along the motion)
 //   flutes vs stock while feeding ................ cutting, not an issue
@@ -137,6 +144,11 @@
 //   axis past travel ............................. kAxisOverTravel (axis, value, limit)
 //   joint feed above max_feed .................... kFeedOverLimit (warning)
 //   feed move with the spindle off ............... kSpindleOffFeed
+//   spindle turning with the reference tool in ... kReferenceToolInSpindle (job tool_length_reference
+//     kind reference_tool; on the first motion with the spindle on, or the M03/M04 line between
+//     motions in plain file order; once per load of the tool)
+//   feed move with M03/M04 at S0 ................. kSpindleOffFeed (an S word ran, speed <= 0)
+//   feed move with M03/M04 and no S since start .. kCannotVerify (the last program's S)
 // Each issue carries program, line, motion index, body names, axis positions at the contact,
 // the work offset and the H register and value in use, and the stock snapshot.
 //
@@ -344,6 +356,8 @@ enum class IssueKind {
   kHeightMapShankContact,     // V2 second check
   kToolLengthMismatch,        // G43 H: H - S differs from the spindle tool's gauge length
   kToolChangerContact,        // M06: a table-side body within the tool changer envelope (see "Tool changer")
+  kReferenceToolInSpindle,    // the spindle turns with the job's reference tool (tool_length_reference
+                              // kind reference_tool: a probe or indicator) in it
 };
 
 enum class BodyRole { kFlutes, kShank, kHolder, kSpindleBody, kMachineBody, kFixture, kStock };

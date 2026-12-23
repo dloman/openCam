@@ -588,17 +588,20 @@ class Simulator {
   }
   Vec3 gaugeInRoot(const Q& q) const { return linkInRoot(q, spindle_).toParent(machine_.spindle.gaugePoint); }
 
-  // At an M06, after Z reached the tool-change position and X/Y did what the machine file says
-  // (q_), with the stock as cut so far. Reports on the M06 line.
-  void checkToolChanger(const std::string& program, int line, long long nextMotion) {
+  // At an M06, with the axes where they stand during the change (`change`: Z at the tool-change
+  // position, X/Y as the machine file says, NaN when unknown), with the stock as cut so far.
+  // Reports on the M06 line. Z must be known (the bound below compares heights; a NaN would
+  // compare false and pass, and posing the machine at NaN is an error).
+  void checkToolChanger(const std::string& program, int line, long long nextMotion, const Q& change) {
     if (!changerOn_) return;
     auto cannotHere = [&](const std::string& why) { cannot(program, line, nextMotion, "tool changer: " + why); };
     if (!changerWhy_.empty()) return cannotHere(changerWhy_);
+    if (!known(change[2])) return cannotHere("Z is not known at this M06");
     const auto& spec = *setup_.machine.toolChanger;
     // Table pose: X/Y as they stand (0 if unknown; then only heights are used, which do not
     // depend on X/Y, checked in prepareToolChanger).
-    const bool xyKnown = known(q_[0]) && known(q_[1]);
-    const Q at{xyKnown ? q_[0] : 0.0, xyKnown ? q_[1] : 0.0, q_[2]};
+    const bool xyKnown = known(change[0]) && known(change[1]);
+    const Q at{xyKnown ? change[0] : 0.0, xyKnown ? change[1] : 0.0, change[2]};
     const Vec3 g = gaugeInRoot(at);
     const double tips = g.z - maxGauge_;
     // Stock as cut so far; the job's stock box when there is no export yet or tracking stopped
@@ -670,9 +673,7 @@ class Simulator {
     Motion pseudo;
     pseudo.wcs = lastWcs_;
     pseudo.localShift = lastShift_;
-    Vec3 off;
-    std::string why;
-    const Vec3 zero = offsetOf(pseudo, off, why) ? partZero(off) : Vec3{kNaN, kNaN, kNaN};
+    const Vec3 zero = workZero(pseudo);
     for (const Proximity& p : found.value()) {
       const bool envFirst = p.first == envId.value();
       if (!envFirst && p.second != envId.value()) continue;
@@ -688,7 +689,7 @@ class Simulator {
       is.bodies = {"tool changer", b.name};
       is.roles = {BodyRole::kMachineBody, b.role};
       is.distance = p.distance;
-      is.axes = axes(q_);
+      is.axes = axes(change);
       fillContext(is, &pseudo);
       if (b.role == BodyRole::kStock) is.stockSnapshot = stockLabel();
       is.hasContactPoint = true;
@@ -698,7 +699,7 @@ class Simulator {
       is.movingPointWork = wpInv.toParent(is.movingPointMachine) - zero;
       is.message = where(program, line) + ": " + issueKindName(is.kind) + ": tool changer / " + b.name +
                    (is.kind == IssueKind::kNearMiss ? " within " + fmt(p.distance) + " mm" : "") +
-                   " at M06, table at X" + fmt(q_[0]) + " Y" + fmt(q_[1]) +
+                   " at M06, table at X" + fmt(change[0]) + " Y" + fmt(change[1]) +
                    " (carousel, its slide and the tools hanging in it down to machine Z " + fmt(env.zLow) +
                    "; longest tool T" + std::to_string(maxGaugeTool_) + ", gauge length " + fmt(maxGauge_) + " mm)";
       addIssue(std::move(is));
@@ -736,6 +737,16 @@ class Simulator {
   // see. The same formula holds for every work offset; only the setup WCS places bodies.
   Vec3 partZero(Vec3 offset) const {
     return gaugeInWorkpiece({offset.x, offset.y, offset.z + job_.toolLengthReference.offset()});
+  }
+
+  // Part zero of the motion's work offset (plus shifts) for contact points in work coordinates;
+  // NaN when the offset is not known on every axis (a G10 on an offset the job does not give
+  // leaves the other axes NaN, and posing the machine at NaN is an error).
+  Vec3 workZero(const Motion& m) const {
+    Vec3 off;
+    std::string why;
+    if (!offsetOf(m, off, why) || !allKnown({off.x, off.y, off.z})) return Vec3{kNaN, kNaN, kNaN};
+    return partZero(off);
   }
 
   Frame toolLocal(double gaugeLength) const {
@@ -1145,25 +1156,32 @@ class Simulator {
       // also holds the event (e.g. "T2 M06 G43 H2") acts first (M codes act after the block).
       struct Item {
         int line;
-        int order;                     // 0: G43/G49 line, 1: event
+        int order;                     // 0: G43/G49 line, 1: event, 2: M03/M04 line (after the
+                                       // block's M06 event)
         std::size_t index;
       };
       std::vector<Item> items;
-      for (int l = gap->from + 1; l < gap->to; ++l)
-        if (const BlockWords* b = lines_.at(gap->program, l); b && (b->hasG(43) || b->hasG(49)))
-          items.push_back({l, 0, 0});
+      for (int l = gap->from + 1; l < gap->to; ++l) {
+        const BlockWords* b = lines_.at(gap->program, l);
+        if (b && b->get('S')) sWord_ = SWord::kSeen;
+        if (b && (b->hasG(43) || b->hasG(49))) items.push_back({l, 0, 0});
+        if (b && (b->hasM(3) || b->hasM(4))) items.push_back({l, 2, 0});
+      }
       for (std::size_t i = 0; i < evs.size(); ++i) items.push_back({evs[i]->line, 1, i});
       std::stable_sort(items.begin(), items.end(), [](const Item& x, const Item& y) {
         return x.line != y.line ? x.line < y.line : x.order < y.order;
       });
       for (const Item& it : items) {
         if (it.order == 0) lengthBlockWithoutZ(*lines_.at(gap->program, it.line), gap->program);
-        else handleEvent(*evs[it.index], next);
+        else if (it.order == 1) handleEvent(*evs[it.index], next);
+        else referenceToolTurns(gap->program, it.line, next, nullptr);
       }
     } else {
       // The flow between the two motions goes through M97/M98/M99: the blocks in between are
       // not read here. A change of the tool length state is then seen on the next motion only;
-      // if a tool change happened in the same stretch, their order is not known.
+      // if a tool change happened in the same stretch, their order is not known. An S word may
+      // have run there too.
+      if (sWord_ == SWord::kNone) sWord_ = SWord::kMaybe;
       const bool changed = cur && (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_);
       const BlockWords* own = cur ? lines_.at(cur->program, cur->line) : nullptr;
       const bool explained = changed && own && (own->hasG(43) || own->hasG(49)) && ownBlockPlacesZ(*cur, *own);
@@ -1292,45 +1310,45 @@ class Simulator {
       return;
     }
     const Vec3 tc = *machine_.toolChangePosition;
-    if (tool_ != 0 && allKnown(q_)) {
-      // Z to the tool-change height with the old tool, as a rapid.
-      Q to = q_;
-      to[2] = tc.z;
-      Motion pseudo;
-      pseudo.kind = MotionKind::kRapid;
-      pseudo.program = program;
-      pseudo.line = line;
-      pseudo.tool = tool_;
-      pseudo.wcs = lastWcs_;
-      pseudo.localShift = lastShift_;
-      std::vector<Seg> segs = rapidSegments(q_, to);
-      boringMode_ = boringModeFor(pseudo);   // M06 stops the spindle
-      limits(to, program, line, nextMotion, &pseudo);
-      sweepAll(segs, true, pseudo, nextMotion, "M06 move to the tool-change position");
-      addStock(nextMotion, {q_, to}, true);
-      ++res_.toolChangeMoves;
-      recordPath(nextMotion, PathKind::kToolChangeMove, program, line, {q_, to}, segs, false);
-      q_ = to;
+    if (tool_ == 0) {
+      // No tool known in the spindle (no M06 before this one, or the machine model lost it
+      // after an earlier "cannot verify"): there is nothing to sweep. Z goes straight up to the
+      // tool-change height first (as G28 Z / G53 Z to the top of travel before the first M06).
+      assume("M06 with no tool known in the spindle (" + where(program, line) +
+             "): the move to the tool-change position is not checked; nothing may stand in the way of the tool "
+             "left in the spindle");
     } else {
-      assume("the move to the tool-change position at the first M06 (" + where(program, line) +
-             ") starts from an unknown position and is not checked");
-      q_[2] = tc.z;
+      // Z to the tool-change height with the old tool, as a rapid; then X/Y to the tool-change
+      // position when the machine moves them there (Z first), also with the old tool. Both
+      // legs are swept like rapids (straight and dog-leg).
+      Q up = q_;
+      up[2] = tc.z;
+      toolChangeLeg(q_, up, program, line, nextMotion, "M06 move to the tool-change position");
+      if (opt_.toolChangeXY == ToolChangeXY::kMoveToToolChangePosition) {
+        Q xy = up;
+        xy[0] = tc.x;
+        xy[1] = tc.y;
+        toolChangeLeg(up, xy, program, line, nextMotion, "M06 X/Y move to the tool-change position");
+      }
     }
     if (sameTool && skipSame == OnOffSetting::kOff)
       assume("Setting 49 (skip same tool change) is OFF: M06 of the tool already in the spindle moves Z to the "
              "tool-change position (" + where(program, line) + ")");
     q_[2] = tc.z;
-    // Setting 49 not known: the move above was swept in case it happens, but Z may as well have
-    // stayed where it was, so it is unknown from here (fail closed).
-    if (sameTool && skipSame == OnOffSetting::kUnset)
-      zMayHaveMoved(program, line, "M06 of the tool already in the spindle with Setting 49 (skip same tool change) "
-                                     "not set in the machine file");
     switch (opt_.toolChangeXY) {
       case ToolChangeXY::kUnknown: q_[0] = q_[1] = kNaN; break;
       case ToolChangeXY::kStay: break;
       case ToolChangeXY::kMoveToToolChangePosition: q_[0] = tc.x; q_[1] = tc.y; break;
     }
-    // Same reason for X/Y: they may have gone to the tool-change position or stayed.
+    // Where the axes stand if the change happens: the carousel is checked there (with Setting 49
+    // unset the change may not happen at all; then the carousel does not move).
+    const Q atChange = q_;
+    // Setting 49 not known: the moves above were swept in case they happen, but Z (and X/Y when
+    // M06 moves them) may as well have stayed where they were, so they are unknown from here
+    // (fail closed).
+    if (sameTool && skipSame == OnOffSetting::kUnset)
+      zMayHaveMoved(program, line, "M06 of the tool already in the spindle with Setting 49 (skip same tool change) "
+                                     "not set in the machine file");
     if (sameTool && skipSame == OnOffSetting::kUnset && opt_.toolChangeXY == ToolChangeXY::kMoveToToolChangePosition)
       q_[0] = q_[1] = kNaN;
     // Stock: cut what the old tool did, refresh the mesh.
@@ -1338,12 +1356,72 @@ class Simulator {
     refreshStockIfChanged("tool change", nextMotion - 1);
     // The carousel slides in, turns and slides out with Z at the tool-change position and X/Y
     // where they now are (machine_sim.h, "Tool changer").
-    checkToolChanger(program, line, nextMotion);
+    checkToolChanger(program, line, nextMotion, atChange);
     setTool(newTool, program, line, nextMotion);
+  }
+
+  // One leg of the M06 move with the old tool (tool_ != 0), from `from` to `to` (machine
+  // coordinates, `to` known), as a rapid: travel at the end, straight and dog-leg paths swept,
+  // stock removed as by a rapid. From a position that is not fully known the leg is accepted
+  // only by vertical separation (as motions from an unknown position), else it is "cannot
+  // verify" on the M06 line.
+  void toolChangeLeg(const Q& from, const Q& to, const std::string& program, int line, long long nextMotion,
+                     const std::string& what) {
+    Motion pseudo;
+    pseudo.kind = MotionKind::kRapid;
+    pseudo.program = program;
+    pseudo.line = line;
+    pseudo.tool = tool_;
+    pseudo.wcs = lastWcs_;
+    pseudo.localShift = lastShift_;
+    boringMode_ = boringModeFor(pseudo);   // M06 stops the spindle
+    limits(to, program, line, nextMotion, &pseudo);
+    if (!allKnown(from)) {
+      std::string why;
+      if (!verticallySeparated({from, to}, why)) {
+        cannot(program, line, nextMotion, what + " starts from an unknown position: " + why);
+        return;
+      }
+      assume("an M06 move to the tool-change position from an unknown position (" + where(program, line) +
+             ") is accepted only when every tool and machine body stays " + fmt(opt_.nearMissClearance) +
+             " mm or more above or below everything it could reach");
+      recordPath(nextMotion, PathKind::kToolChangeMove, program, line, {from, to}, {}, true);
+      return;
+    }
+    std::vector<Seg> segs = rapidSegments(from, to);
+    sweepAll(segs, true, pseudo, nextMotion, what);
+    addStock(nextMotion, {from, to}, true);
+    ++res_.toolChangeMoves;
+    recordPath(nextMotion, PathKind::kToolChangeMove, program, line, {from, to}, segs, false);
+  }
+
+  // The spindle turns (a motion with Motion::spindleOn, or an M03/M04 block between motions)
+  // with tool_ in it: an error when tool_ is the job's reference tool (a probe or indicator
+  // such as a Haimer must never spin). Once per load of the tool. The pre-run check (V7) reports
+  // the same by file order; this is the check on the tool the machine model actually follows,
+  // through subprogram calls.
+  void referenceToolTurns(const std::string& program, int line, long long motion, const Motion* m) {
+    const auto& ref = job_.toolLengthReference;
+    if (ref.kind != setup::ToolLengthReferenceKind::kReferenceTool || ref.referenceTool <= 0) return;
+    if (tool_ != ref.referenceTool || referenceSpunReported_) return;
+    referenceSpunReported_ = true;
+    Issue is;
+    is.kind = IssueKind::kReferenceToolInSpindle;
+    is.severity = Severity::kError;
+    is.program = program;
+    is.line = line;
+    is.motionIndex = motion;
+    is.axes = axes(q_);
+    fillContext(is, m);
+    is.message = where(program, line) + ": the spindle turns with T" + std::to_string(tool_) +
+                 " in it, but T" + std::to_string(tool_) +
+                 " is the reference tool (tool_length_reference): a probe or indicator must not spin";
+    addIssue(std::move(is));
   }
 
   void setTool(int number, const std::string& program, int line, long long nextMotion) {
     tool_ = number;
+    referenceSpunReported_ = false;
     toolOk_ = false;
     bar_ = nullptr;
     if (number == 0) return;
@@ -1708,7 +1786,12 @@ class Simulator {
   }
 
   // Chords of an arc motion in machine coordinates (the motion is already consistent).
-  bool arcChords(const Motion& m, Vec3 offset, std::vector<Q>& pts, double& extra, std::string& why) const {
+  // `extremes` (optional): the points of the arc itself (not its chords) at every multiple of
+  // 90 deg strictly inside the sweep, where a plane axis reaches its extreme: the chords lie
+  // inside the arc, so travel is checked there too (an arc can bulge up to the chord deviation
+  // past its chord vertices).
+  bool arcChords(const Motion& m, Vec3 offset, std::vector<Q>& pts, double& extra, std::string& why,
+                 std::vector<Q>* extremes = nullptr) const {
     auto split = [&](Vec3 p, double& u, double& v, double& w) {
       switch (m.plane) {
         case Plane::kXY: u = p.x; v = p.y; w = p.z; break;
@@ -1761,6 +1844,20 @@ class Simulator {
         if (!machineOf(a, comp(p, a), offset, q[a], why)) return false;
       pts.push_back(q);
     }
+    if (extremes) {
+      const double quarter = kTwoPi / 4.0;
+      const double lo = std::min(a0, a0 + sweep), hi = std::max(a0, a0 + sweep);
+      for (double ang = std::ceil(lo / quarter) * quarter; ang < hi; ang += quarter) {
+        if (ang <= lo) continue;
+        const double s = (ang - a0) / sweep;
+        const double r = r0 + (r1 - r0) * s;
+        const Vec3 p = join(cu + r * std::cos(ang), cv + r * std::sin(ang), sw + (ew - sw) * s);
+        Q q;
+        for (int a = 0; a < 3; ++a)
+          if (!machineOf(a, comp(p, a), offset, q[a], why)) return false;
+        extremes->push_back(q);
+      }
+    }
     return true;
   }
 
@@ -1789,6 +1886,7 @@ class Simulator {
   void feedLimits(const std::vector<Q>& path, double feed, const Motion& m, long long motion) {
     std::array<bool, 3> reported{};
     for (std::size_t k = 0; k + 1 < path.size(); ++k) {
+      if (!allKnown(path[k]) || !allKnown(path[k + 1])) continue;   // from an unknown position
       double len = 0;
       for (int a = 0; a < 3; ++a) len += (path[k + 1][a] - path[k][a]) * (path[k + 1][a] - path[k][a]);
       len = std::sqrt(len);
@@ -1817,6 +1915,50 @@ class Simulator {
     }
   }
 
+  // Feed moves: joint feed limits (warning) and the spindle (stopped, or at S0 / no S: see
+  // kSpindleOffFeed). Run on every simulated feed move, those accepted by vertical separation
+  // from an unknown position included (their joint feeds are not known: nothing to compare).
+  void feedChecks(const Motion& m, const std::vector<Q>& path, long long mi) {
+    if (m.kind != MotionKind::kLinear && m.kind != MotionKind::kArc) return;
+    feedLimits(path, m.feed, m, mi);
+    if (!m.spindleOn) {
+      Issue is;
+      is.kind = IssueKind::kSpindleOffFeed;
+      is.severity = Severity::kError;
+      is.program = m.program;
+      is.line = m.line;
+      is.motionIndex = mi;
+      is.axes = axes(q_);
+      fillContext(is, &m);
+      is.message = where(m.program, m.line) + ": feed move with the spindle stopped";
+      addIssue(std::move(is));
+    } else if (!(m.spindleRpm > 0)) {
+      // M03/M04 with speed 0: after an S0 the spindle does not turn (error); with no S word
+      // since program start the speed is whatever the last program left (cannot verify).
+      if (sWord_ == SWord::kSeen) {
+        Issue is;
+        is.kind = IssueKind::kSpindleOffFeed;
+        is.severity = Severity::kError;
+        is.program = m.program;
+        is.line = m.line;
+        is.motionIndex = mi;
+        is.axes = axes(q_);
+        fillContext(is, &m);
+        is.message = where(m.program, m.line) + ": feed move with spindle speed S" + fmt(m.spindleRpm) +
+                     ": the spindle does not turn";
+        addIssue(std::move(is));
+      } else {
+        cannot(m.program, m.line, mi,
+               sWord_ == SWord::kNone
+                   ? "feed move with the spindle started but no S word since program start: the speed is whatever "
+                     "the last program left"
+                   : "feed move with spindle speed 0 or unknown: no S word was seen before this point, and the "
+                     "blocks run through M97/M98/M99 calls are not followed for S",
+               &m);
+      }
+    }
+  }
+
   void motion(const Motion& m, long long mi) {
     motionSeq_[static_cast<std::size_t>(mi)] = seq_;
     lastWcs_ = m.wcs;
@@ -1827,6 +1969,7 @@ class Simulator {
     // Axis words of the motion's own block (an axis the block does not name does not move).
     const BlockWords* b = lines_.at(m.program, m.line);
     if (!b) return fail("the block of this motion cannot be read back from the program text");
+    if (b->get('S') || m.spindleRpm > 0) sWord_ = SWord::kSeen;
     const bool cmd[3] = {b->get('X').has_value(), b->get('Y').has_value(), b->get('Z').has_value()};
     const bool incremental = m.incremental;
     if (tool_ == 0) {
@@ -1852,6 +1995,7 @@ class Simulator {
     if (m.tool != tool_)
       return fail("the interpreter has T" + std::to_string(m.tool) + " in the spindle, the machine model T" +
                   std::to_string(tool_));
+    if (m.spindleOn) referenceToolTurns(m.program, m.line, mi, &m);
     if (!toolOk_) return fail(toolWhy_);
     boringMode_ = boringModeFor(m);
     Vec3 off;
@@ -1860,6 +2004,7 @@ class Simulator {
 
     // Machine path (joint space) and whether it is a rapid.
     std::vector<Q> path{q_};
+    std::vector<Q> arcExtremes;               // arcs: axis extremes of the arc itself (travel only)
     std::vector<std::vector<Q>> extraPaths;   // other paths the control may take (swept too)
     bool rapid = m.kind == MotionKind::kRapid || m.kind == MotionKind::kHome;
     double extra = 0.0;
@@ -1924,11 +2069,12 @@ class Simulator {
         if (!consistent(wax, m, off, why)) return fail(why);
       std::vector<Q> pts;
       const bool helixKnown = cmd[wax] || consistent(wax, m, off, why);
-      if (!arcChords(m, off, pts, extra, why)) return fail(why);
+      if (!arcChords(m, off, pts, extra, why, &arcExtremes)) return fail(why);
       if (!helixKnown) {
         // Uncommanded helical axis that the interpreter has elsewhere: it stays on the machine.
         if (!known(q_[wax])) return fail(std::string(kAxisName[wax]) + " machine position unknown on an arc");
         for (auto& p : pts) p[wax] = q_[wax];
+        for (auto& p : arcExtremes) p[wax] = q_[wax];
       }
       path = pts;
       rapid = false;
@@ -1957,6 +2103,7 @@ class Simulator {
     }
     for (const auto& ep : extraPaths)
       for (std::size_t k = 1; k + 1 < ep.size(); ++k) limits(ep[k], m.program, m.line, mi, &m);
+    for (const auto& p : arcExtremes) limits(p, m.program, m.line, mi, &m);
     lastLimitCheck_ = path.back();
     if (unknownPos) {
       std::vector<Q> all = path;
@@ -1964,27 +2111,14 @@ class Simulator {
       if (!verticallySeparated(all, why)) return fail(why);
       assume("motions from an unknown X/Y position are accepted only when every tool and machine body stays " +
              fmt(opt_.nearMissClearance) + " mm or more above or below everything it could reach");
+      feedChecks(m, path, mi);
       recordPath(mi, kind, m.program, m.line, path, {}, true);
       q_ = path.back();
       ++res_.simulatedMotions;
       return;
     }
 
-    if ((m.kind == MotionKind::kLinear || m.kind == MotionKind::kArc)) {
-      feedLimits(path, m.feed, m, mi);
-      if (!m.spindleOn) {
-        Issue is;
-        is.kind = IssueKind::kSpindleOffFeed;
-        is.severity = Severity::kError;
-        is.program = m.program;
-        is.line = m.line;
-        is.motionIndex = mi;
-        is.axes = axes(q_);
-        fillContext(is, &m);
-        is.message = where(m.program, m.line) + ": feed move with the spindle stopped";
-        addIssue(std::move(is));
-      }
-    }
+    feedChecks(m, path, mi);
 
     std::vector<Seg> segs;
     for (std::size_t k = 0; k + 1 < path.size(); ++k) {
@@ -2509,9 +2643,7 @@ class Simulator {
       const auto ps = poses(f.at);
       const Frame& st = ps[static_cast<std::size_t>(w.staticLink)];
       const Frame wpInv = inverse(ps[static_cast<std::size_t>(wp_)]);
-      Vec3 off;
-      std::string why;
-      const Vec3 zero = offsetOf(m, off, why) ? partZero(off) : Vec3{kNaN, kNaN, kNaN};
+      const Vec3 zero = workZero(m);
       is.hasContactPoint = true;
       is.contactMachine = st.toParent(f.pointOther);
       is.contactWork = wpInv.toParent(is.contactMachine) - zero;
@@ -2554,6 +2686,14 @@ class Simulator {
                      std::to_string(res_.interpretedMotions) + " motions were simulated";
         res_.issues.push_back(is);
       }
+    }
+    // Founder decision: a program without a single motion verifies nothing ("O1 / M30", or a
+    // file that is all comments): cannot verify, never "verified".
+    if (res_.interpretedMotions == 0) {
+      Issue is;
+      is.message = "cannot verify: no motion in the program, so there is nothing to verify";
+      res_.issues.push_back(is);
+      cannotVerify = true;
     }
     res_.status = error ? RunStatus::kIssuesFound : cannotVerify ? RunStatus::kCannotVerify : RunStatus::kVerified;
     return std::move(res_);
@@ -2612,6 +2752,12 @@ class Simulator {
   std::string lastWcs_ = "G54", curWcs_ = "G54";
   Vec3 lastShift_;
   bool g28ViaDone_ = false;
+  // Whether an S word has run since program start (Motion::spindleRpm is 0 both after S0 and
+  // before any S): kNone none (followed in plain file order), kSeen at least one, kMaybe the
+  // flow went through M97/M98/M99 before any S was seen (an S may have run there).
+  enum class SWord { kNone, kSeen, kMaybe };
+  SWord sWord_ = SWord::kNone;
+  bool referenceSpunReported_ = false;   // kReferenceToolInSpindle reported for this load of the tool
   // The current motion's own block changed G43/G49 and places Z with it: the tool length state
   // before the block (for consistent() on Z).
   bool ownBlockLengthChange_ = false, prevLengthComp_ = false, prevHKnown_ = true;
@@ -2744,6 +2890,7 @@ const char* issueKindName(IssueKind kind) {
     case IssueKind::kFixtureContact: return "fixture_contact";
     case IssueKind::kMachineContact: return "machine_contact";
     case IssueKind::kToolChangerContact: return "tool_changer_contact";
+    case IssueKind::kReferenceToolInSpindle: return "reference_tool_in_spindle";
     case IssueKind::kNearMiss: return "near_miss";
     case IssueKind::kHeightMapRapidIntoStock: return "heightmap_rapid_into_stock";
     case IssueKind::kHeightMapHolderContact: return "heightmap_holder_contact";

@@ -145,6 +145,7 @@ ProgramUsage scanProgramUsage(std::string_view text, const std::string& program,
         case 'P': p = isInteger(w.value) ? static_cast<int>(w.value) : -1; break;
         case 'M': if (isInteger(w.value)) mCodes.push_back(static_cast<int>(std::round(w.value))); break;
         case 'G': gCodes.push_back(w.value); break;
+        case 'S': u.spindleSpeeds.push_back({program, line, w.value}); break;
         default: break;
       }
     }
@@ -193,6 +194,10 @@ ProgramUsage scanProgramUsage(std::string_view text, const std::string& program,
     }
     for (int m : mCodes)
       if (m == 30 || m == 2 || m == 99) activeTool = toolChangeLine = 0;  // what follows runs from calls: tool unknown
+    // A subprogram (M98) or local subroutine (M97) may hold an M06 (or end with a T word and an
+    // M06 after it): the spindle tool after the call is not known by file order.
+    for (int m : mCodes)
+      if (m == 97 || m == 98) activeTool = toolChangeLine = 0;
   }
   return u;
 }
@@ -201,6 +206,7 @@ void mergeUsage(ProgramUsage& into, const ProgramUsage& more) {
   into.toolCalls.insert(into.toolCalls.end(), more.toolCalls.begin(), more.toolCalls.end());
   into.toolChanges.insert(into.toolChanges.end(), more.toolChanges.begin(), more.toolChanges.end());
   into.spindleStarts.insert(into.spindleStarts.end(), more.spindleStarts.begin(), more.spindleStarts.end());
+  into.spindleSpeeds.insert(into.spindleSpeeds.end(), more.spindleSpeeds.begin(), more.spindleSpeeds.end());
   into.lengthOffsets.insert(into.lengthOffsets.end(), more.lengthOffsets.begin(), more.lengthOffsets.end());
   into.diameterOffsets.insert(into.diameterOffsets.end(), more.diameterOffsets.begin(), more.diameterOffsets.end());
   into.workOffsets.insert(into.workOffsets.end(), more.workOffsets.begin(), more.workOffsets.end());
@@ -250,6 +256,7 @@ const char* issueKindName(IssueKind kind) {
     case IssueKind::kProgramScan: return "program_scan";
     case IssueKind::kG52AtStartUnset: return "g52_at_start_unset";
     case IssueKind::kReferenceToolInSpindle: return "reference_tool_in_spindle";
+    case IssueKind::kSpindleSpeedAboveMax: return "spindle_speed_above_max";
   }
   return "?";
 }
@@ -458,17 +465,26 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
                 (implied > real ? "above" : "below") + " where the program expects it");
   }
 
-  // Program: the reference tool (a probe or indicator such as a Haimer) must never turn. Only
-  // blocks where the scan knows the spindle tool are checked; in a subprogram it is not known.
+  // Program: the reference tool (a probe or indicator such as a Haimer) must never turn. A
+  // spindle start where the scan does not know the spindle tool (no M06 before it in its text,
+  // after an M97/M98 call, in a subprogram) is "cannot verify": the tool may be the reference
+  // tool (left in by the last program, or loaded in a call). The machine model (V4) checks the
+  // tool it follows on every motion with the spindle on.
   if (lref.kind == ToolLengthReferenceKind::kReferenceTool && lref.referenceTool > 0) {
     const int rt = lref.referenceTool;
     const std::string name = "T" + std::to_string(rt);
-    for (const SpindleStart& st : usage.spindleStarts)
+    for (const SpindleStart& st : usage.spindleStarts) {
       if (st.activeTool == rt)
         addAt(Severity::kError, IssueKind::kReferenceToolInSpindle, st.program, st.line,
               st.code + " turns the spindle with " + name +
                   " in it, but " + name + " is the reference tool (tool_length_reference): a probe or indicator "
                   "must not spin; load a cutting tool first");
+      else if (st.activeTool == 0)
+        addAt(Severity::kCannotVerify, IssueKind::kReferenceToolInSpindle, st.program, st.line,
+              st.code + " turns the spindle, but the tool in it is not known here (no M06 before this block in "
+                  "file order, or a subprogram call since): it may be " + name +
+                  ", the reference tool (tool_length_reference), which must not spin");
+    }
     for (const WordUse& c : usage.toolChanges) {
       if (c.value != rt) continue;
       const bool spun = std::any_of(usage.spindleStarts.begin(), usage.spindleStarts.end(), [&](const SpindleStart& st) {
@@ -481,6 +497,14 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
                   "so check them yourself");
     }
   }
+
+  // Program: spindle speed above the machine's maximum (founder decision: an error; the control
+  // would not run the commanded speed, so the program is not what was meant).
+  for (const SpeedUse& sp : usage.spindleSpeeds)
+    if (sp.rpm > m.maxSpindleRpm)
+      addAt(Severity::kError, IssueKind::kSpindleSpeedAboveMax, sp.program, sp.line,
+            "S" + fmt(sp.rpm) + " is above the machine's maximum spindle speed " + fmt(m.maxSpindleRpm) +
+                " rpm (max_spindle_rpm)");
 
   for (const ScanProblem& p : usage.problems)
     addAt(Severity::kCannotVerify, IssueKind::kProgramScan, p.program, p.line,
