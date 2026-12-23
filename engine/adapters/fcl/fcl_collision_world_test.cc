@@ -330,6 +330,24 @@ CAM_TEST(FclCollisionWorld, FastPathsMatchReference) {
   CAM_EXPECT(contacts > 20 && clear > 20);
 }
 
+// Review finding 6: a sweep with clearance 0 ending at a gap below kContactEps (1e-9 mm). The
+// static query calls such a gap contact (distance <= 1e-9 is reported as 0), so the sweep must
+// too, on both the fast and the reference path.
+CAM_TEST(ReviewFcl, SweepEndTouchWithinContactEps) {
+  for (bool fast : {true, false}) {
+    auto w = makeFclCollisionWorld(adapters::FclOptions{fast});
+    auto a = w->addBody("tool", meshGeom(boxMesh({0, 0, 0}, {1, 1, 1})), 0).value();
+    w->addBody("wall", meshGeom(boxMesh({2.0 + 1e-10, -5, -5}, {3, 5, 5})), 0).value();
+    auto s = w->sweep(a, Frame::translation({0, 0, 0}), Frame::translation({1, 0, 0}), 0.0);
+    CAM_ASSERT(s.ok());
+    CAM_ASSERT(w->setPose(a, Frame::translation({1, 0, 0})).ok());
+    auto q = w->query(0.0);
+    CAM_ASSERT(q.ok());
+    CAM_EXPECT(!q.value().empty());
+    CAM_EXPECT(s.value().has_value() == !q.value().empty());
+  }
+}
+
 int main(int argc, char** argv) {
   conformance::registerCollisionWorldSuite("fcl", [] { return makeFclCollisionWorld(); });
   conformance::registerCollisionWorldSuite("fcl-reference",

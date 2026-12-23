@@ -4,7 +4,8 @@
 // FCL-backed CollisionWorld. See the header for the contract details. Proof of the sweep
 // guarantee, for review:
 //
-//   Notation: A moves by translation, A(s) = A(0) + s v; B is fixed; c >= 0 the clearance;
+//   Notation: A moves by translation, A(s) = A(0) + s v; B is fixed; c > 0 the clearance
+//   raised to at least kContactEps (the static query's contact tolerance; see clean());
 //   d(s) the distance between the solids A(s) and B. S = union of A(s), s in [ta, tb] (the
 //   swept solid); soup = surface of A(ta), surface of A(tb), and every edge of A swept over
 //   [ta, tb] (parallelograms). clean(ta, tb) := dist(soup, surface of B) > c and no connected
@@ -748,8 +749,14 @@ class FclCollisionWorld final : public CollisionWorld {
   // component-vertex part below is unchanged. Only the BVH built over the kept triangles
   // differs, which can matter only for a soup distance within FCL's rounding (~1e-9 mm) of the
   // clearance.
+  //
+  // Contact tolerance: the static query (pairDistance) reports a surface distance at or below
+  // kContactEps as contact (0), so a pose is "within c" when the distance is <= max(c, kContactEps).
+  // The soup tests below use that same bound (`reach`); with a bare "<= clearance" a sweep with
+  // clearance 0 would miss an end touch the static query reports (review finding 6).
   bool clean(const Body& m, const Frame& from, Vec3 delta, double ta, double tb, const Body& o,
              double clearance) const {
+    const double reach = std::max(clearance, kContactEps);
     Frame poseA = from, poseB = from;
     poseA.origin = from.origin + delta * ta;
     poseB.origin = from.origin + delta * tb;
@@ -760,7 +767,7 @@ class FclCollisionWorld final : public CollisionWorld {
     soup(m, poseA, poseB, v, t);
     if (fast_ && !o.nodeBoxes.empty()) {
       const Box3 ob = worldBox(o.mesh, o.pose);
-      const double keep = clearance + 1e-6;
+      const double keep = reach + 1e-6;
       std::size_t kept = 0;
       for (const auto& tri : t) {
         const Vec3 &a = v[tri[0]], &b = v[tri[1]], &c = v[tri[2]];
@@ -769,13 +776,13 @@ class FclCollisionWorld final : public CollisionWorld {
         if (!(boxDistance(tb3, ob) > keep)) t[kept++] = tri;
       }
       t.resize(kept);
-      if (soupWithin(v, t, o, clearance)) return false;
+      if (soupWithin(v, t, o, reach)) return false;
       return componentsOutside(m, poseA, step, o);
     }
     auto model = buildModel(v, t);
     if (!model.ok()) throw std::runtime_error(model.error().message);  // caught in sweep()
     const ::fcl::CollisionObjectd os(model.value(), ::fcl::Transform3d::Identity());
-    return cleanWithSoup(m, poseA, step, o, clearance, os);
+    return cleanWithSoup(m, poseA, step, o, reach, os);
   }
 
   // Soup: body at ta (vertices 0..n-1), at tb (n..2n-1), and edge parallelograms.
@@ -797,7 +804,8 @@ class FclCollisionWorld final : public CollisionWorld {
     }
   }
 
-  bool cleanWithSoup(const Body& m, const Frame& poseA, Vec3 step, const Body& o, double clearance,
+  // `reach`: max(clearance, kContactEps), see clean().
+  bool cleanWithSoup(const Body& m, const Frame& poseA, Vec3 step, const Body& o, double reach,
                      const ::fcl::CollisionObjectd& os) const {
     const ::fcl::CollisionObjectd oo(o.model, toFcl(o.pose));
     ::fcl::DistanceRequestd request(false);
@@ -805,7 +813,7 @@ class FclCollisionWorld final : public CollisionWorld {
     request.abs_err = 0;
     ::fcl::DistanceResultd result;
     ::fcl::distance(&os, &oo, request, result);
-    if (result.min_distance <= clearance) return false;
+    if (result.min_distance <= reach) return false;
     return componentsOutside(m, poseA, step, o);
   }
 
