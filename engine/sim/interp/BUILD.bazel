@@ -23,3 +23,9 @@ cc_test(
     data = ["//fixtures/gcode/haas_corpus:programs"],
     deps = [":gcode_interpreter", "//engine/testing"],
 )
+
+cc_test(
+    name = "rotary_test",
+    srcs = ["rotary_test.cc"],
+    deps = [":gcode_interpreter", "//engine/testing"],
+)
