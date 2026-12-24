@@ -18,7 +18,7 @@ Error located(const std::string& program, int line, const std::string& msg) {
 }
 
 Result<std::vector<std::optional<BlockWords>>> parseProgram(std::string_view text, const std::string& name,
-                                                            bool blockDelete) {
+                                                            bool blockDelete, std::string_view rotaryAddresses) {
   std::vector<std::optional<BlockWords>> out;
   int line = 0;
   std::size_t start = 0;
@@ -28,7 +28,7 @@ Result<std::vector<std::optional<BlockWords>>> parseProgram(std::string_view tex
     std::string_view raw = text.substr(start, end - start);
     if (!raw.empty() && raw.back() == '\r') raw.remove_suffix(1);
     ++line;
-    auto b = parseBlockLine(raw, line, blockDelete, name);
+    auto b = parseBlockLine(raw, line, blockDelete, name, rotaryAddresses);
     if (!b.ok()) return b.error();
     out.push_back(std::move(b).value());
     if (end == text.size()) break;
@@ -41,7 +41,12 @@ Result<std::vector<std::optional<BlockWords>>> parseProgram(std::string_view tex
 
 // Same rules as engine/sim/interp parseLine().
 Result<std::optional<BlockWords>> parseBlockLine(std::string_view raw, int line, bool blockDelete,
-                                                 const std::string& program) {
+                                                 const std::string& program, std::string_view rotaryAddresses) {
+  // Rotary letters are read only for the addresses the caller names (the interpreter's
+  // InterpOptions::rotaryAxes); anything else stays "unsupported word", as on a 3-axis machine.
+  for (char c : rotaryAddresses)
+    if (c != 'A' && c != 'B' && c != 'C')
+      return located(program, line, std::string("'") + c + "' is not a rotary address (A, B or C)");
   std::string s;
   int paren = 0;
   for (char c : raw) {
@@ -68,7 +73,8 @@ Result<std::optional<BlockWords>> parseBlockLine(std::string_view raw, int line,
   while (i < s.size()) {
     const char ch = static_cast<char>(std::toupper(static_cast<unsigned char>(s[i])));
     if (std::isspace(static_cast<unsigned char>(ch))) { ++i; continue; }
-    if (kLetters.find(ch) == std::string::npos) return located(program, line, std::string("unsupported word '") + s[i] + "'");
+    if (kLetters.find(ch) == std::string::npos && rotaryAddresses.find(ch) == std::string_view::npos)
+      return located(program, line, std::string("unsupported word '") + s[i] + "'");
     ++i;
     while (i < s.size() && s[i] == ' ') ++i;
     std::size_t j = i;
@@ -120,16 +126,17 @@ int ProgramLines::lineCount(const std::string& program) const {
 }
 
 Result<ProgramLines> readProgramLines(std::string_view mainText, const std::string& mainName,
-                                      const std::map<int, std::string>& subprograms, bool blockDelete) {
+                                      const std::map<int, std::string>& subprograms, bool blockDelete,
+                                      std::string_view rotaryAddresses) {
   ProgramLines out;
-  auto main = parseProgram(mainText, mainName, blockDelete);
+  auto main = parseProgram(mainText, mainName, blockDelete, rotaryAddresses);
   if (!main.ok()) return main.error();
   out.programs[mainName] = std::move(main).value();
   for (const auto& [number, text] : subprograms) {
     const std::string name = "O" + std::to_string(number);
     if (name == mainName)
       return makeError(ErrorCode::kInvalidArgument, "subprogram name " + name + " equals the main program name");
-    auto sub = parseProgram(text, name, blockDelete);
+    auto sub = parseProgram(text, name, blockDelete, rotaryAddresses);
     if (!sub.ok()) return sub.error();
     out.programs[name] = std::move(sub).value();
   }

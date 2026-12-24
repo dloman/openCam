@@ -282,6 +282,7 @@
 // injected; the FCL adapter (engine/adapters/fcl) and the test fake both work.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -390,6 +391,14 @@ struct SimOptions {
   double rotaryStepBound = 0.5;          // mm (delta_max)
   double rotaryStepFloor = 1e-3;         // mm
   long long rotaryMaxSamples = 2000000;
+  // Rotary machines (see "Rotary axes"): the rotary joint values (rad, by address) at which the
+  // job's work offsets were measured (RFC 0010 section 4, job work_offset_pose; V14 will read
+  // it from the job file). A rotary address missing here is "unset": every run is "cannot
+  // verify". Ignored on 3-axis machines.
+  std::map<std::string, double> workOffsetPose;
+  // Rotary joint values (rad, by address) at program start, if known (as initialPosition for
+  // X/Y/Z). A missing address is unknown until the program's first absolute word for it.
+  std::map<std::string, double> initialRotary;
 };
 
 enum class RunStatus { kVerified, kIssuesFound, kCannotVerify };
@@ -415,6 +424,9 @@ enum class IssueKind {
   kToolChangerContact,        // M06: a table-side body within the tool changer envelope (see "Tool changer")
   kReferenceToolInSpindle,    // the spindle turns with the job's reference tool (tool_length_reference
                               // kind reference_tool: a probe or indicator) in it
+  kDexelRapidIntoStock,       // rotary machines: the dexel stock's own check (rotary_replay.h)
+  kDexelHolderContact,        // rotary machines: the dexel stock's own check
+  kDexelShankContact,         // rotary machines: the dexel stock's own check
 };
 
 enum class BodyRole { kFlutes, kShank, kHolder, kSpindleBody, kMachineBody, kFixture, kStock };
@@ -470,6 +482,9 @@ struct SweptPath {
   std::vector<Vec3> joints;    // machine X/Y/Z at segment boundaries (NaN: unknown axis)
   std::vector<std::vector<Vec3>> alternates;  // other polylines swept for the same motion
   bool fromUnknown = false;    // accepted by vertical separation, not swept against bodies
+  // Rotary machines only (empty on 3-axis machines): the rotary joint values (rad, by address)
+  // at each entry of `joints`.
+  std::vector<std::map<std::string, double>> rotary;
 };
 
 struct MachineSimResult {
@@ -484,6 +499,10 @@ struct MachineSimResult {
   std::vector<std::string> interpreterWarnings;    // InterpResult::warnings
   std::vector<InterpEvent> events;        // InterpResult::events
   std::vector<OffsetChange> offsetChanges;          // InterpResult::offsetChanges
+  // Rotary machines only: contentHash of the dexel stock at the end of the run (the
+  // determinism gate compares it across builds); 0 on 3-axis machines or when stock tracking
+  // stopped.
+  std::uint64_t stockHash = 0;
 };
 
 // Inputs of one run. `assemblies` from setup::buildSimulationInputs(); `mainText` and

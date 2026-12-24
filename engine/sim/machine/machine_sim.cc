@@ -9,14 +9,18 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
 
+#include "engine/sim/machine/det_trig.h"
 #include "engine/sim/machine/height_bound.h"
 #include "engine/sim/machine/heightmap_mesh.h"
 #include "engine/sim/machine/line_words.h"
 #include "engine/sim/machine/kinematics.h"
+#include "engine/sim/machine/rotary_motion.h"
+#include "engine/sim/machine/rotary_replay.h"
 #include "engine/sim/machine/tool_bodies.h"
 #include "engine/sim/machine/tool_changer.h"
 #include "engine/stock/heightmap/heightmap_stock.h"
@@ -320,8 +324,10 @@ class Simulator {
     if (!prepare()) return finish();
     // Single lines only (axis words of a motion's own block, G43/G49 blocks between motions);
     // the program flow comes from the interpreter's motions and events.
+    std::string rotaryLetters;   // the interpreter's rotary addresses (empty on a 3-axis machine)
+    for (const auto& [a, o] : in_.interpOptions->rotaryAxes) rotaryLetters += a;
     auto lines = readProgramLines(in_.mainText, in_.interpOptions->mainProgramName, in_.interpOptions->subprograms,
-                                  in_.interpOptions->blockDelete);
+                                  in_.interpOptions->blockDelete, rotaryLetters);
     if (!lines.ok()) {
       setupIssue("cannot read the program's lines: " + lines.error().message);
       return finish();
@@ -381,13 +387,22 @@ class Simulator {
       return false;
     }
     kin_ = std::make_unique<KinematicModel>(std::move(k).value());
-    if (!kin_->pureTranslation() || kin_->addresses().size() != 3 || kin_->linkOfAddress("X") < 0 ||
-        kin_->linkOfAddress("Y") < 0 || kin_->linkOfAddress("Z") < 0) {
-      setupIssue("only machines whose moving joints are exactly linear X, Y and Z are simulated so far (milestone 1); "
-                 "programs for rotary machines need rotary words in the interpreter (V5) and the stock under "
-                 "rotation (V12/V13)");
+    // Accepted: linear X, Y and Z, plus any number of rotary joints (rotary machines, RFC 0010
+    // M1; see "Rotary axes" in machine_sim.h). Nothing else.
+    bool shapeOk = kin_->linkOfAddress("X") >= 0 && kin_->linkOfAddress("Y") >= 0 && kin_->linkOfAddress("Z") >= 0;
+    std::vector<std::string> rotaryAddresses;
+    for (const auto& a : kin_->addresses()) {
+      const JointType t = kin_->link(static_cast<std::size_t>(kin_->linkOfAddress(a))).joint.type;
+      if (a == "X" || a == "Y" || a == "Z") shapeOk = shapeOk && t == JointType::kLinear;
+      else if (t == JointType::kRotary) rotaryAddresses.push_back(a);
+      else shapeOk = false;
+    }
+    if (!shapeOk) {
+      setupIssue("only machines whose moving joints are linear X, Y and Z, plus rotary joints, are simulated");
       return false;
     }
+    rotary_ = !rotaryAddresses.empty();
+    if (rotary_ && !prepareRotary(rotaryAddresses)) return false;
     spindle_ = kin_->linkIndex(machine_.spindle.link);
     wp_ = kin_->linkIndex(machine_.workpieceLink);
     for (int a = 0; a < 3; ++a) {
@@ -420,6 +435,8 @@ class Simulator {
       setupIssue("the job's setup work offset " + job_.setupWcs + " is not set");
       return false;
     }
+    // Rotary machines: part zero is placed with the table where the work offsets were measured.
+    if (rotary_) partPoseRot_ = opt_.workOffsetPose;
     setupOrigin_ = partZero(setupOffset->value);
     // The control's offset tables as the program starts; G10 changes them during the run.
     for (const auto& w : job_.workOffsets) wo_[w.code] = w.value;
@@ -438,21 +455,42 @@ class Simulator {
     if (!machine_.toolChangePosition) assume("the machine file gives no tool-change position: every M06 is 'cannot verify'");
 
     // Stock.
-    stock_ = std::make_unique<StockTracker>(job_.stock, opt_.stockResolution);
-    if (auto st = stock_->init(); !st.ok()) {
-      setupIssue("stock: " + st.error().message);
-      return false;
-    }
-    {
-      auto v = stock_->initialVolume();
-      if (!v.ok()) {
-        setupIssue("stock: " + v.error().message);
+    if (rotary_) {
+      // Dexel stock and posed checks (rotary_replay.h); the height map and the translation
+      // worlds below are the 3-axis path.
+      erosion_ = opt_.stockResolution * std::sqrt(2.0) / 2.0 + opt_.stockContactTolerance;
+      ReplayInput ri;
+      ri.machine = &machine_;
+      ri.kinematics = kin_.get();
+      ri.fixtures = job_.fixtures;
+      ri.partOnWorkpieceLink = Frame::translation(setupOrigin_);
+      ri.stockBox = job_.stock;
+      ri.erosion = erosion_;
+      ri.options = opt_;
+      ri.snapshots = &res_.stockSnapshots;
+      auto rp = RotaryReplay::create(ri, factory_);
+      if (!rp.ok()) {
+        setupIssue("rotary machine model: " + rp.error().message);
         return false;
       }
-      res_.stockSnapshots.push_back({0, -1, "initial", v.value()});
+      replay_ = std::move(rp).value();
+    } else {
+      stock_ = std::make_unique<StockTracker>(job_.stock, opt_.stockResolution);
+      if (auto st = stock_->init(); !st.ok()) {
+        setupIssue("stock: " + st.error().message);
+        return false;
+      }
+      {
+        auto v = stock_->initialVolume();
+        if (!v.ok()) {
+          setupIssue("stock: " + v.error().message);
+          return false;
+        }
+        res_.stockSnapshots.push_back({0, -1, "initial", v.value()});
+      }
+      erosion_ = opt_.stockResolution * std::sqrt(2.0) / 2.0 + opt_.stockContactTolerance;
+      if (!buildWorlds()) return false;
     }
-    erosion_ = opt_.stockResolution * std::sqrt(2.0) / 2.0 + opt_.stockContactTolerance;
-    if (!buildWorlds()) return false;
 
     if (opt_.initialPosition) {
       q_ = {opt_.initialPosition->x, opt_.initialPosition->y, opt_.initialPosition->z};
@@ -475,8 +513,14 @@ class Simulator {
              "part zero is at machine Z = work offset Z + setter top Z");
     else
       assume("H values are gauge-line-to-tip lengths: part zero is at machine Z = work offset Z");
-    assume("stock contacts are decided to the height-map resolution (" + fmt(opt_.stockResolution) +
-           " mm): tool bodies are shrunk by " + fmt(erosion_) + " mm against the stock; V2's checks run as well");
+    if (rotary_)
+      assume("stock contacts are decided to the dexel resolution (" + fmt(opt_.stockResolution) +
+             " mm): tool bodies are shrunk by " + fmt(erosion_) + " mm across and along the tool axis against the "
+             "stock; the dexel stock's own checks run as well; while a rotary axis turns the stock is cut at sampled "
+             "tool poses, which leaves at least the real material");
+    else
+      assume("stock contacts are decided to the height-map resolution (" + fmt(opt_.stockResolution) +
+             " mm): tool bodies are shrunk by " + fmt(erosion_) + " mm against the stock; V2's checks run as well");
     assume("arcs are split into chords within " + fmt(opt_.maxChordDeviation) + " mm, added to every clearance");
     switch (opt_.toolChangeXY) {
       case ToolChangeXY::kUnknown: assume("after M06 the X and Y positions are treated as unknown (Z goes to the tool-change position)"); break;
@@ -505,6 +549,10 @@ class Simulator {
       return;
     }
     changerOn_ = true;
+    if (rotary_) {
+      changerWhy_ = "the tool changer check is not modelled on machines with rotary joints yet";
+      return;
+    }
     for (const auto& l : machine_.links)
       if (l.parent.empty()) root_ = kin_->linkIndex(l.name);
     if (root_ < 0) {
@@ -736,7 +784,21 @@ class Simulator {
   }
 
   // Joint values for the kinematic model.
-  JointValues jv(const Q& q) const { return {{"X", q[0]}, {"Y", q[1]}, {"Z", q[2]}}; }
+  // Rotary machines: the table stands at partPoseRot_ (the work-offset pose); poses() is used
+  // there only to place part zero (every other pose goes through rotary_replay.h).
+  JointValues jv(const Q& q) const {
+    JointValues v{{"X", q[0]}, {"Y", q[1]}, {"Z", q[2]}};
+    for (const auto& [a, r] : partPoseRot_) v[a] = r;
+    return v;
+  }
+  // Every joint: X/Y/Z from q, rotary joints from rot.
+  static JointValues joints(const Q& q, const JointValues& rot) {
+    JointValues v = rot;
+    v["X"] = q[0];
+    v["Y"] = q[1];
+    v["Z"] = q[2];
+    return v;
+  }
 
   std::vector<Frame> poses(const Q& q) const { return kin_->linkPoses(jv(q)).value(); }
 
@@ -930,7 +992,9 @@ class Simulator {
   }
 
   std::vector<AxisPosition> axes(const Q& q) const {
-    return {{"X", q[0]}, {"Y", q[1]}, {"Z", q[2]}};
+    std::vector<AxisPosition> out{{"X", q[0]}, {"Y", q[1]}, {"Z", q[2]}};
+    for (const auto& [a, v] : rot_) out.push_back({a, v});   // rotary machines only
+    return out;
   }
 
   void fillContext(Issue& is, const Motion* m) const {
@@ -1370,8 +1434,12 @@ class Simulator {
     if (sameTool && skipSame == OnOffSetting::kUnset && opt_.toolChangeXY == ToolChangeXY::kMoveToToolChangePosition)
       q_[0] = q_[1] = kNaN;
     // Stock: cut what the old tool did, refresh the mesh.
-    commitStock();
-    refreshStockIfChanged("tool change", nextMotion - 1);
+    if (rotary_) {
+      replay_->toolChange(nextMotion - 1);
+    } else {
+      commitStock();
+      refreshStockIfChanged("tool change", nextMotion - 1);
+    }
     // The carousel slides in, turns and slides out with Z at the tool-change position and X/Y
     // where they now are (machine_sim.h, "Tool changer").
     checkToolChanger(program, line, nextMotion, atChange);
@@ -1394,6 +1462,7 @@ class Simulator {
     pseudo.localShift = lastShift_;
     boringMode_ = boringModeFor(pseudo);   // M06 stops the spindle
     limits(to, program, line, nextMotion, &pseudo);
+    if (rotary_) return rotaryToolChangeLeg(from, to, program, line, nextMotion, what, pseudo);
     if (!allKnown(from)) {
       std::string why;
       if (!verticallySeparated({from, to}, why)) {
@@ -1468,6 +1537,21 @@ class Simulator {
                                     : std::string("whose direction the job does not give (\"unset\")")) +
              "; with its spindle stopped and the insert direction not known, a contact of that circle is 'cannot "
              "verify'; motions with its spindle stopped remove no stock and are not part of V2's check");
+    }
+    if (rotary_) {
+      if (bar_) {
+        toolWhy_ = "T" + std::to_string(number) + " is a boring bar: boring bars are not modelled on machines with "
+                   "rotary joints yet";
+        cannot(program, line, nextMotion, toolWhy_);
+        return;
+      }
+      if (auto st = replay_->setTool(&assembly_); !st.ok()) {
+        toolWhy_ = "T" + std::to_string(number) + ": " + st.error().message;
+        cannot(program, line, nextMotion, toolWhy_);
+        return;
+      }
+      toolOk_ = true;
+      return;
     }
     for (auto& w : worlds_)
       for (auto& wb : w.bodies) {
@@ -1995,12 +2079,17 @@ class Simulator {
     curWcs_ = m.wcs;
     usedH_ = false;
     auto fail = [&](const std::string& why) { cannot(m.program, m.line, mi, why, &m); };
+    // Rotary machines: whatever happens to this motion, the rotary joints end where the
+    // interpreter says (see rotaryEnd).
+    std::optional<RotaryAdvance> advance;
+    if (rotary_) advance.emplace(this, rotaryEnd(m));
     // Axis words of the motion's own block (an axis the block does not name does not move).
     const BlockWords* b = lines_.at(m.program, m.line);
     if (!b) return fail("the block of this motion cannot be read back from the program text");
     if (b->get('S') || m.spindleRpm > 0) sWord_ = SWord::kSeen;
     const bool cmd[3] = {b->get('X').has_value(), b->get('Y').has_value(), b->get('Z').has_value()};
     const bool incremental = m.incremental;
+    if (tool_ == 0 && rotary_ && rotaryTurns(m)) return fail("no tool is known in the spindle (no M06 before this motion)");
     if (tool_ == 0) {
       // "G91 G28 Z0." or "G53 Z<top of travel>" before the first M06 (a common program start):
       // the spindle goes straight up to machine Z home with whatever tool is in it. Accepted
@@ -2119,6 +2208,7 @@ class Simulator {
       path.push_back(to);
     }
     if (usedH_) checkToolLength(m, mi);
+    if (rotary_) return rotaryMotion(m, mi, path, extraPaths, arcExtremes, rapid, extra, kind);
 
     // Unknown start or end positions: vertical separation or cannot verify.
     bool unknownPos = false;
@@ -2185,6 +2275,344 @@ class Simulator {
     }
   }
 
+  // ----- rotary machines (see "Rotary axes" in machine_sim.h; contacts and stock: rotary_replay.h)
+
+  // The control's rotary behaviour must be what the program was interpreted with, the work
+  // offsets' rotary pose must be given, and the start joints come from initialRotary.
+  bool prepareRotary(const std::vector<std::string>& addresses) {
+    const auto& io = *in_.interpOptions;
+    std::string machineAxes, interpAxes;
+    for (const auto& a : addresses) machineAxes += a;
+    std::string sorted = machineAxes;
+    std::sort(sorted.begin(), sorted.end());
+    for (const auto& [a, o] : io.rotaryAxes) interpAxes += a;
+    if (sorted != interpAxes) {
+      setupIssue("the machine's rotary axes (" + machineAxes + ") are not the rotary axes the program was interpreted "
+                 "with (" + (interpAxes.empty() ? std::string("none") : interpAxes) + ")");
+      return false;
+    }
+    for (const auto& a : addresses) {
+      RotaryAxisBehaviour sim;
+      if (auto it = opt_.rotaryAxes.find(a); it != opt_.rotaryAxes.end()) sim = it->second;
+      const RotaryAxisOptions& ip = io.rotaryAxes.at(a);
+      if (sim.interpolation != ip.interpolation || sim.wrap != ip.wrap) {
+        setupIssue("the machine simulator's options for rotary axis " + a +
+                   " (interpolation, wrap) differ from the interpreter's: both must come from the same machine file");
+        return false;
+      }
+    }
+    if (opt_.rapidPath != io.rapidPath) {
+      setupIssue("the machine simulator's rapid path option differs from the interpreter's: both must come from the "
+                 "same machine file");
+      return false;
+    }
+    for (const auto& a : addresses) {
+      auto it = opt_.workOffsetPose.find(a);
+      if (it == opt_.workOffsetPose.end() || !std::isfinite(it->second) || std::fabs(it->second) > kDetTrigMaxArg) {
+        setupIssue("the rotary position at which the work offsets were measured is not given for " + a +
+                   " (work_offset_pose unset): where the part sits on the table is not known");
+        return false;
+      }
+    }
+    for (const auto& a : addresses) {
+      partPoseRot_[a] = 0.0;   // machine geometry checks at the home pose; part zero uses workOffsetPose
+      auto it = opt_.initialRotary.find(a);
+      rot_[a] = it != opt_.initialRotary.end() && std::isfinite(it->second) ? it->second : kNaN;
+      lastRotaryLimit_[a] = kNaN;
+    }
+    std::string start;
+    for (const auto& [a, v] : rot_)
+      if (known(v)) start += " " + a + fmt(radToDeg(v));
+    if (!start.empty()) assume("the rotary axes start at" + start + " deg (given)");
+    std::string pose;
+    for (const auto& a : addresses) pose += " " + a + fmt(radToDeg(opt_.workOffsetPose.at(a)));
+    assume("the work offsets were measured with the rotary axes at" + pose +
+           " deg; X/Y/Z words are machine-axis positions relative to the work offset (joint mode: no dynamic work "
+           "offset, no TCPC)");
+    assume("rotary words are joint positions; how absolute words turn each axis, how feed moves interpolate it and "
+           "the path of a rapid that turns it with other axes come from the machine's rotary options");
+    assume("every motion on this machine is checked with the posed bodies (sampled with a proven displacement bound "
+           "while a rotary axis turns)");
+    return true;
+  }
+
+  // Sets rot_ when the motion is left, whatever the outcome (the control moved the joints).
+  struct RotaryAdvance {
+    Simulator* sim;
+    JointValues to;
+    RotaryAdvance(Simulator* s, JointValues t) : sim(s), to(std::move(t)) {}
+    ~RotaryAdvance() { sim->rot_ = to; }
+  };
+
+  // Rotary joints after motion m: the interpreter's value where it has one; unknown where the
+  // block names the axis and the interpreter does not know the result; else unchanged.
+  JointValues rotaryEnd(const Motion& m) const {
+    JointValues out = rot_;
+    for (auto& [a, v] : out) {
+      auto it = m.rotaryTo.find(a);
+      if (it != m.rotaryTo.end() && known(it->second)) v = it->second;
+      else if (m.rotaryWords.find(a) != std::string::npos) v = kNaN;
+    }
+    return out;
+  }
+
+  // The motion turns a rotary joint (or names one, or establishes one).
+  bool rotaryTurns(const Motion& m) const {
+    for (const auto& [a, v] : rot_) {
+      (void)v;
+      const double f = m.rotaryFrom.count(a) ? m.rotaryFrom.at(a) : kNaN;
+      const double t = m.rotaryTo.count(a) ? m.rotaryTo.at(a) : kNaN;
+      if (m.rotaryWords.find(a) != std::string::npos) return true;
+      if (known(f) != known(t) || (known(f) && f != t)) return true;
+    }
+    return false;
+  }
+
+  // Joint path ends of the rotary joints for motion m, from the machine's state and the
+  // interpreter's target. False with the reason when the path cannot be placed.
+  bool resolveRotary(const Motion& m, JointValues& from, JointValues& to, std::string& why) const {
+    for (const auto& [a, cur] : rot_) {
+      const double f = m.rotaryFrom.count(a) ? m.rotaryFrom.at(a) : kNaN;
+      const double t = m.rotaryTo.count(a) ? m.rotaryTo.at(a) : kNaN;
+      const bool word = m.rotaryWords.find(a) != std::string::npos;
+      if (!m.rotaryFrom.count(a) || !m.rotaryTo.count(a)) {
+        why = "the interpreter reports no " + a + " position (its rotary axes are not the machine's)";
+        return false;
+      }
+      if (!known(cur)) {
+        why = "the " + a + " position at the start of this motion is not known (no absolute " + a +
+              " word before it and no initial rotary position given): where the table and everything on it stand "
+              "cannot be placed";
+        return false;
+      }
+      if (known(f) && std::fabs(f - cur) > 1e-9) {
+        why = "the interpreter's " + a + " start (" + fmt(radToDeg(f)) + " deg) is not where the machine is (" +
+              fmt(radToDeg(cur)) + " deg)";
+        return false;
+      }
+      from[a] = cur;
+      if (!known(t)) {
+        if (word) {
+          why = "the " + a + " target of this block is not known (an incremental word from an unknown position)";
+          return false;
+        }
+        to[a] = cur;
+        continue;
+      }
+      if (!known(f) && word) {
+        // The interpreter placed the word without a start; only words that are joint values
+        // whatever the start (limited axes, unwound) can be used.
+        const auto& o = in_.interpOptions->rotaryAxes.at(a);
+        if (m.incremental || (o.wrap != RotaryWrap::kNotContinuous && o.wrap != RotaryWrap::kUnwound)) {
+          why = "the " + a + " word was resolved by the interpreter without a start position, and with this axis's "
+                "wrap rule the joint target depends on it";
+          return false;
+        }
+      }
+      to[a] = t;
+    }
+    return true;
+  }
+
+  // Travel of the rotary joints: the joint path is monotone, so its ends decide.
+  void rotaryLimits(const JointValues& from, const JointValues& to, const Q& q, const Motion& m, long long mi) {
+    for (const JointValues* side : {&from, &to}) {
+      for (const auto& [a, v] : *side) {
+        if (side == &from && lastRotaryLimit_.count(a) && lastRotaryLimit_.at(a) == v) continue;
+        const Joint& j = kin_->link(static_cast<std::size_t>(kin_->linkOfAddress(a))).joint;
+        if (j.continuous || (v >= j.min - kLimitTol && v <= j.max + kLimitTol)) continue;
+        const bool over = v > j.max;
+        Issue is;
+        is.kind = IssueKind::kAxisOverTravel;
+        is.severity = Severity::kError;
+        is.program = m.program;
+        is.line = m.line;
+        is.motionIndex = mi;
+        is.axis = a;
+        is.value = v;
+        is.limit = over ? j.max : j.min;
+        is.axes = {{"X", q[0]}, {"Y", q[1]}, {"Z", q[2]}};
+        for (const auto& [b, w] : *side) is.axes.push_back({b, w});
+        fillContext(is, &m);
+        is.message = where(m.program, m.line) + ": " + a + " over-travel: " + a + " " + fmt(radToDeg(v)) +
+                     " deg is past the " + (over ? "maximum " : "minimum ") + fmt(radToDeg(is.limit)) + " deg";
+        addIssue(std::move(is));
+      }
+    }
+    lastRotaryLimit_ = to;
+  }
+
+  // Issues from the replay: program, line, motion, context.
+  void addReplayIssues(std::vector<Issue>& issues, const Motion& m, long long mi) {
+    for (auto& is : issues) {
+      is.program = m.program;
+      is.line = m.line;
+      is.motionIndex = mi;
+      fillContext(is, &m);
+      if (is.axes.empty()) is.axes = axes(q_);
+      is.message = where(m.program, m.line) + ": " + is.message + " (" + m.wcs +
+                   (is.lengthOffset >= 0 ? ", H" + std::to_string(is.lengthOffset) + "=" + fmt(is.lengthOffsetValue)
+                                         : ", no H") +
+                   ", T" + std::to_string(tool_) + ")";
+      addIssue(std::move(is));
+    }
+  }
+
+  // Swept path of a motion that turns a rotary joint: the planned joint paths (the first is the
+  // main polyline, the others alternates), X/Y/Z and rotary values at every vertex.
+  void recordRotaryPath(long long mi, PathKind kind, const Motion& m, const std::vector<std::vector<JointLeg>>& paths) {
+    SweptPath p;
+    p.motionIndex = mi;
+    p.kind = kind;
+    p.program = m.program;
+    p.line = m.line;
+    p.tool = tool_;
+    auto xyz = [](const JointValues& q) { return Vec3{q.at("X"), q.at("Y"), q.at("Z")}; };
+    auto rot = [](const JointValues& q) {
+      std::map<std::string, double> r;
+      for (const auto& [a, v] : q)
+        if (a != "X" && a != "Y" && a != "Z") r[a] = v;
+      return r;
+    };
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+      if (paths[i].empty()) continue;
+      std::vector<Vec3> line{xyz(paths[i].front().from)};
+      for (const auto& leg : paths[i]) line.push_back(xyz(leg.to));
+      if (i == 0) {
+        p.joints = line;
+        p.rotary.push_back(rot(paths[i].front().from));
+        for (const auto& leg : paths[i]) p.rotary.push_back(rot(leg.to));
+      } else {
+        p.alternates.push_back(line);
+      }
+    }
+    if (opt_.sweptPathSink) opt_.sweptPathSink(std::move(p));
+    else res_.sweptPaths.push_back(std::move(p));
+  }
+
+  // The rest of motion() on a rotary machine (path, travel of X/Y/Z, tool length done).
+  void rotaryMotion(const Motion& m, long long mi, const std::vector<Q>& path,
+                    const std::vector<std::vector<Q>>& extraPaths, const std::vector<Q>& arcExtremes, bool rapid,
+                    double extra, PathKind kind) {
+    auto fail = [&](const std::string& why) { cannot(m.program, m.line, mi, why, &m); };
+    JointValues from, to;
+    std::string why;
+    if (!resolveRotary(m, from, to, why)) return fail(why);
+    bool turning = false;
+    for (const auto& [a, v] : from) turning = turning || v != to.at(a);
+    if (turning && (path.size() != 2 || !extraPaths.empty() || m.machineCoords || m.g28Block ||
+                    (m.kind != MotionKind::kRapid && m.kind != MotionKind::kLinear)))
+      return fail("a rotary axis turns on a motion that is not a single G0/G1 move (not modelled)");
+    // Travel: X/Y/Z as on every machine, then the rotary joints.
+    bool unknownPos = false;
+    for (const auto& p : path) unknownPos = unknownPos || !allKnown(p);
+    for (const auto& ep : extraPaths)
+      for (const auto& p : ep) unknownPos = unknownPos || !allKnown(p);
+    for (std::size_t k = 0; k < path.size(); ++k) {
+      if (k == 0 && path.size() > 1 && path[0] == lastLimitCheck_) continue;
+      limits(path[k], m.program, m.line, mi, &m);
+    }
+    for (const auto& ep : extraPaths)
+      for (std::size_t k = 1; k + 1 < ep.size(); ++k) limits(ep[k], m.program, m.line, mi, &m);
+    for (const auto& p : arcExtremes) limits(p, m.program, m.line, mi, &m);
+    lastLimitCheck_ = path.back();
+    rotaryLimits(from, to, path.back(), m, mi);
+    if (unknownPos) {
+      if (turning) return fail("a rotary axis turns while the X/Y/Z start position is not known");
+      std::vector<JointValues> pts;
+      for (const auto& p : path) pts.push_back(joints(p, from));
+      for (const auto& ep : extraPaths)
+        for (const auto& p : ep) pts.push_back(joints(p, from));
+      if (!replay_->verticallySeparated(pts, why)) return fail(why);
+      assume("motions from an unknown X/Y position are accepted only when every tool and machine body stays " +
+             fmt(opt_.nearMissClearance) + " mm or more above or below everything it could reach");
+      feedChecks(m, path, mi);
+      recordPath(mi, kind, m.program, m.line, path, {}, true);
+      q_ = path.back();
+      ++res_.simulatedMotions;
+      return;
+    }
+    if (turning && m.kind == MotionKind::kLinear)
+      assume("feed-rate limits are not checked on feed moves that turn a rotary axis (how F is read there is a "
+             "later milestone)");
+    feedChecks(m, turning ? std::vector<Q>{} : path, mi);
+
+    ReplayMotion rm;
+    std::vector<std::vector<JointLeg>> planned;
+    if (turning) {
+      auto plan = planJointPaths(*kin_, opt_, joints(path[0], from), joints(path[1], to), rapid);
+      if (!plan.ok()) return fail(plan.error().message);
+      planned = std::move(plan).value();
+      for (const auto& p : planned) rm.legs.insert(rm.legs.end(), p.begin(), p.end());
+      rm.cutLegs = planned.front();
+    } else {
+      std::vector<Seg> segs;
+      for (std::size_t k = 0; k + 1 < path.size(); ++k) {
+        if (rapid) {
+          for (auto& sg : rapidSegments(path[k], path[k + 1])) segs.push_back(sg);
+        } else {
+          segs.push_back({path[k], path[k + 1], extra});
+        }
+        rm.cutLegs.push_back({joints(path[k], from), joints(path[k + 1], from)});
+      }
+      for (const auto& ep : extraPaths)
+        for (std::size_t k = 0; k + 1 < ep.size(); ++k) segs.push_back({ep[k], ep[k + 1], 0.0});
+      if (path.size() == 1) segs.push_back({q_, q_, extra});
+      for (const auto& sg : segs) rm.legs.push_back({joints(sg.a, from), joints(sg.b, from)});
+      rm.extraClearance = extra;
+    }
+    const bool positioning = !rapid && positioningMove(m);
+    if (positioning) positioningMotions_.insert(mi);
+    rm.rapid = rapid;
+    rm.positioning = positioning;
+    rm.motionIndex = mi;
+    rm.workZero = workZero(m);
+    auto res = replay_->motion(rm);
+    if (!res.ok()) return fail("collision query failed: " + res.error().message);
+    addReplayIssues(res.value(), m, mi);
+    if (turning) recordRotaryPath(mi, kind, m, planned);
+    else recordPath(mi, kind, m.program, m.line, path, {}, false, extraPaths);
+    q_ = path.back();
+    ++res_.simulatedMotions;
+  }
+
+  // One M06 leg on a rotary machine (toolChangeLeg; travel of X/Y/Z already checked).
+  void rotaryToolChangeLeg(const Q& from, const Q& to, const std::string& program, int line, long long nextMotion,
+                           const std::string& what, const Motion& pseudo) {
+    for (const auto& [a, v] : rot_)
+      if (!known(v)) {
+        cannot(program, line, nextMotion, what + ": the " + a + " position is not known, so the table cannot be placed");
+        return;
+      }
+    if (!allKnown(from)) {
+      std::string why;
+      if (!replay_->verticallySeparated({joints(from, rot_), joints(to, rot_)}, why)) {
+        cannot(program, line, nextMotion, what + " starts from an unknown position: " + why);
+        return;
+      }
+      assume("an M06 move to the tool-change position from an unknown position (" + where(program, line) +
+             ") is accepted only when every tool and machine body stays " + fmt(opt_.nearMissClearance) +
+             " mm or more above or below everything it could reach");
+      recordPath(nextMotion, PathKind::kToolChangeMove, program, line, {from, to}, {}, true);
+      return;
+    }
+    ReplayMotion rm;
+    for (const auto& sg : rapidSegments(from, to)) rm.legs.push_back({joints(sg.a, rot_), joints(sg.b, rot_)});
+    rm.cutLegs = {{joints(from, rot_), joints(to, rot_)}};
+    rm.rapid = true;
+    rm.motionIndex = nextMotion;
+    rm.workZero = workZero(pseudo);
+    auto res = replay_->motion(rm);
+    if (!res.ok()) {
+      cannot(program, line, nextMotion, "collision query failed: " + res.error().message);
+      return;
+    }
+    for (auto& is : res.value()) is.message = what + ": " + is.message;
+    addReplayIssues(res.value(), pseudo, nextMotion);
+    ++res_.toolChangeMoves;
+    recordPath(nextMotion, PathKind::kToolChangeMove, program, line, {from, to}, {}, false);
+  }
+
   // Result path of one motion (or tool-change move) as swept: the main polyline, and every other
   // polyline swept for it (the dog-leg of each rapid leg, Z-first for G28 without axis words).
   void recordPath(long long mi, PathKind kind, const std::string& program, int line, const std::vector<Q>& path,
@@ -2219,6 +2647,7 @@ class Simulator {
       for (const auto& q : ep) e.push_back(v(q));
       p.alternates.push_back(e);
     }
+    if (rotary_) p.rotary.assign(p.joints.size(), rot_);   // rotary machines: the joints stand still
     if (opt_.sweptPathSink) opt_.sweptPathSink(std::move(p));
     else res_.sweptPaths.push_back(std::move(p));
   }
@@ -2688,6 +3117,7 @@ class Simulator {
   }
 
   Result<MachineSimResult> finish() {
+    if (replay_) res_.stockHash = replay_->stockHash();
     // Stable order: event sequence (execution order), then line, kind, bodies.
     std::vector<std::size_t> idx(res_.issues.size());
     for (std::size_t i = 0; i < idx.size(); ++i) idx[i] = i;
@@ -2818,6 +3248,13 @@ class Simulator {
   int maxGaugeTool_ = 0;
   int offsetOnlyTools_ = 0;   // H registers of tools not in the job: radius unknown, height bound only
   std::vector<TableBody> tableBodies_;   // fixtures and table-side machine bodies (not the stock)
+
+  // Rotary machines (see "Rotary axes" in machine_sim.h). All empty / false on 3-axis machines.
+  bool rotary_ = false;
+  JointValues partPoseRot_;           // rotary joints for poses(): the work-offset pose
+  JointValues rot_;                   // rotary joints now (rad; NaN: not known)
+  JointValues lastRotaryLimit_;       // rotary values already checked for travel
+  std::unique_ptr<RotaryReplay> replay_;
 };
 
 int lineOf(const std::string& message) {
@@ -2925,6 +3362,9 @@ const char* issueKindName(IssueKind kind) {
     case IssueKind::kHeightMapHolderContact: return "heightmap_holder_contact";
     case IssueKind::kHeightMapShankContact: return "heightmap_shank_contact";
     case IssueKind::kToolLengthMismatch: return "tool_length_mismatch";
+    case IssueKind::kDexelRapidIntoStock: return "dexel_rapid_into_stock";
+    case IssueKind::kDexelHolderContact: return "dexel_holder_contact";
+    case IssueKind::kDexelShankContact: return "dexel_shank_contact";
   }
   return "?";
 }

@@ -106,6 +106,13 @@ struct RotaryMotionResult {
   std::vector<Issue> issues;
 };
 
+// Step 3 for any model: the paths (each a list of straight joint-space legs) of a motion from
+// `from` to `to` (every address, finite; else kUnsupported), or the reason it cannot be
+// verified (kUnsupported with the message). Uses opt.rotaryAxes[address].interpolation and
+// opt.rapidPath. RotaryMachineModel::plan and the NC replay (machine_sim.cc) both use it.
+Result<std::vector<std::vector<JointLeg>>> planJointPaths(const KinematicModel& kin, const SimOptions& opt,
+                                                          const JointValues& from, const JointValues& to, bool rapid);
+
 class RotaryMachineModel {
  public:
   static Result<RotaryMachineModel> create(const RotaryModelInput& input, const CollisionWorldFactory& factory,
