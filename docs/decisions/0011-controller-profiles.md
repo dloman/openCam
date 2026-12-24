@@ -423,10 +423,13 @@ Decided by the founder (2026-12-23):
    on/off value for a given machine sits in that machine's `controller_settings`.
 4. Profiles live in a top-level `controllers/` directory.
 
-Still open:
-3. Should `capabilities.cycles` (RFC 0007, for posts) be checked against the profile's cycles,
-   or derived from the profile?
-5. Is step 8 (message rewording) wanted at all?
+3. Following the founder's rule "mimic the real machine": the control runs any cycle its software
+   knows, so hsim simulates only what the dialect profile declares. `capabilities.cycles` is a post
+   setting (which cycles the post writes), never changes what hsim simulates, and must be a subset
+   of the profile's cycles, checked when the files load.
+5. Message rewording is wanted: message text is not behaviour, so step 8 may reword freely as long
+   as verdicts, issue kinds, lines and positions stay identical. Where a profile knows the control's
+   own alarm number and text, messages show it alongside hsim's explanation.
 
 ## Proposed task cards (scopes only)
 
