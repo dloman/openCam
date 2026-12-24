@@ -280,6 +280,42 @@ passes the determinism gate. Both are **unverified**: OpenVDB lists TBB as a dep
 booleans (d) are not the stock model. Manifold (Apache-2.0) remains a candidate for exporting a
 finished stock for display or STEP comparison.
 
+### 3a. Dynamic resolution (founder request, 2026-12-23)
+
+A fixed stock resolution is a poor fit for both machines: a coarse grid can miss thin ribs and
+shallow contacts, and a fine grid everywhere costs memory and time. The founder asked for the
+resolution to be dynamic. The design combines two rules, for the dexel stock (K1) and the height
+map (Haas) alike:
+
+1. **Automatic spacing per job.** Before the run, the spacing is chosen from the job and program
+   alone: at most a quarter of the smallest cutter radius used, at most half of the smallest
+   stepover the program shows (so every pass has sample lines and a rib left between passes is
+   seen), clamped to a stated floor and ceiling. The rule depends only on the inputs, never on
+   timing or memory, so the choice is deterministic.
+2. **Re-check when in doubt.** The run is made at that spacing. Every motion whose verdict could
+   change within the resolution is re-checked at a finer spacing over a local window: a near miss
+   closer than the cell diagonal, a contact shallower than one cell, or a stock check the coarse
+   grid cannot decide. The window's stock is rebuilt at the fine spacing from every earlier motion
+   whose swept footprint touches it (deterministic, local), then the motion is checked again. The
+   fine result replaces the coarse one for that motion.
+
+Rules that keep it safe:
+- Both passes follow the conservative cutting rule (never remove material the tool did not cut),
+  so the coarse pass cannot hide a contact; refinement can only settle a borderline case or find
+  a new contact, never clear a contact that the coarse rule proves.
+- The refinement steps, the fine spacing and a work budget are fixed by the inputs. A borderline
+  motion that is still undecided at the finest spacing, or when the budget runs out, is "cannot
+  verify", never a pass.
+- Results state the resolution: each issue says the spacing it was decided at, and the summary
+  says the coarsest spacing used for any motion that could have mattered.
+- Prerequisite: an audit of how V4 treats material between sample points (cells or rays), and the
+  height-map arc-chord fix (its chords can remove up to resolution/4 too much on the inner side),
+  so both stock models meet the conservative rule before refinement relies on it.
+
+Per-tile spacing (fine tiles only where small tools, thin walls or fixtures are) is a later
+option inside `engine/stock/dexel`, if memory is tight; it needs its own tests at the boundary
+between tiles of different spacing. None of this changes `engine/types` or `engine/ports`.
+
 ### 4. Setup format additions (`hsim.machine/4`, `hsim.job/4`)
 
 By the format's version rules, a new allowed meaning is a new version. Readers accept 3 and 4;
@@ -503,6 +539,7 @@ would move `wrap` into `Joint` and add a tool axis to `LinearMove`, and it would
 | V16 | M3 | TCPC: table-table IK, joint-path bound, singularity handling | `engine/sim/machine` |
 | V17 | M4 | tri-dexel X/Y grids, contoured display, viewer animating rotary links (with A4) | `engine/stock/dexel`, `app/web` |
 | V18 | M1 to M4 | K1 fault and clean sets, synthetic table-table machine, K1 qualification doc and release gate | `tests/hsim`, `docs/hsim` |
+| V20 | after M1 (Haas and K1) | dynamic resolution (section 3a): automatic spacing per job and re-checking borderline motions at a finer spacing; prerequisite audit of between-sample material and the height-map arc-chord fix | `engine/sim/machine`, `engine/stock/heightmap`, `engine/stock/dexel` |
 
 ## The K1 placeholder fixture
 
@@ -547,6 +584,8 @@ Decided by the founder:
 - 2026-12-23: trig: the fdlibm (SunPro) notice is approved (added to the registry's approved
   licences), so the sin/cos kernels may be ported from fdlibm (FreeBSD msun or musl) in place of
   our own series code.
+- 2026-12-23: dynamic resolution (section 3a) added at the founder's request: automatic spacing
+  per job plus re-checking borderline motions at a finer spacing, for both machines (card V20).
 
 Still to decide:
 1. (decided above)
