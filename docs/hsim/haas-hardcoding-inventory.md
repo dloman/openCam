@@ -241,7 +241,7 @@ it carries a copy of the dialect.
 
 | Line | Hardcodes | Class | Profile / machine file |
 |---|---|---|---|
-| cycle_time.cc:286-288 | a tool change is counted only when the tool number changes (Setting 49 ON always), **ignoring `skip_same_tool_change`**, which V4 honours | a (**inconsistency**) | `tool.change.skip_same_tool` |
+| cycle_time.cc:286-288 | a tool change is counted only when the tool number changes (Setting 49 ON always), **ignoring `skip_same_tool_change`**, which V4 honours. **Fixed**: a same-tool M06 reaches V8 as `kSameToolChange` and is timed per `CycleTimeModel::skipSameToolChange` from the machine file (unset: full change, stated) | a (**inconsistency**) | `tool.change.skip_same_tool` |
 | cycle_time.h:38-50 | stub defaults from the "Classic Haas VF-series catalogue": rapid 25400, feed 12700, tool change 4.2 s "umbrella" | a | machine file `timing` (already), stubs named as such |
 | cycle_time.h:93-94 | "Haas rapid override 5/25/50/100 %", "feed override 10..200 %" | a | profile `overrides` |
 | cycle_time.h:97-106; cc:243-244, 304, 326-328, 368-377, 422-431 | Settings 10, 44, 57, 85 as model fields with shop defaults (85 = 0.254 mm) | a | profile settings (timing) |
@@ -297,7 +297,7 @@ There is no G/M or Haas knowledge otherwise. Its tests use Haas fixtures.
 | hsim_api.cc:285-293; h:147 | display units from `powerUpUnits` "(Setting 9)" | a/d | `power_up.units` |
 | hsim_api.cc:697-731, 753-755; h:52-72, 122, 273-279 | block-delete runs from the profile; strings name "/" and "Block delete switch" | (driven) / d | `lexical.block_delete` |
 | hsim_api.cc:17; h:24, 32-42, 188-202 | comments and kinds named G187, G53, G28, M06, G84/G74, Settings 10/44/85 | d | — |
-| hsim_scene.h:41-42 | M06 gap "Setting 49" depends on V8's tool changes (inherits B3's inconsistency) | a | follows B3 |
+| hsim_scene.h:41-42 | M06 gap "Setting 49" depends on V8's tool changes (inherited B3's inconsistency; **fixed** with B3: V8's tool-change events now follow the same setting as V4) | a | follows B3 |
 | hsim_scene.h:103-106 | display pacing fallbacks; `kDefaultToolChangeSeconds` (Haas umbrella stub) | a | machine `timing` |
 | hsim_scene.h:12-21, 114-117, 172-207, 238; cc:418-420, 813-814, 1048-1063 | G28/G53/M06 segment names | d | behaviour names |
 | hsim_cycle_time.h:15-21; cc:44, 47-55 | "Settings 10, 44, 57, 85 ... shop values assumed"; `machineFrameFromJob` (H = T) | a/d | profile timing settings; interpreter H |
@@ -345,7 +345,9 @@ Many rows are mixed (for example "b + a": generic geometry, but a control-specif
 parameter). They are counted under their first class.
 
 Inconsistencies and gaps found while making this list. None of them changes a verdict today:
-1. Cycle time always skips a same-tool M06; V4 follows `skip_same_tool_change` (B3).
+1. ~~Cycle time always skips a same-tool M06; V4 follows `skip_same_tool_change` (B3).~~ Fixed:
+   V8 times a same-tool M06 per the same setting (on: none; off: full change; unset: full change,
+   listed as a stub); the scene's M06 gap inherits it.
 2. ~~`controller` is read and never checked (C; RFC 0010 Problem 5).~~ Fixed: pre-run issue
    `unsupported_controller` for a controller without a row in `implementedDialects()`
    (`engine/sim/setup/prerun_check.h`, today only `haas`); the K1 placeholder is refused with it.

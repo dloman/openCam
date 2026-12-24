@@ -13,7 +13,9 @@
 //   kCoolant "M08" -> kCoolantOn (other coolant codes take no time here);
 //   kSpindleReverse (M03 <-> M04 while running, G84/G74 at the hole bottom and back at R) ->
 //     kSpindleReverse;
-//   kToolChange: not passed (V8 derives tool changes from the motions); kSpindleOrient,
+//   kToolChange: an M06 of the tool already in the spindle (spindle tool known: not 0, as the
+//     machine model V4 decides it) -> kSameToolChange; every other M06 is not passed (V8 derives
+//     tool changes from the motions); kSpindleOrient,
 //     kToolLengthOffset, kNote: no time.
 // The interim text scan of the main program (scanProgramEvents) is gone: it missed events in
 // subprograms and placed events of jumping programs approximately.
@@ -36,7 +38,9 @@ struct EventScan {
 
 // Converts the interpreter's events (see the mapping above). Never fails: a dwell without a
 // readable P is left out with a warning.
-EventScan eventsFromInterpreter(const InterpResult& interp);
+// `initialTool`: the tool in the spindle at program start (0: none / unknown), as
+// CycleTimeInputs::initialTool.
+EventScan eventsFromInterpreter(const InterpResult& interp, int initialTool = 0);
 
 struct ProgramEstimate {
   InterpResult interp;

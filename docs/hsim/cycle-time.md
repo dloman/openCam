@@ -17,9 +17,15 @@ placeholders it used.
   Canned cycles are already expanded into motions, subprograms inlined, and cutter compensation
   applied (`from`/`to` are the tool-centre path).
 - **Events** the motions do not show. Two kinds come from the motions themselves:
-  - a **tool change** is counted when the tool number changes between two motions. So an M06
-    with the same tool in the spindle costs nothing (Setting 49, skip same tool change, is ON
-    in the shop). `CycleTimeInputs::initialTool` is the tool in the spindle at cycle start.
+  - a **tool change** is counted when the tool number changes between two motions.
+    `CycleTimeInputs::initialTool` is the tool in the spindle at cycle start. An M06 that asks
+    for the tool already in the spindle (spindle tool known, as the machine model V4 decides it)
+    does not change the tool number; `eventsFromInterpreter` passes it as a `kSameToolChange`
+    event, and `CycleTimeModel::skipSameToolChange` (the machine file's `skip_same_tool_change`,
+    the same setting V4 follows) decides its time: `on` takes no time (the control skips it),
+    `off` is a full tool change (tool change time, plus a spindle start when the spindle runs
+    after it), and `unset` is timed as `off`, the longer estimate, and listed in `stubsUsed`
+    as `skip_same_tool_change`.
   - **spindle start, stop and speed change** come from the `spindleOn` and `spindleRpm`
     changes. After a tool change, a running spindle counts as a new start, because M06 stops
     the spindle.
@@ -34,8 +40,8 @@ placeholders it used.
   - M08 -> coolant on (other coolant codes take no time)
   - spindle reversal: M03 <-> M04 while the spindle runs, and the reversals of G84 / G74 at the
     hole bottom and back at R
-  - M06, M19 orient, G43/G49 and notes take no time here (tool changes are derived from the
-    motions, see above).
+  - M06 of the tool already in the spindle -> same-tool change (see above); every other M06,
+    M19 orient, G43/G49 and notes take no time here (tool changes are derived from the motions).
 
   A dwell without a readable P is left out and a note says so. `estimateProgram` runs
   `interpret` + `eventsFromInterpreter` + `estimateCycleTime` in one call.
@@ -57,6 +63,7 @@ placeholders it used.
 | `spindleStartSeconds` | `timing.spindle_start_seconds` |
 | `spindleStopSeconds` | `timing.spindle_stop_seconds` |
 | `dwellPWithoutDecimal` | `controller_profile.dwell_p_without_decimal` |
+| `skipSameToolChange` | `controller_profile.skip_same_tool_change` (a placeholder there counts as `unset`) |
 
 A value that is 0 ("not given") or listed in the machine file's `placeholders` stays unset, so
 the estimate uses the stub default and lists it in `stubsUsed`. Placeholder paths:
@@ -166,6 +173,7 @@ simulating again. Nothing here changes an issue or the status.
 | `coolant_on_seconds` | 0 s | Does the control wait after M08? No machine-file key |
 | `stop_seconds` | 0 s | Operator time at M00/M01, if the shop wants it counted. No machine-file key |
 | `dwell_p_without_decimal` | milliseconds | Machine file `controller_profile` (listed only when it is unset) |
+| `skip_same_tool_change` | off (a full tool change) | Machine file `controller_profile.skip_same_tool_change` (listed only when it is unset and the program has an M06 of the tool already in the spindle) |
 | `setting_10_limit_rapid_50` | OFF | No machine-file key: the shop value below is assumed |
 | `setting_44_min_feed_radius_comp` | 50 % | No machine-file key: the shop value below is assumed |
 | `setting_85_max_corner_rounding` | 0.254 mm | No machine-file key: the shop value below is assumed |

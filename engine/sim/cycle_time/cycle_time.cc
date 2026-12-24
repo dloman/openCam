@@ -165,6 +165,7 @@ const char* eventKindName(EventKind kind) {
     case EventKind::kOptionalStop: return "optional_stop";
     case EventKind::kCoolantOn: return "coolant_on";
     case EventKind::kSpindleReverse: return "spindle_reverse";
+    case EventKind::kSameToolChange: return "same_tool_change";
     case EventKind::kToolChange: return "tool_change";
     case EventKind::kSpindleStart: return "spindle_start";
     case EventKind::kSpindleStop: return "spindle_stop";
@@ -240,6 +241,10 @@ Result<CycleTimeModel> modelFromMachine(const setup::MachineFile& file) {
   m.spindleStartSeconds = timing(file.timing.spindleStartSeconds, "spindle_start_seconds");
   m.spindleStopSeconds = timing(file.timing.spindleStopSeconds, "spindle_stop_seconds");
   m.dwellPWithoutDecimal = file.profile.dwellPWithoutDecimal;
+  // The same setting V4 follows at a same-tool M06. A placeholder is not a confirmed value.
+  m.skipSameToolChange = isPlaceholder("controller_profile.skip_same_tool_change")
+                             ? setup::OnOffSetting::kUnset
+                             : file.profile.skipSameToolChange;
   // Settings 10, 44, 57, 85: no keys in the machine file (format 3); shop defaults, as stubs.
   m.settingsAreStubs = true;
   return m;
@@ -269,6 +274,20 @@ Result<CycleTimeEstimate> estimateCycleTime(const std::vector<Motion>& motions,
       return invalid("line " + std::to_string(e.line) + ": dwell P must be >= 0");
   }
   std::vector<std::vector<TimedEvent>> gaps(n + 1);
+  // Same-tool M06 (kSameToolChange) per gap. With skip_same_tool_change on the control skips it
+  // (no time); off or unset (the longer estimate) it is a full tool change.
+  const bool sameToolInFull = model.skipSameToolChange != setup::OnOffSetting::kOn;
+  std::vector<std::vector<TimedEvent>> sameTool(n + 1);
+  int sameToolSeen = 0;
+  for (const TimedEvent& e : inputs.events)
+    if (e.kind == EventKind::kSameToolChange) {
+      ++sameToolSeen;
+      if (sameToolInFull) {
+        TimedEvent full = e;
+        full.kind = EventKind::kToolChange;
+        sameTool[e.beforeMotion].push_back(full);
+      }
+    }
   {
     int prevTool = inputs.initialTool;
     bool prevOn = false;
@@ -285,7 +304,12 @@ Result<CycleTimeEstimate> estimateCycleTime(const std::vector<Motion>& motions,
       };
       if (m.tool != prevTool) {
         add(EventKind::kToolChange);
+        gaps[i].insert(gaps[i].end(), sameTool[i].begin(), sameTool[i].end());
         if (m.spindleOn) add(EventKind::kSpindleStart);  // M06 stops the spindle
+      } else if (!sameTool[i].empty()) {
+        // A same-tool M06 the control runs in full: a tool change, as above.
+        gaps[i].insert(gaps[i].end(), sameTool[i].begin(), sameTool[i].end());
+        if (m.spindleOn) add(EventKind::kSpindleStart);
       } else if (!prevOn && m.spindleOn) {
         add(EventKind::kSpindleStart);
       } else if (prevOn && !m.spindleOn) {
@@ -297,10 +321,16 @@ Result<CycleTimeEstimate> estimateCycleTime(const std::vector<Motion>& motions,
       prevOn = m.spindleOn;
       prevRpm = m.spindleRpm;
     }
-    for (const TimedEvent& e : inputs.events) gaps[e.beforeMotion].push_back(e);
+    gaps[n].insert(gaps[n].end(), sameTool[n].begin(), sameTool[n].end());  // after the last motion
+    for (const TimedEvent& e : inputs.events)
+      if (e.kind != EventKind::kSameToolChange) gaps[e.beforeMotion].push_back(e);
   }
 
   Params p(model);
+  if (sameToolSeen > 0 && model.skipSameToolChange == setup::OnOffSetting::kUnset)
+    p.record("skip_same_tool_change", 0.0, "on/off",
+             "skip_same_tool_change is unset in the machine file: an M06 of the tool already in the spindle is "
+             "timed as a full tool change (the longer estimate)");
   const double rapidScale = std::min(model.rapidOverride, model.setting10LimitRapid50 ? 0.5 : 1.0);
 
   // 2. Per-motion geometry: rapid times now, feed segments for planning.
@@ -483,6 +513,8 @@ Result<CycleTimeEstimate> estimateCycleTime(const std::vector<Motion>& motions,
         }
         return e.dwellP / 1000.0;
       }
+      case EventKind::kSameToolChange:  // never in gaps: converted above
+        return 0.0;
       case EventKind::kProgramStop:
       case EventKind::kOptionalStop:
         if (e.kind == EventKind::kOptionalStop && !model.optionalStopSwitch) return 0.0;
@@ -520,6 +552,10 @@ Result<CycleTimeEstimate> estimateCycleTime(const std::vector<Motion>& motions,
   }
   out.totalSeconds = clock;
   out.stubsUsed = p.used();
+  if (!sameToolInFull) out.sameToolChangesSkipped = sameToolSeen;
+  if (out.sameToolChangesSkipped > 0)
+    out.notes.push_back(std::to_string(out.sameToolChangesSkipped) +
+                        " M06 of the tool already in the spindle take no time (skip_same_tool_change is on)");
 
   const bool stopsZero = model.stopHandling == StopHandling::kCountZero;
   if (out.programStops > 0 && stopsZero)

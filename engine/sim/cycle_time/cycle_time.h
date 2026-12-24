@@ -85,6 +85,11 @@ struct CycleTimeModel {
   // How G04 P without a decimal point is read (also in the machine file's controller profile).
   // kUnset: stub, read as milliseconds.
   setup::DwellPWithoutDecimal dwellPWithoutDecimal = setup::DwellPWithoutDecimal::kUnset;
+  // Setting "skip same tool change" (machine file controller_profile.skip_same_tool_change, the
+  // same setting the machine model V4 follows) for kSameToolChange events: kOn: no time (the
+  // control skips the M06); kOff: a full tool change; kUnset: timed as kOff (the longer estimate)
+  // and listed in stubsUsed as "skip_same_tool_change".
+  setup::OnOffSetting skipSameToolChange = setup::OnOffSetting::kUnset;
   StopHandling stopHandling = StopHandling::kCountZero;
   std::optional<double> stopSeconds;   // used only with kFixedSeconds
   bool optionalStopSwitch = false;     // M01 honoured only when the operator's switch is on
@@ -110,8 +115,9 @@ struct CycleTimeModel {
 Status validate(const CycleTimeModel& model);
 
 // Model from the machine file: rapid rate and max feed of the joints addressed X, Y, Z, half of
-// each axis travel as the unknown-move distance, the dwell P reading from the controller
-// profile, and the file's "timing": axis_acceleration (per axis X, Y, Z), tool_change_seconds,
+// each axis travel as the unknown-move distance, the dwell P reading and skip_same_tool_change
+// from the controller profile (a placeholder skip_same_tool_change counts as unset), and the
+// file's "timing": axis_acceleration (per axis X, Y, Z), tool_change_seconds,
 // spindle_start_seconds, spindle_stop_seconds. A value that is 0 ("not given") or listed in the
 // file's placeholders ("timing.tool_change_seconds", "timing.axis_acceleration" for all three
 // axes or "timing.axis_acceleration[i]" for one) stays unset (a stub). Spindle speed change and
@@ -128,6 +134,10 @@ enum class EventKind {
   kOptionalStop,     // M01
   kCoolantOn,        // M08
   kSpindleReverse,   // M03 <-> M04 while the spindle runs
+  // M06 asking for the tool already in the spindle (spindle tool known; the motions show no tool
+  // change). Timed per CycleTimeModel::skipSameToolChange: when the control runs it in full it
+  // becomes a kToolChange in the result (plus a kSpindleStart if the spindle runs after it).
+  kSameToolChange,
   // Derived from the motions by estimateCycleTime (do not pass these in CycleTimeInputs):
   kToolChange,       // the tool number changes between two motions
   kSpindleStart,     // spindle off -> on, or on after a tool change
@@ -164,7 +174,7 @@ MachineFrame machineFrameFromJob(const setup::JobFile& job);
 
 struct CycleTimeInputs {
   // Events not visible in the motions (kDwell, kProgramStop, kOptionalStop, kCoolantOn,
-  // kSpindleReverse), sorted by beforeMotion (stable: same index keeps the given order).
+  // kSpindleReverse, kSameToolChange), sorted by beforeMotion (stable: same index keeps the given order).
   std::vector<TimedEvent> events;
   std::optional<MachineFrame> machineFrame;
   int initialTool = 0;           // tool in the spindle at program start (0: none / unknown)
@@ -217,7 +227,8 @@ struct CycleTimeEstimate {
   std::vector<EventTiming> events;       // in time order
   std::vector<StubUse> stubsUsed;        // sorted by field
   std::vector<std::string> notes;        // things counted as zero or approximated
-  int toolChanges = 0;
+  int toolChanges = 0;                   // kToolChange events (same-tool M06 timed in full included)
+  int sameToolChangesSkipped = 0;        // kSameToolChange with skipSameToolChange kOn
   int programStops = 0;                  // M00 seen
   int optionalStops = 0;                 // M01 seen (timed only if optionalStopSwitch)
 };

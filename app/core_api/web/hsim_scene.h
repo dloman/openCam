@@ -39,7 +39,9 @@
 // DisplayPacing (feed moves at the programmed feed, rapids at each axis's rapid rate) and then
 // mapped onto the V8 times: the segments of a motion share its V8 interval in proportion to their
 // paced durations, and the M06 segments (Z move, swap) share the V8 tool-change event before the
-// next motion (or the gap between the two motions when V8 counts no change there, Setting 49).
+// next motion (or the gap between the two motions when V8 counts no change there: a same-tool
+// M06 with skip_same_tool_change on, which V4 does not move either). V8 times a same-tool M06
+// from the same machine-file setting V4 follows (off or unset: a full tool change).
 // Without a V8 estimate (it refused the program) DisplayPacing alone is used and the JSON
 // "timing.model" says so.
 //
