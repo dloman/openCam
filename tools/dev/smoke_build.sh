@@ -75,6 +75,14 @@ SETUP=(engine/sim/setup/hsim_setup.cc engine/sim/setup/hsim_setup_writer.cc engi
        engine/sim/setup/prerun_check.cc engine/tools/json_doc.cc engine/tools/tool_library_file.cc)
 build setup_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" "${SETUP[@]}" \
   engine/sim/setup/setup_test_data.cc engine/sim/setup/hsim_setup_test.cc engine/sim/setup/prerun_check_test.cc
+# Controller profiles (RFC 0011, card C2).
+CONTROLLER=(engine/sim/controller/behaviour_catalogue.cc engine/sim/controller/controller_profile.cc
+            engine/sim/controller/dialect.cc engine/tools/json_doc.cc)
+build controller_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CONTROLLER[@]}" \
+  engine/sim/controller/controller_fuzz_test.cc engine/sim/controller/controller_profile_test.cc \
+  engine/sim/controller/dialect_test.cc
+build haas_profile_coverage_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" "${CONTROLLER[@]}" \
+  engine/sim/controller/haas_profile_coverage_test.cc
 # Cycle time (V8).
 CYCLE_TIME=(engine/sim/cycle_time/calibration.cc engine/sim/cycle_time/cycle_time.cc engine/sim/cycle_time/program_events.cc)
 build cycle_time_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" "${SETUP[@]}" "${CYCLE_TIME[@]}" \
@@ -107,10 +115,13 @@ compile_only -Wno-missing-field-initializers -Wno-unused-parameter \
   tests/hsim/fault_set.cc tests/hsim/hsim_json.cc tests/hsim/fault_set_test.cc
 compile_only tests/hsim/large_program.cc tests/hsim/large_program_test.cc tests/hsim/large_program_bench.cc
 compile_only engine/sim/machine/machine_rotary_replay_test.cc
+# hsim parity baseline (RFC 0011, card C1): the dump links FCL (compile only); the text helpers run.
+compile_only tests/hsim/parity/parity_dump.cc tests/hsim/parity/parity_test.cc tests/hsim/parity/parity_update.cc
+build parity_text_test "${TESTING[@]}" "${MAIN[@]}" tests/hsim/parity/parity_text.cc tests/hsim/parity/parity_text_test.cc
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0
-for t in types_test cldata_test fakes_test fake_core_test cad_import_test heights_test jsonl_codec_test gcode_interpreter_test haas_dialect_test interp_rotary_test heightmap_stock_test dexel_test dexel_parity_test posted_program_check_test tools_test setup_test cycle_time_test machine_fake_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
+for t in types_test cldata_test fakes_test fake_core_test cad_import_test heights_test jsonl_codec_test gcode_interpreter_test haas_dialect_test interp_rotary_test heightmap_stock_test dexel_test dexel_parity_test posted_program_check_test tools_test setup_test controller_test haas_profile_coverage_test parity_text_test cycle_time_test machine_fake_test ${SMOKE_TESTS_EXTRA[@]+"${SMOKE_TESTS_EXTRA[@]}"}; do
   echo "== $t"
   "$OUT/$t" | tail -1 || status=1
 done

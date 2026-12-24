@@ -17,7 +17,9 @@ Rotary axes and 5-axis machines (the InfiMaker K1) are not simulated yet; the pl
 The interpreter's G/M-code vocabulary is a hardcoded Haas dialect today. The list of every
 such assumption is [haas-hardcoding-inventory.md](haas-hardcoding-inventory.md), and the plan to
 move it into data files is [docs/decisions/0011-controller-profiles.md](../decisions/0011-controller-profiles.md)
-(proposed).
+(accepted 2026-12-23). Its first two steps are in: the profile format
+([docs/formats/hsim-controller.md](../formats/hsim-controller.md), `engine/sim/controller/`,
+`controllers/`; not wired into the simulator yet) and the parity gate below.
 
 ## Tier 1: line by line (safety-critical)
 
@@ -53,6 +55,18 @@ The code here does not decide "verified"; check that the tests say what the docs
 - `engine/ops/common/heights/*`: ported FreeCAD height rules (LGPL-2.1-or-later notice kept).
 - `tests/hsim/fault_set.cc` and `manifest.json`: the V9 runner. 37 faults must all be found and 16 clean programs must all verify; check the runner cannot pass by skipping a case.
 
+## Parity gate for the controller-profile migration (RFC 0011)
+
+`tests/hsim/parity` holds golden files of what hsim says today (every hsim case through the whole
+pipeline, the generated large program, hsim_run JSON for the fixtures, the interpreter alone; what
+each file holds is in `tests/hsim/parity/parity_dump.h`). Every migration step (cards C3-C7) must
+keep `//tests/hsim/parity:parity_test` passing byte for byte. Card C8 (message wording) may change
+message text only: `//tests/hsim/parity:parity_ignore_messages_test` masks the `msg"..."` tokens and
+must still pass; then `bazel run //tests/hsim/parity:parity_update` rewrites the golden files and
+the diff (messages only) goes to founder review. A golden change in any other step is a regression
+unless the founder accepts it. The golden files are a record of current behaviour, not proof that
+any program is safe.
+
 ## Tier 3: skim
 
 - `app/web/*.js`, `index.html`, `style.css`: the browser app. Verdict text comes from the API.
@@ -63,7 +77,7 @@ The code here does not decide "verified"; check that the tests say what the docs
 ## How to run it
 
 ```
-T=$(for d in app benchmarks engine fixtures post tests third_party tools; do [ -d $d ] && echo "//$d/..."; done); bazel test $T
+T=$(for d in app benchmarks engine fixtures post tests third_party tools controllers; do [ -d $d ] && echo "//$d/..."; done); bazel test $T
 bazel test --config=wasm //engine/adapters/fcl:fcl_collision_world_wasm_test //engine/sim/machine:machine_wasm_test //tools/wasm:hsim_wasm_test
 python3 tools/checks/check_boundaries.py && python3 tools/checks/check_registry.py && python3 tools/checks/check_license_headers.py
 ```
