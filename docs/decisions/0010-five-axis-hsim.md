@@ -584,12 +584,14 @@ Decided by the founder:
 - 2026-12-23: trig: the fdlibm (SunPro) notice is approved (added to the registry's approved
   licences), so the sin/cos kernels may be ported from fdlibm (FreeBSD msun or musl) in place of
   our own series code.
+- 2026-12-23: stock model: tri-dexel, written in our own code, accepted (sparse voxels stay the
+  fallback).
 - 2026-12-23: dynamic resolution (section 3a) added at the founder's request: automatic spacing
   per job plus re-checking borderline motions at a finer spacing, for both machines (card V20).
 
 Still to decide:
 1. (decided above)
-2. the stock model: tri-dexel (recommended) or sparse voxels;
+2. (decided above: tri-dexel)
 3. (decided above: fdlibm)
 4. `hsim.machine/4` and `hsim.job/4` as new versions (recommended) vs. optional keys inside
    version 3;
