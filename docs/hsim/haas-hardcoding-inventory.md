@@ -261,7 +261,7 @@ it carries a copy of the dialect.
 | hsim_setup.h:246, 321; cc:436-448, 908 | work-offset codes G54..G59 and "G154 P1".."P99", canonical order | a | profile `registers.work_offsets` (job /4) |
 | hsim_setup.h:87-149 | `ControllerProfile`: comments "Haas settings pages", Settings 9/40/43/58/52/49/27/33; `powerUpUnits` default mm; `blockDelete` default true | a + d | dialect settings declarations (RFC 0011 section 1) |
 | hsim_setup.h:133-135; cc:382-385 | `g154_selects_work_offset` "(Haas software 12.02)" | a | `wcs.select_indexed.enabled` |
-| cc:304, 713 | `controller` enum read (fanuc, haas, linuxcnc, grbl, siemens, heidenhain) but never checked | a (**gap**, RFC 0010 P5) | `controller_profile` reference |
+| cc:304, 713 | `controller` enum read (fanuc, haas, linuxcnc, grbl, siemens, heidenhain) ~~but never checked~~ **fixed**: the pre-run check refuses a controller with no row in `implementedDialects()` (`prerun_check.h`, the one data table), `unsupported_controller` | a (**gap**, RFC 0010 P5) | `controller_profile` reference |
 | cc:351, 377-379 | `comp_style` {fanuc, yasnac}; `coordinate_system` {fanuc, haas, yasnac} | a | profile-declared enums |
 | cc:347-402 | the fixed key list of `controller_profile` | a | keys declared by the profile |
 | cc:789; h:186-201 | only `"umbrella"` | a (machine) | machine file changer types |
@@ -346,7 +346,9 @@ parameter). They are counted under their first class.
 
 Inconsistencies and gaps found while making this list. None of them changes a verdict today:
 1. Cycle time always skips a same-tool M06; V4 follows `skip_same_tool_change` (B3).
-2. `controller` is read and never checked (C; RFC 0010 Problem 5).
+2. ~~`controller` is read and never checked (C; RFC 0010 Problem 5).~~ Fixed: pre-run issue
+   `unsupported_controller` for a controller without a row in `implementedDialects()`
+   (`engine/sim/setup/prerun_check.h`, today only `haas`); the K1 placeholder is refused with it.
 3. `capabilities.cycles` is read and never used by hsim (C).
 4. `profile.optionalStop` is not passed to the cycle-time model (B3).
 5. `boltLineFirstHole` has no machine-file key, so G72 is always refused in the pipeline (A5).

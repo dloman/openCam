@@ -160,7 +160,7 @@ The pipeline reports:
 | `heightmap_rapid_into_stock`, `heightmap_holder_contact`, `heightmap_shank_contact` | V4's second check with V2's height map (holder as V2's conservative cylinder) |
 | `near_miss`, `feed_over_limit` | V4 **warnings**: not blocking; a clean case may report them |
 | `unknown_tool` | a T number has no tool in the job (V7 pre-run) |
-| other V7 pre-run kinds | `machine_invalid`, `machine_mismatch`, `placeholder_data`, `unsupported_profile`, `tool_number_out_of_range`, `flute_length_missing`, `tool_geometry_missing`, `missing_diameter_offset`, `length_offset_not_tool`, `diameter_offset_not_tool`, `missing_work_offset`, `work_offset_outside_travel`, `program_scan`, `g52_at_start_unset`, `reference_tool_in_spindle` (`docs/formats/hsim-setup.md`); line 0 for setup issues |
+| other V7 pre-run kinds | `machine_invalid`, `machine_mismatch`, `placeholder_data`, `unsupported_profile`, `unsupported_controller`, `tool_number_out_of_range`, `flute_length_missing`, `tool_geometry_missing`, `missing_diameter_offset`, `length_offset_not_tool`, `diameter_offset_not_tool`, `missing_work_offset`, `work_offset_outside_travel`, `program_scan`, `g52_at_start_unset`, `reference_tool_in_spindle` (`docs/formats/hsim-setup.md`); line 0 for setup issues |
 
 Interpreter refusals are mapped by `RefusalKind` (`interpret(program, options, &failure)`,
 `interpRefusalKind()` in `fault_set.h`), never by message text: `kToolLengthNoH` (G43 without an

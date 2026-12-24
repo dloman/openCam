@@ -9,6 +9,7 @@
 #include "engine/sim/setup/prerun_check.h"
 #include "engine/sim/setup/setup_test_data.h"
 #include "engine/testing/cam_test.h"
+#include "engine/testing/data_file.h"
 
 using namespace cam;
 using namespace cam::sim::setup;
@@ -392,6 +393,45 @@ CAM_TEST(PrerunCheck, ToolGeometry) {
   Setup n = viseBasicSetup();
   n.job.tools[4].number = 21;  // test machine has 20 pockets
   EXPECT_ISSUE(check(n, kClean), IssueKind::kToolNumberOutOfRange, Severity::kError, 0);
+}
+
+// Inventory gap 2: a machine whose controller has no dialect hsim implements is "cannot verify"
+// before the run, with one setup issue that names the controller. The Haas dialect is the only
+// row of implementedDialects() today.
+CAM_TEST(PrerunCheck, ControllerWithoutImplementedDialect) {
+  CAM_ASSERT(implementedDialects().size() == 1);
+  CAM_EXPECT(implementedDialects()[0].controller == ControllerFamily::kHaas);
+  CAM_EXPECT(findImplementedDialect(ControllerFamily::kHaas) == &implementedDialects()[0]);
+  Setup haas = viseBasicSetup();
+  CAM_ASSERT(haas.machine.machine.controller == ControllerFamily::kHaas);
+  for (const Issue& i : check(haas, kClean)) CAM_EXPECT(i.kind != IssueKind::kUnsupportedController);
+  for (ControllerFamily c : {ControllerFamily::kFanuc, ControllerFamily::kLinuxCnc, ControllerFamily::kGrbl,
+                             ControllerFamily::kSiemens, ControllerFamily::kHeidenhain}) {
+    CAM_EXPECT(findImplementedDialect(c) == nullptr);
+    Setup s = viseBasicSetup();
+    s.machine.machine.controller = c;
+    const auto issues = check(s, kClean);
+    EXPECT_ISSUE(issues, IssueKind::kUnsupportedController, Severity::kCannotVerify, 0);
+    for (const Issue& i : issues)
+      if (i.kind == IssueKind::kUnsupportedController) {
+        CAM_EXPECT(i.message.find(std::string("\"") + controllerFamilyName(c) + "\"") != std::string::npos);
+        CAM_EXPECT(i.message.find("hsim implements no G-code dialect for this controller") != std::string::npos);
+        CAM_EXPECT(i.message.find("\"haas\" (Haas classic") != std::string::npos);
+      }
+  }
+}
+
+// The InfiMaker K1 placeholder says "controller": "fanuc" (a guess): refused with that message.
+CAM_TEST(PrerunCheck, InfimakerK1RefusedForItsController) {
+  auto k1 = parseMachineFile(testing::readDataFile("fixtures/hsim/machines/infimaker_k1.machine.json"));
+  CAM_ASSERT(k1.ok());
+  Setup s = viseBasicSetup();
+  s.machine = k1.value();
+  const auto issues = check(s, kClean);
+  EXPECT_ISSUE(issues, IssueKind::kUnsupportedController, Severity::kCannotVerify, 0);
+  for (const Issue& i : issues)
+    if (i.kind == IssueKind::kUnsupportedController)
+      CAM_EXPECT(i.message.rfind("machine controller \"fanuc\": hsim implements no G-code dialect", 0) == 0);
 }
 
 CAM_TEST(PrerunCheck, MachineProblems) {

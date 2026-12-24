@@ -127,7 +127,7 @@ All keys are required except `description`, `tool_change_position` and `tool_cha
 | --- | --- |
 | `id` | non-empty; job files name it in `machine_id` |
 | `name` | non-empty; `MachineDefinition::name` |
-| `controller` | `fanuc`, `haas`, `linuxcnc`, `grbl`, `siemens`, `heidenhain` |
+| `controller` | `fanuc`, `haas`, `linuxcnc`, `grbl`, `siemens`, `heidenhain`. Selects the G-code dialect hsim simulates. hsim implements only the dialects listed in `implementedDialects()` (`engine/sim/setup/prerun_check.h`, the one place that lists them): today `haas` (the Haas classic, Fanuc-style dialect). Any other value reads and writes, but the pre-run check refuses the run (`unsupported_controller`, cannot verify) until RFC 0011's controller profiles add its dialect |
 | `max_spindle_rpm` | > 0, <= 100 000 |
 | `tool_capacity` | integer 1..999; pockets in the tool changer |
 | `capabilities` | as `MachineCapabilities`; `cycles` are G codes as strings; `max_arc_sweep_deg` 0..360, 0 = no limit |
@@ -421,6 +421,7 @@ there are none (a warning blocks "verified" too).
 | `machine_mismatch` | error | `machine_id` is not the machine file's `id` |
 | `placeholder_data` | cannot verify | one per placeholder in the machine file and in the job file |
 | `unsupported_profile` | cannot verify | reserved: no profile value is refused before the run today (an inch control is modelled; a comp style the interpreter does not model is refused at the G41/G42 line) |
+| `unsupported_controller` | cannot verify | the machine file's `controller` has no dialect hsim implements (`implementedDialects()`; today only `haas`). The message names the controller and the implemented dialects (setup issue, line 0) |
 | `tool_number_out_of_range` | error | a job tool number above the machine's `tool_capacity` |
 | `flute_length_missing` | error | a tool with no flute length (setups built in code) |
 | `tool_geometry_missing` | error | a tool without shank, overall length, stick-out, gauge length, or holder profile |

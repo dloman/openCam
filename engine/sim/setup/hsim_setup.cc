@@ -301,6 +301,7 @@ const Node* resolve(const Node& root, const std::string& path) {
 
 // --- machine file ------------------------------------------------------------------------------
 
+// File names of ControllerFamily, in enum order (reader and writer share this table).
 constexpr const char* kControllers[] = {"fanuc", "haas", "linuxcnc", "grbl", "siemens", "heidenhain"};
 constexpr const char* kJointTypes[] = {"fixed", "linear", "rotary"};
 constexpr const char* kKinematicTypes[] = {"unspecified", "three_axis", "four_axis_table",
@@ -654,6 +655,7 @@ const char* fixtureKindName(FixtureKind kind) {
 const char* kinematicTypeName(KinematicType type) { return kKinematicTypes[static_cast<int>(type)]; }
 const char* jointTypeName(JointType type) { return kJointTypes[static_cast<int>(type)]; }
 const char* toolChangerTypeName(ToolChangerType type) { return kToolChangerTypes[static_cast<int>(type)]; }
+const char* controllerFamilyName(ControllerFamily family) { return kControllers[static_cast<int>(family)]; }
 
 // --- shapes -----------------------------------------------------------------------------------
 

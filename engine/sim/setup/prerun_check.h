@@ -112,6 +112,23 @@ Setup withBlockDelete(const Setup& setup, BlockDeleteRun run);
 
 const char* blockDeleteRunName(BlockDeleteRun run);  // "on" | "off" | "both"
 
+// --- Dialects hsim implements ----------------------------------------------------------------
+
+// The G-code dialects hsim's interpreter (engine/sim/interp) and machine model implement, and
+// the machine file "controller" value that selects each. This table is the ONE place that says
+// which controllers hsim can check (inventory gap 2); no code compares the controller to a value
+// anywhere else. Until RFC 0011's controller profiles exist it holds one row, the Haas classic
+// dialect. A machine whose controller has no row is refused before the run
+// (unsupported_controller).
+struct ImplementedDialect {
+  ControllerFamily controller = ControllerFamily::kHaas;  // machine file "controller"
+  std::string name;                   // for messages
+};
+
+const std::vector<ImplementedDialect>& implementedDialects();
+// nullptr when hsim implements no dialect for `controller`.
+const ImplementedDialect* findImplementedDialect(ControllerFamily controller);
+
 // --- Pre-run check --------------------------------------------------------------------------
 
 // kWarning: legitimate but unusual (e.g. the reference tool loaded to indicate). Any pre-run
@@ -123,6 +140,7 @@ enum class IssueKind {
   kMachineMismatch,           // job.machineId != machine.id
   kPlaceholderData,           // the machine or job file has values that are not measured
   kUnsupportedProfile,        // a controller profile value the interpreter cannot honour
+  kUnsupportedController,     // the machine file's controller has no dialect hsim implements
   kUnknownTool,               // T called by the program, not in the job
   kToolNumberOutOfRange,      // job tool number above the machine's tool capacity
   kFluteLengthMissing,        // tool without a flute length (non-flute contact needs it)

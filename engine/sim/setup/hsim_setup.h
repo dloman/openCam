@@ -359,5 +359,6 @@ const char* fixtureKindName(FixtureKind kind);
 const char* kinematicTypeName(KinematicType type);
 const char* jointTypeName(JointType type);
 const char* toolChangerTypeName(ToolChangerType type);   // "umbrella"
+const char* controllerFamilyName(ControllerFamily family);  // machine file "controller": "haas", ...
 
 }  // namespace cam::sim::setup

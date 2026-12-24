@@ -21,18 +21,6 @@ using detail::vec;
 
 std::string boolean(bool b) { return b ? "true" : "false"; }
 
-const char* controllerName(ControllerFamily c) {
-  switch (c) {
-    case ControllerFamily::kFanuc: return "fanuc";
-    case ControllerFamily::kHaas: return "haas";
-    case ControllerFamily::kLinuxCnc: return "linuxcnc";
-    case ControllerFamily::kGrbl: return "grbl";
-    case ControllerFamily::kSiemens: return "siemens";
-    case ControllerFamily::kHeidenhain: return "heidenhain";
-  }
-  return "?";
-}
-
 std::string shapeText(const Shape& s) {
   switch (s.kind) {
     case ShapeKind::kBox:
@@ -176,7 +164,7 @@ std::string writeMachineFile(const MachineFile& f) {
   o += "  \"id\": " + quoted(f.id) + ",\n";
   o += "  \"name\": " + quoted(m.name) + ",\n";
   o += "  \"description\": " + quoted(f.description) + ",\n";
-  o += "  \"controller\": " + quoted(controllerName(m.controller)) + ",\n";
+  o += "  \"controller\": " + quoted(controllerFamilyName(m.controller)) + ",\n";
   o += "  \"max_spindle_rpm\": " + number(m.maxSpindleRpm) + ",\n";
   o += "  \"tool_capacity\": " + std::to_string(m.toolCapacity) + ",\n";
   const MachineCapabilities& c = m.capabilities;

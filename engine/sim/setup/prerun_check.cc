@@ -236,12 +236,27 @@ const char* blockDeleteRunName(BlockDeleteRun run) {
   return "?";
 }
 
+const std::vector<ImplementedDialect>& implementedDialects() {
+  // One row per dialect hsim implements (see prerun_check.h).
+  static const std::vector<ImplementedDialect> kDialects = {
+      {ControllerFamily::kHaas, "Haas classic (Fanuc-style) dialect"},
+  };
+  return kDialects;
+}
+
+const ImplementedDialect* findImplementedDialect(ControllerFamily controller) {
+  for (const ImplementedDialect& d : implementedDialects())
+    if (d.controller == controller) return &d;
+  return nullptr;
+}
+
 const char* issueKindName(IssueKind kind) {
   switch (kind) {
     case IssueKind::kMachineInvalid: return "machine_invalid";
     case IssueKind::kMachineMismatch: return "machine_mismatch";
     case IssueKind::kPlaceholderData: return "placeholder_data";
     case IssueKind::kUnsupportedProfile: return "unsupported_profile";
+    case IssueKind::kUnsupportedController: return "unsupported_controller";
     case IssueKind::kUnknownTool: return "unknown_tool";
     case IssueKind::kToolNumberOutOfRange: return "tool_number_out_of_range";
     case IssueKind::kFluteLengthMissing: return "flute_length_missing";
@@ -288,6 +303,19 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
     if (m.bodies[i].mesh.triangleCount() == 0)
       add(Severity::kError, IssueKind::kMachineInvalid,
           "machine body \"" + m.bodies[i].name + "\" has no mesh (STL not loaded?)");
+  // Controller: hsim simulates only a dialect it implements (implementedDialects(), the one place
+  // that lists them). Any other controller may read the program differently from what the
+  // interpreter models, so nothing it says can be checked.
+  const ImplementedDialect* dialect = findImplementedDialect(m.controller);
+  if (!dialect) {
+    std::string known;
+    for (const ImplementedDialect& d : implementedDialects())
+      known += (known.empty() ? "" : ", ") + std::string("\"") + controllerFamilyName(d.controller) + "\" (" + d.name + ")";
+    add(Severity::kCannotVerify, IssueKind::kUnsupportedController,
+        std::string("machine controller \"") + controllerFamilyName(m.controller) +
+            "\": hsim implements no G-code dialect for this controller, so it cannot tell what the control will do "
+            "with the program (implemented: " + known + ")");
+  }
   if (job.machineId != mf.id)
     add(Severity::kError, IssueKind::kMachineMismatch,
         "job is for machine \"" + job.machineId + "\", machine file is \"" + mf.id + "\"");
