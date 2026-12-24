@@ -1,6 +1,6 @@
 # 0011 Controller profiles: the G-code dialect as data
 
-Status: proposed. Date: 2026-12-23. Author: Claude (for the founder).
+Status: accepted (by the founder 2026-12-23; see Decision). Date: 2026-12-23. Author: Claude (for the founder).
 
 Builds on 0009 (Haas web simulator), 0010 (five-axis hsim). The full list of what is hardcoded
 today, with file and line numbers, is
