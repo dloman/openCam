@@ -544,11 +544,14 @@ would move `wrap` into `Joint` and add a tool axis to `LinearMove`, and it would
 Decided by the founder:
 - 2026-12-23: the one-design milestone plan, M1 to M4, accepted, with the aim of finishing all
   four before the K1 is delivered.
+- 2026-12-23: trig: the fdlibm (SunPro) notice is approved (added to the registry's approved
+  licences), so the sin/cos kernels may be ported from fdlibm (FreeBSD msun or musl) in place of
+  our own series code.
 
 Still to decide:
 1. (decided above)
 2. the stock model: tri-dexel (recommended) or sparse voxels;
-3. own trig code vs. approving the fdlibm notice for ported kernels;
+3. (decided above: fdlibm)
 4. `hsim.machine/4` and `hsim.job/4` as new versions (recommended) vs. optional keys inside
    version 3;
 5. whether V19 (controller check) goes in now, ahead of everything else;

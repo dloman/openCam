@@ -31,6 +31,7 @@ approved_licenses:
   - Zlib
   - ISC
   - NIST-PD                 # US government work, public domain (NIST test data); added for B1, needs founder confirmation
+  - SunPro                  # fdlibm notice (Sun Microsystems 1993), on the math kernels in FreeBSD msun / musl; approved by the founder 2026-12-23
 
 rejected_licenses:          # incompatible with AGPL-3.0: never add
   - GPL-2.0-only
