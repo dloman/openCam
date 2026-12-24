@@ -125,6 +125,8 @@ enum class BoltLineFirstHole { kUnset, kAtStartPoint, kOneSpacingFromStart };
 // Motion. Everything the control decides is an option below with a fail-closed default. With
 // InterpOptions::rotaryAxes empty (a 3-axis machine) A, B and C stay "unsupported word" exactly as
 // before and every Motion's rotary maps are empty.
+// These enums are the one definition shared with the machine simulator (engine/sim/machine,
+// SimOptions::rotaryAxes and rapidPath use them directly; no conversion between packages).
 
 // How a feed move (G1) interpolates this joint without TCPC (machine file
 // rotary.<addr>.interpolation). kUnset: a G1 that turns this axis is "cannot verify".
