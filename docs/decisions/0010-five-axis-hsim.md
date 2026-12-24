@@ -535,7 +535,7 @@ would move `wrap` into `Joint` and add a tool axis to `LinearMove`, and it would
 | V11 | M1 | rotary sweep with the 2.1 bound, level-1 rotary bound, rotary travel and rates | `engine/sim/machine` |
 | V12 | M1 | dexel stock (Z grid, tiles, posed-tool cuts, export mesh), StockModel conformance, benchmark against the height map | `engine/stock/dexel` |
 | V13 | M1 | machine sim on the dexel stock in the workpiece frame; cuts under rotation; Haas parity run | `engine/sim/machine` |
-| V14 | M1, M2 | `hsim.machine/4` and `hsim.job/4` readers and writers (all fixtures moved, no /3 reader), docs | `engine/sim/setup`, `docs/formats` |
+| V14 | M1, M2 | `hsim.machine/4` and `hsim.job/4` readers and writers (version 3 keeps loading), docs | `engine/sim/setup`, `docs/formats` |
 | V15 | M2 | the K1's control modes, split per mode once InfiMaker answers; K1 tool changer | `engine/sim/*` |
 | V16 | M3 | TCPC: table-table IK, joint-path bound, singularity handling | `engine/sim/machine` |
 | V17 | M4 | tri-dexel X/Y grids, contoured display, viewer animating rotary links (with A4) | `engine/stock/dexel`, `app/web` |
@@ -587,10 +587,8 @@ Decided by the founder:
   our own series code.
 - 2026-12-23: stock model: tri-dexel, written in our own code, accepted (sparse voxels stay the
   fallback).
-- 2026-12-23: formats: `hsim.machine/4` and `hsim.job/4`. Beta software, so no compatibility
-  readers for version 3: every fixture and doc moves to `/4` in the same change. Safety rules stay:
-  unknown keys are refused and "unset" means cannot verify. Controller profiles (RFC 0011) may
-  reshape these files further before 1.0.
+- 2026-12-23: formats: new versions `hsim.machine/4` and `hsim.job/4`, kept formal: version 3
+  files keep loading unchanged, `/4` readers refuse unknown keys, and "unset" means cannot verify.
 - 2026-12-23: dynamic resolution (section 3a) added at the founder's request: automatic spacing
   per job plus re-checking borderline motions at a finer spacing, for both machines (card V20).
 
@@ -598,6 +596,6 @@ Still to decide:
 1. (decided above)
 2. (decided above: tri-dexel)
 3. (decided above: fdlibm)
-4. (decided above: `/4`, no compatibility readers)
+4. (decided above: `/4`, version 3 keeps loading)
 5. whether V19 (controller check) goes in now, ahead of everything else;
 6. who sends the questions in section 6 to InfiMaker.
