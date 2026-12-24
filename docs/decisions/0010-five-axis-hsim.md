@@ -1,6 +1,6 @@
 # 0010 Five-axis hsim: rotary axes, a stock model for any orientation, and the InfiMaker K1
 
-Status: proposed. Date: 2026-12-23. Author: Claude (for the founder).
+Status: proposed; milestone plan accepted by the founder 2026-12-23 (see Decision). Date: 2026-12-23. Author: Claude (for the founder).
 
 Builds on decisions 0007 (machine kinematics, accepted), 0008 (CollisionWorld port, accepted) and
 0009 (Haas web simulator, accepted), which parked rotary axes as card V5. Founder direction
@@ -541,8 +541,12 @@ would move `wrap` into `Joint` and add a tool axis to `LinearMove`, and it would
 
 ## Decision
 
-Left for the founder. To decide:
-1. accept the one-design milestone plan (M1 to M4);
+Decided by the founder:
+- 2026-12-23: the one-design milestone plan, M1 to M4, accepted, with the aim of finishing all
+  four before the K1 is delivered.
+
+Still to decide:
+1. (decided above)
 2. the stock model: tri-dexel (recommended) or sparse voxels;
 3. own trig code vs. approving the fdlibm notice for ported kernels;
 4. `hsim.machine/4` and `hsim.job/4` as new versions (recommended) vs. optional keys inside
