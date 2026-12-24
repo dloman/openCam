@@ -186,6 +186,16 @@ dependencies:
     shipped: false
     replacement: none-planned
 
+  - name: fdlibm-trig
+    kind: ported
+    version: "9f2beae91925ecc8f3fec9c5d9f5ae14f1401dda"
+    derived_from: "FreeBSD lib/msun/src/k_sin.c (__kernel_sin), k_cos.c (__kernel_cos), e_rem_pio2.c (__ieee754_rem_pio2 without the __kernel_rem_pio2 large-argument path), s_sin.c / s_cos.c / s_sincos.c (quadrant table), math_private.h (rnint) at commit 9f2beae91925ecc8f3fec9c5d9f5ae14f1401dda"
+    license: SunPro   # Sun fdlibm notice (Copyright 1993 Sun Microsystems), the only notice on those files; kept verbatim in engine/sim/machine/det_trig.cc
+    tier: A
+    owner: verification
+    shipped: false
+    replacement: none-planned
+
   # Emscripten runtime: code from the Emscripten toolchain that is compiled into the shipped
   # WebAssembly engine (hsim_engine.js / .wasm), unlike the compiler itself, which is a build tool
   # (MODULE.bazel). Version follows the emsdk module (emscripten-version.txt in the toolchain).

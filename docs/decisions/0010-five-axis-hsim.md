@@ -421,14 +421,15 @@ tilts, exact to the stated resolution).
 
 ### 7. Determinism
 
-Rotations use our own `sin`/`cos` (Cody-Waite argument reduction plus fixed polynomial
-coefficients, written in our tree), identical on every platform. It is used by the kinematics,
-the rotary sweep and the dexel cutter poses. Program angles are decimal degrees, so multiples of
-90 deg are made exact by reducing in degrees before converting. Porting musl's or FreeBSD msun's
-kernels would also work, but their fdlibm notice is a Sun permissive licence that is **not** on
-the registry's approved list. **This needs a founder decision before any such code enters**, so
-the proposal is to write our own. All builds keep floating-point contraction off. Dexel segment
-ends are integers.
+Rotations use a deterministic `sin`/`cos` in our tree (`engine/sim/machine/det_trig`), identical
+on every platform. It is a port of fdlibm's `__ieee754_rem_pio2` argument reduction (medium-size
+path; the domain ends below 2^20 quarter turns, so the Payne-Hanek large-argument path is not
+needed and not ported) and its `__kernel_sin` / `__kernel_cos` polynomials, from FreeBSD
+`lib/msun` (registry entry `fdlibm-trig`, Sun fdlibm notice, approved by the founder
+2026-12-23). Accuracy is fdlibm's (below one ulp); the arguments nearest a multiple of 90 deg
+snap to exact 0 / +-1. It is used by the kinematics, the rotary sweep and the dexel cutter poses.
+No platform libm call is in the result path, and all builds keep floating-point contraction off.
+Dexel segment ends are integers.
 
 ### 8. Reuse (licence findings, checked 2026-12-23)
 
@@ -446,7 +447,7 @@ ends are integers.
 | FCL | already the CollisionWorld backend | BSD-3-Clause (registry) | yes | unchanged; rotary sweep is sampled through the port |
 | Tri-dexel libraries | none open-source found (web search 2026-12-23; RhinoCAM's tri-dexel engine is commercial) | n/a | n/a | write our own |
 | MillSimSharp | voxel milling simulation, C# | MIT per NuGet listing (**unverified** from its LICENSE) | yes if MIT | not usable (C#), ideas only |
-| musl / FreeBSD msun trig | sin/cos kernels | MIT (musl) with Sun fdlibm notice on the kernels (**unclear**: not on the approved list) | **ask the founder** | not proposed; write our own (section 7) |
+| musl / FreeBSD msun trig | sin/cos kernels | Sun fdlibm notice on the kernels (FreeBSD `lib/msun/src` files, **verified** at commit 9f2beae; musl itself is MIT) | yes (`SunPro`, approved by the founder 2026-12-23) | ported from FreeBSD msun into `det_trig.cc` (section 7) |
 
 Autodesk's posts are "All rights reserved". Nothing in this RFC copies, quotes or derives from
 them, and nothing from them may enter the tree.

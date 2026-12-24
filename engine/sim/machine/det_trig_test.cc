@@ -4,6 +4,7 @@
 // bound, exact quarter turns, symmetry, domain, and hashes of many values whose expected values
 // are checked in both the native and the WebAssembly test targets (machine_test and
 // machine_wasm_test run this same file), so a platform difference fails a test.
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -54,8 +55,16 @@ struct Fnv {
   }
 };
 
-// Stated accuracy (det_trig.h).
-double bound(double x) { return 5e-16 + std::fabs(x) * 0x1p-51; }
+// One ulp of v: the gap from |v| to the next double away from zero.
+double ulpOf(double v) {
+  const double a = std::fabs(v);
+  return std::nextafter(a, std::numeric_limits<double>::infinity()) - a;
+}
+
+// Stated accuracy (det_trig.h), as tested against std: fdlibm's result is nearly rounded (below
+// one ulp), the platform's std::sin / std::cos too, and in practice the two differ by at most
+// one ulp of std's value. Inside the quarter-turn snap window the error is |x| * 2^-51 instead.
+double bound(double x, double ref) { return std::max(ulpOf(ref), std::fabs(x) * 0x1p-51); }
 
 }  // namespace
 
@@ -66,16 +75,21 @@ CAM_TEST(DetTrig, MatchesStdWithinTheStatedBound) {
     for (int i = 0; i < 50000; ++i) {
       const double x = g.uniform(range);
       const SinCos sc = detSinCos(x);
-      // std's own error is below one ulp (< 1.2e-16 here); the bound leaves room for it.
-      const double es = std::fabs(sc.sin - std::sin(x)), ec = std::fabs(sc.cos - std::cos(x));
-      CAM_EXPECT(es <= bound(x));
-      CAM_EXPECT(ec <= bound(x));
-      worst = std::max(worst, std::max(es, ec) - std::fabs(x) * 0x1p-51);
+      const double rs = std::sin(x), rc = std::cos(x);
+      const double es = std::fabs(sc.sin - rs), ec = std::fabs(sc.cos - rc);
+      CAM_EXPECT(es <= bound(x, rs));
+      CAM_EXPECT(ec <= bound(x, rc));
+      worst = std::max(worst, std::max(es, ec));
       CAM_EXPECT(sc.sin == detSin(x));
       CAM_EXPECT(sc.cos == detCos(x));
     }
   }
-  CAM_EXPECT(worst <= 5e-16);
+  CAM_EXPECT(worst <= 0x1p-53);   // one ulp of a value in [0.5, 1)
+  // The ends of the domain (every in-domain argument takes fdlibm's medium reduction path).
+  for (double x : {kDetTrigMaxArg, -kDetTrigMaxArg, std::nextafter(kDetTrigMaxArg, 0.0)}) {
+    CAM_EXPECT(std::fabs(detSin(x) - std::sin(x)) <= bound(x, std::sin(x)));
+    CAM_EXPECT(std::fabs(detCos(x) - std::cos(x)) <= bound(x, std::cos(x)));
+  }
 }
 
 CAM_TEST(DetTrig, SmallArgumentsAndIdentity) {
@@ -145,7 +159,8 @@ CAM_TEST(DetTrig, OutsideTheDomainIsNaN) {
 // Identical-output evidence: the same 300k values hash to the same constant in every build.
 // machine_test (native) and machine_wasm_test (Emscripten under Node.js) both run this case; if
 // a platform's arithmetic differed in one bit of one value, one of them would fail. The
-// constant was produced by this code; it is not from any other library.
+// constant was produced by this code (the fdlibm port, det_trig.cc) natively and checked to be
+// the same in the wasm build.
 CAM_TEST(DetTrig, HashOfManyValuesIsTheSameOnEveryPlatform) {
   Fnv h;
   Rng g{2026};
@@ -156,7 +171,7 @@ CAM_TEST(DetTrig, HashOfManyValuesIsTheSameOnEveryPlatform) {
       h.add(sc.cos);
     }
   }
-  CAM_EXPECT(h.h == 0x478b48ba2fe05790ull);
+  CAM_EXPECT(h.h == 0x1cfffb6af35a88c6ull);
 }
 
 // Rotary kinematic poses (rotationAbout + compose) hash the same on every platform too: the
@@ -181,5 +196,5 @@ CAM_TEST(DetTrig, KinematicPoseHashIsTheSameOnEveryPlatform) {
         h.add(v.z);
       }
   }
-  CAM_EXPECT(h.h == 0xf206c4b2ed07e190ull);
+  CAM_EXPECT(h.h == 0x37403a6a5479fa0cull);
 }

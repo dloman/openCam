@@ -104,6 +104,13 @@ Vendored source (third_party/)
 Ported code (translated into this tree)
 ---------------------------------------
 
+* fdlibm-trig
+    License: SunPro
+    Version: 9f2beae91925ecc8f3fec9c5d9f5ae14f1401dda
+    Derived from: FreeBSD lib/msun/src/k_sin.c (__kernel_sin), k_cos.c (__kernel_cos), e_rem_pio2.c (__ieee754_rem_pio2 without the __kernel_rem_pio2 large-argument path), s_sin.c / s_cos.c / s_sincos.c (quadrant table), math_private.h (rnint) at commit 9f2beae91925ecc8f3fec9c5d9f5ae14f1401dda
+    Status: not yet in a released build
+    License files: none in this repository yet
+
 * freecad-cam-heights
     License: LGPL-2.1-or-later
     Version: 9c2b215db1fd53729ce759051586c13718c8c50d
