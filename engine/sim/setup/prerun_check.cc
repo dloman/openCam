@@ -237,9 +237,12 @@ const char* blockDeleteRunName(BlockDeleteRun run) {
 }
 
 const std::vector<ImplementedDialect>& implementedDialects() {
-  // One row per dialect hsim implements (see prerun_check.h).
+  // One row per dialect hsim implements (see prerun_check.h). The cycle list is the
+  // interpreter's canned-cycle set (GcodeInterpreter isCycle).
   static const std::vector<ImplementedDialect> kDialects = {
-      {ControllerFamily::kHaas, "Haas classic (Fanuc-style) dialect"},
+      {ControllerFamily::kHaas,
+       "Haas classic (Fanuc-style) dialect",
+       {"G73", "G74", "G76", "G77", "G81", "G82", "G83", "G84", "G85", "G86", "G89"}},
   };
   return kDialects;
 }
@@ -257,6 +260,7 @@ const char* issueKindName(IssueKind kind) {
     case IssueKind::kPlaceholderData: return "placeholder_data";
     case IssueKind::kUnsupportedProfile: return "unsupported_profile";
     case IssueKind::kUnsupportedController: return "unsupported_controller";
+    case IssueKind::kCycleNotInDialect: return "cycle_not_in_dialect";
     case IssueKind::kUnknownTool: return "unknown_tool";
     case IssueKind::kToolNumberOutOfRange: return "tool_number_out_of_range";
     case IssueKind::kFluteLengthMissing: return "flute_length_missing";
@@ -315,6 +319,19 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
         std::string("machine controller \"") + controllerFamilyName(m.controller) +
             "\": hsim implements no G-code dialect for this controller, so it cannot tell what the control will do "
             "with the program (implemented: " + known + ")");
+  } else {
+    // capabilities.cycles is a post setting (which cycles the post writes); it never changes what
+    // hsim simulates, but it must be a subset of the cycles the control's dialect implements
+    // (RFC 0011 decision 3).
+    for (const std::string& c : m.capabilities.cycles)
+      if (std::find(dialect->cycles.begin(), dialect->cycles.end(), c) == dialect->cycles.end()) {
+        std::string list;
+        for (const std::string& k : dialect->cycles) list += (list.empty() ? "" : " ") + k;
+        add(Severity::kCannotVerify, IssueKind::kCycleNotInDialect,
+            "capabilities.cycles names \"" + c + "\", which the " + dialect->name +
+                " does not implement (it implements: " + list +
+                "); the post could write a cycle the control would refuse");
+      }
   }
   if (job.machineId != mf.id)
     add(Severity::kError, IssueKind::kMachineMismatch,

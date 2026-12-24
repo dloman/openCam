@@ -116,13 +116,17 @@ const char* blockDeleteRunName(BlockDeleteRun run);  // "on" | "off" | "both"
 
 // The G-code dialects hsim's interpreter (engine/sim/interp) and machine model implement, and
 // the machine file "controller" value that selects each. This table is the ONE place that says
-// which controllers hsim can check (inventory gap 2); no code compares the controller to a value
-// anywhere else. Until RFC 0011's controller profiles exist it holds one row, the Haas classic
-// dialect. A machine whose controller has no row is refused before the run
-// (unsupported_controller).
+// which controllers hsim can check (inventory gap 2) and which canned cycles each dialect knows
+// (gap 3, RFC 0011 decision 3); no code compares the controller to a value anywhere else. Until
+// RFC 0011's controller profiles exist it holds one row, the Haas classic dialect. A machine
+// whose controller has no row is refused before the run (unsupported_controller); a
+// capabilities.cycles entry its dialect does not list is refused (cycle_not_in_dialect).
 struct ImplementedDialect {
   ControllerFamily controller = ControllerFamily::kHaas;  // machine file "controller"
   std::string name;                   // for messages
+  // Canned-cycle G codes the dialect implements, as written in capabilities.cycles ("G81").
+  // Must match the interpreter's canned-cycle set (pinned by prerun_check_test).
+  std::vector<std::string> cycles;
 };
 
 const std::vector<ImplementedDialect>& implementedDialects();
@@ -141,6 +145,7 @@ enum class IssueKind {
   kPlaceholderData,           // the machine or job file has values that are not measured
   kUnsupportedProfile,        // a controller profile value the interpreter cannot honour
   kUnsupportedController,     // the machine file's controller has no dialect hsim implements
+  kCycleNotInDialect,         // capabilities.cycles names a cycle the controller's dialect lacks
   kUnknownTool,               // T called by the program, not in the job
   kToolNumberOutOfRange,      // job tool number above the machine's tool capacity
   kFluteLengthMissing,        // tool without a flute length (non-flute contact needs it)

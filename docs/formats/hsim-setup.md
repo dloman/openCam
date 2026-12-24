@@ -130,7 +130,7 @@ All keys are required except `description`, `tool_change_position` and `tool_cha
 | `controller` | `fanuc`, `haas`, `linuxcnc`, `grbl`, `siemens`, `heidenhain`. Selects the G-code dialect hsim simulates. hsim implements only the dialects listed in `implementedDialects()` (`engine/sim/setup/prerun_check.h`, the one place that lists them): today `haas` (the Haas classic, Fanuc-style dialect). Any other value reads and writes, but the pre-run check refuses the run (`unsupported_controller`, cannot verify) until RFC 0011's controller profiles add its dialect |
 | `max_spindle_rpm` | > 0, <= 100 000 |
 | `tool_capacity` | integer 1..999; pockets in the tool changer |
-| `capabilities` | as `MachineCapabilities`; `cycles` are G codes as strings; `max_arc_sweep_deg` 0..360, 0 = no limit |
+| `capabilities` | as `MachineCapabilities`; `max_arc_sweep_deg` 0..360, 0 = no limit. `cycles` are G codes as strings (`"G81"`): a **post** setting (which canned cycles the post may write). It never changes what hsim simulates (hsim runs whatever cycle the control's dialect implements, RFC 0011 decision 3), but it must be a subset of the dialect's cycles: a name the dialect does not list, compared exactly, is refused before the run (`cycle_not_in_dialect`, cannot verify). The Haas classic dialect implements G73 G74 G76 G77 G81 G82 G83 G84 G85 G86 G89 |
 | `links` | the RFC 0007 link tree, at least one link, definition order. See below |
 | `spindle` | `link` (non-empty), `gauge_point` (machine frame at home), `tool_direction` (unit) |
 | `workpiece_link` | link that carries fixtures, stock, and part |
@@ -422,6 +422,7 @@ there are none (a warning blocks "verified" too).
 | `placeholder_data` | cannot verify | one per placeholder in the machine file and in the job file |
 | `unsupported_profile` | cannot verify | reserved: no profile value is refused before the run today (an inch control is modelled; a comp style the interpreter does not model is refused at the G41/G42 line) |
 | `unsupported_controller` | cannot verify | the machine file's `controller` has no dialect hsim implements (`implementedDialects()`; today only `haas`). The message names the controller and the implemented dialects (setup issue, line 0) |
+| `cycle_not_in_dialect` | cannot verify | one per `capabilities.cycles` entry the controller's dialect does not implement (exact name; setup issue, line 0). Not checked when the controller itself is `unsupported_controller` |
 | `tool_number_out_of_range` | error | a job tool number above the machine's `tool_capacity` |
 | `flute_length_missing` | error | a tool with no flute length (setups built in code) |
 | `tool_geometry_missing` | error | a tool without shank, overall length, stick-out, gauge length, or holder profile |

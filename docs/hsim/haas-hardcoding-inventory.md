@@ -265,7 +265,7 @@ it carries a copy of the dialect.
 | cc:351, 377-379 | `comp_style` {fanuc, yasnac}; `coordinate_system` {fanuc, haas, yasnac} | a | profile-declared enums |
 | cc:347-402 | the fixed key list of `controller_profile` | a | keys declared by the profile |
 | cc:789; h:186-201 | only `"umbrella"` | a (machine) | machine file changer types |
-| cc:717-725 | `capabilities.cycles` read but not used by hsim (the interpreter accepts cycles not listed) | a (**inconsistency**) | RFC 0011 open question 3 |
+| cc:717-725 | `capabilities.cycles` read but not used by hsim (the interpreter accepts cycles not listed). **Fixed** per RFC 0011 decision 3: a post setting that never changes the simulation, checked as a subset of the dialect's cycles (`implementedDialects()`), `cycle_not_in_dialect` | a (**inconsistency**) | RFC 0011 decision 3 |
 | hsim_setup.h:267-274 | reference tool scheme: "H = T, Setting 15", Haimer | a/d | shop rule / profile alarm |
 | hsim_setup.h:339 | G52 at start "Setting 33 HAAS" | d | — |
 | prerun_check.cc:31-110 | a third tokenizer (comments, `/`, DPRNT, letters) | a | dialect lexer |
@@ -349,7 +349,9 @@ Inconsistencies and gaps found while making this list. None of them changes a ve
 2. ~~`controller` is read and never checked (C; RFC 0010 Problem 5).~~ Fixed: pre-run issue
    `unsupported_controller` for a controller without a row in `implementedDialects()`
    (`engine/sim/setup/prerun_check.h`, today only `haas`); the K1 placeholder is refused with it.
-3. `capabilities.cycles` is read and never used by hsim (C).
+3. ~~`capabilities.cycles` is read and never used by hsim (C).~~ Fixed per RFC 0011 decision 3:
+   still never used by the simulation, but refused (`cycle_not_in_dialect`) when it names a cycle
+   the dialect's row in `implementedDialects()` does not list.
 4. `profile.optionalStop` is not passed to the cycle-time model (B3).
 5. `boltLineFirstHole` has no machine-file key, so G72 is always refused in the pipeline (A5).
 6. ~~The writer writes `"umbrella"` as a literal (C).~~ Fixed: the writer writes the type from

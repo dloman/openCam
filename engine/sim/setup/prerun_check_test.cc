@@ -404,7 +404,10 @@ CAM_TEST(PrerunCheck, ControllerWithoutImplementedDialect) {
   CAM_EXPECT(findImplementedDialect(ControllerFamily::kHaas) == &implementedDialects()[0]);
   Setup haas = viseBasicSetup();
   CAM_ASSERT(haas.machine.machine.controller == ControllerFamily::kHaas);
-  for (const Issue& i : check(haas, kClean)) CAM_EXPECT(i.kind != IssueKind::kUnsupportedController);
+  for (const Issue& i : check(haas, kClean)) {
+    CAM_EXPECT(i.kind != IssueKind::kUnsupportedController);
+    CAM_EXPECT(i.kind != IssueKind::kCycleNotInDialect);
+  }
   for (ControllerFamily c : {ControllerFamily::kFanuc, ControllerFamily::kLinuxCnc, ControllerFamily::kGrbl,
                              ControllerFamily::kSiemens, ControllerFamily::kHeidenhain}) {
     CAM_EXPECT(findImplementedDialect(c) == nullptr);
@@ -429,9 +432,45 @@ CAM_TEST(PrerunCheck, InfimakerK1RefusedForItsController) {
   s.machine = k1.value();
   const auto issues = check(s, kClean);
   EXPECT_ISSUE(issues, IssueKind::kUnsupportedController, Severity::kCannotVerify, 0);
-  for (const Issue& i : issues)
+  for (const Issue& i : issues) {
     if (i.kind == IssueKind::kUnsupportedController)
       CAM_EXPECT(i.message.rfind("machine controller \"fanuc\": hsim implements no G-code dialect", 0) == 0);
+    CAM_EXPECT(i.kind != IssueKind::kCycleNotInDialect);  // not checked without a dialect
+  }
+}
+
+// Gap 3 (RFC 0011 decision 3): capabilities.cycles is a post setting and must be a subset of the
+// dialect's cycles; one "cannot verify" setup issue per cycle the dialect lacks.
+CAM_TEST(PrerunCheck, CapabilityCyclesSubsetOfDialect) {
+  Setup s = viseBasicSetup();
+  s.machine.machine.capabilities.cycles = implementedDialects()[0].cycles;  // every cycle: fine
+  for (const Issue& i : check(s, kClean)) CAM_EXPECT(i.kind != IssueKind::kCycleNotInDialect);
+  s.machine.machine.capabilities.cycles = {"G81", "G87", "G83"};
+  const auto issues = check(s, kClean);
+  EXPECT_ISSUE(issues, IssueKind::kCycleNotInDialect, Severity::kCannotVerify, 0);
+  for (const Issue& i : issues)
+    if (i.kind == IssueKind::kCycleNotInDialect)
+      CAM_EXPECT(i.message.find("capabilities.cycles names \"G87\"") != std::string::npos);
+  s.machine.machine.capabilities.cycles = {"g81", "G88"};  // exact names only: both refused
+  int n = 0;
+  for (const Issue& i : check(s, kClean)) n += i.kind == IssueKind::kCycleNotInDialect;
+  CAM_EXPECT(n == 2);
+  s.machine.machine.capabilities.cycles = {};
+  for (const Issue& i : check(s, kClean)) CAM_EXPECT(i.kind != IssueKind::kCycleNotInDialect);
+}
+
+// The dialect's cycle list is the interpreter's canned-cycle set: each listed cycle is accepted
+// as a G code (it may still fail for its words), and cycles not listed are "unsupported G code".
+CAM_TEST(PrerunCheck, DialectCyclesMatchTheInterpreter) {
+  auto accepted = [](const std::string& code) {
+    const std::string prog = "G21 G90 G54 G17\nG00 X0 Y0 Z10.\nG98 " + code + " X1. Y1. Z-1. R2. Q1. P0.1 F100.\nG80\nM30\n";
+    auto r = sim::interpret(prog, sim::InterpOptions{});
+    return r.ok() || r.error().message.find("unsupported G code " + code) == std::string::npos;
+  };
+  for (const std::string& c : implementedDialects()[0].cycles)
+    if (!accepted(c)) testing::reportFailure(__FILE__, __LINE__, "dialect lists " + c + " but the interpreter refuses it");
+  for (const char* c : {"G87", "G88", "G75", "G78", "G79", "G80.5"})
+    if (accepted(c)) testing::reportFailure(__FILE__, __LINE__, std::string("interpreter accepts ") + c + ", not listed");
 }
 
 CAM_TEST(PrerunCheck, MachineProblems) {
