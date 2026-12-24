@@ -82,6 +82,10 @@ bazel test --config=wasm //engine/adapters/fcl:fcl_collision_world_wasm_test //e
 python3 tools/checks/check_boundaries.py && python3 tools/checks/check_registry.py && python3 tools/checks/check_license_headers.py
 ```
 
+What the stock model can and cannot see between its sample points (thin walls, contacts shallower
+than a cell diagonal, the arc-chord fix), with numbers and the known-limit tests:
+[stock-resolution.md](stock-resolution.md).
+
 How hsim does on real-size programs (10k-300k lines: times, memory, known limits) and the size
 regression `//tests/hsim:large_program_test`: [performance.md](performance.md).
 
