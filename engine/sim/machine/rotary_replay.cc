@@ -30,7 +30,6 @@
 namespace cam::sim::machine {
 namespace {
 
-constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 constexpr double kRadToDeg = 57.29577951308232;
 constexpr int kTravelChords = 32;          // chords of a leg for the tip travel estimate
 constexpr long long kMaxCutSamples = 20000;   // zero-length cuts per rotating leg (fidelity only)
@@ -139,6 +138,54 @@ bool turnsRotary(const KinematicModel& kin, const JointLeg& leg) {
     if (!(leg.from.at(a) == leg.to.at(a))) return true;
   }
   return false;
+}
+
+// The dexel stock mesh is one closed box per merged run with its own 8 vertices; boxes touch but
+// never overlap. The collision world welds exactly equal vertices, which joins touching boxes into
+// a mesh whose shared edges are used twice. Each box (a connected component of the index graph) is
+// grown by kBoxSeparation on every side, so no two boxes share a vertex: material only grows
+// (conservative for contacts; far below the erosion), and distinct dexel coordinates differ by at
+// least 1 um, so no gap closes.
+constexpr double kBoxSeparation = 1e-4;  // mm
+void separateBoxes(Mesh& m) {
+  std::vector<std::uint32_t> parent(m.vertices.size());
+  for (std::size_t i = 0; i < parent.size(); ++i) parent[i] = static_cast<std::uint32_t>(i);
+  auto root = [&parent](std::uint32_t x) {
+    while (parent[x] != x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  };
+  for (std::size_t k = 0; k + 2 < m.indices.size(); k += 3)
+    for (int e = 1; e < 3; ++e) {
+      const std::uint32_t a = root(m.indices[k]);
+      const std::uint32_t b = root(m.indices[k + e]);
+      if (a != b) parent[std::max(a, b)] = std::min(a, b);
+    }
+  std::vector<Box3> box(m.vertices.size());
+  std::vector<bool> seen(m.vertices.size(), false);
+  for (std::size_t i = 0; i < m.vertices.size(); ++i) {
+    const std::uint32_t r = root(static_cast<std::uint32_t>(i));
+    const Vec3& p = m.vertices[i];
+    if (!seen[r]) {
+      box[r] = Box3{p, p};
+      seen[r] = true;
+      continue;
+    }
+    box[r].min = {std::min(box[r].min.x, p.x), std::min(box[r].min.y, p.y), std::min(box[r].min.z, p.z)};
+    box[r].max = {std::max(box[r].max.x, p.x), std::max(box[r].max.y, p.y), std::max(box[r].max.z, p.z)};
+  }
+  auto grow = [](double v, double lo, double hi) {
+    if (v <= lo) return v - kBoxSeparation;
+    if (v >= hi) return v + kBoxSeparation;
+    return v;
+  };
+  for (std::size_t i = 0; i < m.vertices.size(); ++i) {
+    const Box3& b = box[root(static_cast<std::uint32_t>(i))];
+    Vec3& p = m.vertices[i];
+    p = {grow(p.x, b.min.x, b.max.x), grow(p.y, b.min.y, b.max.y), grow(p.z, b.min.z, b.max.z)};
+  }
 }
 
 Mesh boxMesh(const Box3& b) {
@@ -369,6 +416,7 @@ Status RotaryReplay::refresh(const std::string& reason, long long throughMotion)
     return Status::Ok();
   }
   stockGone_ = false;
+  separateBoxes(mesh);
   const Box3 box = bounds(mesh);
   CollisionGeometry g;
   g.mesh = std::move(mesh);

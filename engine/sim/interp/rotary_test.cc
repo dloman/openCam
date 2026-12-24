@@ -311,3 +311,28 @@ CAM_TEST(Rotary, SameProgramSameBits) {
     CAM_EXPECT(sameBits(a.value().motions[i].rotaryTo, b.value().motions[i].rotaryTo));
   }
 }
+
+// ---------------------------------------------------------------- start position (V13)
+CAM_TEST(Rotary, RotaryStartResolvesTheFirstContinuousWord) {
+  // C starts at 350 deg: the first absolute C10. turns +20 deg the short way (unwound 370).
+  InterpOptions opt = bc();
+  opt.rotaryStart = {{"B", rad(0.0)}, {"C", rad(350.0)}};
+  auto r = interpret("G0 C10.\nM30\n", opt);
+  CAM_ASSERT(r.ok());
+  const Motion& m = r.value().motions.at(0);
+  CAM_EXPECT_NEAR(m.rotaryFrom.at("B"), 0.0, kTol);
+  CAM_EXPECT_NEAR(m.rotaryFrom.at("C"), rad(350.0), 1e-9);
+  CAM_EXPECT_NEAR(m.rotaryTo.at("C"), rad(370.0), 1e-9);
+}
+
+CAM_TEST(Rotary, RotaryStartRefusesUnknownAxesAndNonFiniteValues) {
+  InterpOptions opt = bc();
+  for (const auto& start : {std::map<std::string, double>{{"A", 0.0}}, std::map<std::string, double>{{"C", NAN}}}) {
+    opt.rotaryStart = start;
+    InterpFailure f;
+    auto r = interpret("G0 C10.\n", opt, &f);
+    CAM_ASSERT(!r.ok());
+    CAM_EXPECT(f.kind == RefusalKind::kNeedsMachineSetting);
+    CAM_EXPECT(contains(f.message, "InterpOptions::rotaryStart"));
+  }
+}

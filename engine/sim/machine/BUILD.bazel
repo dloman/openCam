@@ -83,6 +83,7 @@ cc_library(
         "machine_boring_test.cc",
         "machine_fast_path_test.cc",
         "machine_review_test.cc",
+        "machine_rotary_replay_test.cc",
         "machine_rotary_test.cc",
         "machine_sim_fcl_test.cc",
         "machine_tool_changer_test.cc",

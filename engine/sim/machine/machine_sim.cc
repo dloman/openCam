@@ -2320,6 +2320,18 @@ class Simulator {
       rot_[a] = it != opt_.initialRotary.end() && std::isfinite(it->second) ? it->second : kNaN;
       lastRotaryLimit_[a] = kNaN;
     }
+    // The interpreter resolves the first words of continuous axes from its own start: it must be
+    // the machine's (both from the same machine state), or be absent (that axis starts unknown there).
+    for (const auto& a : addresses) {
+      auto it = io.rotaryStart.find(a);
+      if (it == io.rotaryStart.end()) continue;
+      if (!known(rot_.at(a)) || !(std::fabs(it->second - rot_.at(a)) <= 1e-9)) {
+        setupIssue("the interpreter's start position of rotary axis " + a +
+                   " differs from the machine simulator's initial rotary position: both must describe the same "
+                   "machine state");
+        return false;
+      }
+    }
     std::string start;
     for (const auto& [a, v] : rot_)
       if (known(v)) start += " " + a + fmt(radToDeg(v));
