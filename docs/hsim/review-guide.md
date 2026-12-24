@@ -14,6 +14,10 @@ then [docs/formats/hsim-setup.md](../formats/hsim-setup.md) and the header of
 `engine/sim/machine/machine_sim.h`.
 Rotary axes and 5-axis machines (the InfiMaker K1) are not simulated yet; the plan is
 [docs/decisions/0010-five-axis-hsim.md](../decisions/0010-five-axis-hsim.md) (proposed).
+The interpreter's G/M-code vocabulary is a hardcoded Haas dialect today. The list of every
+such assumption is [haas-hardcoding-inventory.md](haas-hardcoding-inventory.md), and the plan to
+move it into data files is [docs/decisions/0011-controller-profiles.md](../decisions/0011-controller-profiles.md)
+(proposed).
 
 ## Tier 1: line by line (safety-critical)
 
