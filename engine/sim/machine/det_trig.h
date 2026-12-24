@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 //
-// Card V10 (RFC 0010 section 7): deterministic sine and cosine, written in our tree.
+// Card V10 (RFC 0010 section 7): deterministic sine and cosine.
 //
 // Why: std::sin / std::cos come from the platform's libm (Apple, glibc, MSVC) natively and from
 // musl in the WebAssembly build, and those may differ in the last bit. On a rotary machine that
 // would break qualification gate G5 (native and every browser give byte-identical results).
-// These functions use only IEEE-754 basic operations (+, -, *, floor) in a fixed order, with
-// floating-point contraction off in this translation unit, so they return the same bits on every
+// These functions use only IEEE-754 basic operations (+, -, *) in a fixed order, with
+// floating-point contraction off in their translation unit, so they return the same bits on every
 // conforming platform.
 //
-// Method: Cody-Waite argument reduction by pi/2 (pi/2 split into three parts, the first two with
-// 33 significant bits so k * part is exact for |k| < 2^20), then fixed Taylor polynomials on
-// |r| <= pi/4 (sin through r^17, cos through r^18; truncation below 1e-19). The coefficients are
-// 1/n!, evaluated by the compiler as correctly rounded IEEE divisions of exact integers.
-// No code or coefficient table from fdlibm, musl or any other library.
+// Method: fdlibm's (det_trig.cc is ported from FreeBSD lib/msun, Sun fdlibm notice; registry
+// entry fdlibm-trig): __ieee754_rem_pio2's reduction by pi/2 (up to three 33-bit parts of pi/2,
+// result as a head and a tail), then __kernel_sin / __kernel_cos (minimax polynomials of degree
+// 13 and 14 on |r| <= pi/4, error below 2^-58). No platform libm call is in the result path.
 //
 // Contract
 //   - Domain |x| <= kDetTrigMaxArg (about 1.6e6 rad, 2^20 quarter turns). Outside it, or for a
 //     non-finite x, every function returns NaN (callers check; KinematicModel refuses such
 //     joint values).
-//   - Accuracy: |detSin(x) - sin(x)| and |detCos(x) - cos(x)| <= 5e-16 + |x| * 2^-51 (absolute,
-//     against the exact sine of the double x). The second term only matters away from zero and
-//     is the snap below: it is the size of the rounding of x itself. Pinned by det_trig_test
-//     against std::sin / std::cos and against exact values.
+//   - Accuracy: fdlibm's documented bound: the result is "nearly rounded", an error below one
+//     ulp of the result (so below 1.2e-16 absolute), against the exact sine / cosine of the
+//     double x. Within the quarter-turn snap window below the error is instead at most
+//     |x| * 2^-51 (absolute). Pinned by det_trig_test: at most one ulp from std::sin /
+//     std::cos (outside the snap window) on 300k random arguments, and against exact values.
 //   - Snap to quarter turns: when x is within |x| * 2^-51 (about two ulps of x) of a multiple
 //     of pi/2, the reduced argument is taken as exactly 0, so the double nearest to 90, 180,
 //     270 deg ... (as degrees * pi / 180 gives it) has sine and cosine exactly 0 or +-1. Poses
