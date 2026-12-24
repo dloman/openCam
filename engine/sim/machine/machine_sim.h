@@ -210,7 +210,8 @@
 //   - Needs a head that does not move in X/Y and X/Y axes that move horizontally (checked; else
 //     every M06 is "cannot verify"). No tool_changer: not checked (stated in assumptions).
 //
-// Stock contacts. The stock is V2's height map (HeightMapStock), cut motion by motion by this
+// Stock contacts (3-axis machines; rotary machines: "Rotary axes" below). The stock is V2's
+// height map (HeightMapStock), cut motion by motion by this
 // simulation, exported as a closed mesh (heightmap_mesh.h) into the CollisionWorld at each tool
 // change and whenever stockRefreshVolume mm^3 were removed since the last export. Between
 // exports the mesh holds at least as much material as the current stock (removal only takes
@@ -270,12 +271,31 @@
 //     program; SimOptions::sweptPathSink streams swept paths for very long programs.
 //   - SimOptions::progress reports motions handled; it never affects the result.
 //
-// Rotary axes (RFC 0010, card V11). This replay still refuses machines whose moving joints are
-// not exactly linear X, Y and Z: the interpreter has no rotary words yet (V5) and the stock does
-// not follow a rotating part (V12/V13). The machine model for rotary joints, with the rotary
-// sweep and its proven sampling bound, rotary travel and the control's rotary behaviour
-// (SimOptions::rotaryAxes, rapidPath: fail-closed defaults), is rotary_motion.h; V13 joins it to
-// this replay.
+// Rotary axes (RFC 0010 M1, cards V11 and V13). Machines whose moving joints are linear X, Y, Z
+// plus rotary joints (A/B/C) are replayed in joint mode: X/Y/Z words are machine-axis positions
+// relative to the work offset, A/B/C words joint values; no dynamic work offset, no TCPC.
+//   - Every machine or control behaviour comes from the options, never from the code: wrap and
+//     interpolation per axis and the rapid path (SimOptions::rotaryAxes / rapidPath, which must
+//     equal the interpreter's InterpOptions), the rotary pose at which the work offsets were
+//     measured (workOffsetPose; a missing address makes every run "cannot verify", naming
+//     work_offset_pose) and the joints at program start (initialRotary; must equal the
+//     interpreter's InterpOptions::rotaryStart where that is given).
+//   - Each motion uses the interpreter's Motion::rotaryFrom/rotaryTo, checked against the joints
+//     this replay followed. A rotary position not known at the start of a motion (NaN, no initial
+//     value) is "cannot verify": where the table and everything on it stand is not known.
+//   - Every motion is checked with the posed bodies, tilted or not (rotary_replay.h): rotating
+//     motions through the proven sampled sweep (rotary_motion.h sweepJointPath, RFC 0010 2.2),
+//     non-rotating motions as straight sweeps at the current pose. Nothing assumes an untilted
+//     table.
+//   - The stock is a DexelStock in the part frame (engine/stock/dexel), cut by the posed tool;
+//     under rotation it is cut at sampled poses and only ever under-removed (the conservativeness
+//     rule in rotary_replay.h). Its own checks add kDexelRapidIntoStock, kDexelHolderContact and
+//     kDexelShankContact; MachineSimResult::stockHash is its content hash at the end of the run.
+//     3-axis machines keep the height map described above, unchanged.
+//   - SweptPath::rotary holds the joint values at each entry of SweptPath::joints.
+//   - Not modelled yet on rotary machines (each is "cannot verify" or stated as an assumption):
+//     the tool changer check, boring bars, feed-rate limits on rotating moves, and accepting a
+//     move from an unknown X/Y/Z position other than by vertical separation.
 //
 // Determinism: issues are sorted by motion index (execution order), then line, kind, and body
 // names. No unordered containers, no clocks, single-threaded. The CollisionWorld factory is

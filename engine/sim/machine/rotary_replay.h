@@ -90,6 +90,11 @@
 //     are eroded by resolution * sqrt(2) / 2 + stockContactTolerance across AND along the tool
 //     axis (with the part tilted, a horizontal offset in the part frame has a component along
 //     the tool axis). A contact shallower than that is left to the dexel's own check.
+//   - Each exported box (one merged run of equal rays, closed, its own 8 vertices) is grown by
+//     1e-4 mm on every side before it goes into a collision world: touching boxes would share
+//     vertices, which the collision world welds into an invalid mesh. Growing only adds
+//     material (the rule above holds); dexel coordinates differ by at least 1 um, so no gap
+//     between boxes closes.
 //   - If the dexel stock fails (a cut, an export or a geometry update), stock tracking stops;
 //     every later stock finding is kCannotVerify. The last mesh stays in the worlds (it holds
 //     more material than the stock, so nothing is missed).
