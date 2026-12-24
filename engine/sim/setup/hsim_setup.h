@@ -358,5 +358,6 @@ const BoringBarSpec* findBoringBar(const JobFile& job, int number);
 const char* fixtureKindName(FixtureKind kind);
 const char* kinematicTypeName(KinematicType type);
 const char* jointTypeName(JointType type);
+const char* toolChangerTypeName(ToolChangerType type);   // "umbrella"
 
 }  // namespace cam::sim::setup

@@ -278,7 +278,7 @@ it carries a copy of the dialect.
 | prerun_check.cc:536-570 | `buildSimulationInputs` maps each profile key to an `InterpOptions` field by hand (Settings 27, 33 in comments); comp style must be fanuc; `boltLineFirstHole` never set | a | `compile(profile, settings)` |
 | prerun_check.h:46, 56-62, 87-93, 176-185 | header lists the same codes | d | — |
 | hsim_setup_writer.cc:114-120 | writes `coordinate_system: "haas"` | a | profile value |
-| hsim_setup_writer.cc:205 | writes `"type": "umbrella"` as a literal, not from `tc->type` | a (small bug) | from the type |
+| hsim_setup_writer.cc:205 | ~~writes `"type": "umbrella"` as a literal, not from `tc->type`~~ **fixed**: written from `tc->type` through the reader's name table (`toolChangerTypeName`) | a (small bug) | from the type |
 | hsim_setup_writer.cc:216-243 | the fixed key list, Haas-centric names (g154, g76_g77) | a | profile-declared |
 
 ## D. Verify (`engine/sim/verify`)
@@ -350,6 +350,7 @@ Inconsistencies and gaps found while making this list. None of them changes a ve
 3. `capabilities.cycles` is read and never used by hsim (C).
 4. `profile.optionalStop` is not passed to the cycle-time model (B3).
 5. `boltLineFirstHole` has no machine-file key, so G72 is always refused in the pipeline (A5).
-6. The writer writes `"umbrella"` as a literal (C).
+6. ~~The writer writes `"umbrella"` as a literal (C).~~ Fixed: the writer writes the type from
+   `ToolChangerSpec::type` with the reader's own name table; round-trip test `HsimSetup.ToolChangerKey`.
 7. Three tokenizers (interpreter, V4 line words, pre-run scan) each carry the lexical rules
    (A2, B1, C).

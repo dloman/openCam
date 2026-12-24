@@ -305,6 +305,8 @@ constexpr const char* kControllers[] = {"fanuc", "haas", "linuxcnc", "grbl", "si
 constexpr const char* kJointTypes[] = {"fixed", "linear", "rotary"};
 constexpr const char* kKinematicTypes[] = {"unspecified", "three_axis", "four_axis_table",
                                            "table_table", "head_head", "head_table"};
+// File names of ToolChangerType, in enum order (reader and writer share this table).
+constexpr const char* kToolChangerTypes[] = {"umbrella"};
 
 Link readLink(Reader& r, const Node& obj, const std::string& path) {
   Link l;
@@ -651,6 +653,7 @@ const char* fixtureKindName(FixtureKind kind) {
 
 const char* kinematicTypeName(KinematicType type) { return kKinematicTypes[static_cast<int>(type)]; }
 const char* jointTypeName(JointType type) { return kJointTypes[static_cast<int>(type)]; }
+const char* toolChangerTypeName(ToolChangerType type) { return kToolChangerTypes[static_cast<int>(type)]; }
 
 // --- shapes -----------------------------------------------------------------------------------
 
@@ -786,9 +789,8 @@ Result<MachineFile> parseMachineFile(std::string_view json) {
   // = no tool changer modelled. Every key inside is required.
   if (const Node* tc = r.object(root, "", "tool_changer", false)) {
     const std::string tp = "tool_changer";
-    static const char* const kTypes[] = {"umbrella"};
     ToolChangerSpec spec;
-    spec.type = static_cast<ToolChangerType>(r.choice(*tc, tp, "type", kTypes));
+    spec.type = static_cast<ToolChangerType>(r.choice(*tc, tp, "type", kToolChangerTypes));
     spec.pockets = r.integer(*tc, tp, "pockets", 1, kMaxToolNumber);
     if (r.ok() && spec.pockets != m.toolCapacity)
       r.fail(ErrorCode::kInvalidArgument, at(tp, "pockets"),

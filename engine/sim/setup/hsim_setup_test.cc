@@ -1226,6 +1226,15 @@ CAM_TEST(HsimSetup, ToolChangerKey) {
   CAM_EXPECT(tc.centerIn.x == -230 && tc.centerIn.y == 0 && tc.centerParked.x == -500 && tc.centerParked.y == 0);
   CAM_EXPECT(tc.diameter == 400 && tc.undersideZ == -60);
   machineRoundTrip(m);
+  // The writer writes the type from ToolChangerSpec::type through the reader's own name table
+  // (not a literal), and reading it back gives the same type.
+  CAM_EXPECT(std::string(toolChangerTypeName(ToolChangerType::kUmbrella)) == "umbrella");
+  const std::string written = writeMachineFile(set.value());
+  CAM_EXPECT(written.find(std::string("\"tool_changer\": {\"type\": \"") +
+                          toolChangerTypeName(tc.type) + "\"") != std::string::npos);
+  auto reread = parseMachineFile(written);
+  CAM_ASSERT(reread.ok() && reread.value().toolChanger.has_value());
+  CAM_EXPECT(reread.value().toolChanger->type == tc.type);
   // Absent: no tool changer, and the writer leaves the key out.
   auto absent = parseMachineFile(with(""));
   CAM_ASSERT(absent.ok());

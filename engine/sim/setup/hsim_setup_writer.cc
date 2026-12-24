@@ -202,7 +202,8 @@ std::string writeMachineFile(const MachineFile& f) {
   if (m.toolChangePosition) o += "  \"tool_change_position\": " + vec(*m.toolChangePosition) + ",\n";
   if (const auto& tc = f.toolChanger) {
     auto xy = [](Vec2 v) { return "[" + number(v.x) + ", " + number(v.y) + "]"; };
-    o += "  \"tool_changer\": {\"type\": \"umbrella\", \"pockets\": " + std::to_string(tc->pockets) +
+    o += "  \"tool_changer\": {\"type\": " + quoted(toolChangerTypeName(tc->type)) +
+         ", \"pockets\": " + std::to_string(tc->pockets) +
          ", \"center_in\": " + xy(tc->centerIn) + ", \"center_parked\": " + xy(tc->centerParked) +
          ", \"diameter\": " + number(tc->diameter) + ", \"underside_z\": " + number(tc->undersideZ) + "},\n";
   }
