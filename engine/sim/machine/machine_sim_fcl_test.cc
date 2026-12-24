@@ -234,3 +234,34 @@ CAM_TEST(MachineSimFcl, ArcChordsLeaveTheMaterialInsideTheRealArc) {
     if (is.severity != Severity::kWarning) CAM_EXPECT(is.line == 14);
   if (findIssue(r, IssueKind::kHeightMapRapidIntoStock, 14) == nullptr) std::printf("%s", describe(r).c_str());
 }
+
+CAM_TEST(MachineSimFcl, KnownLimitShankRubBelowTheStockResolution) {
+  // Documents a limit (docs/hsim/stock-resolution.md), not wanted behaviour. T5 (flutes r 5)
+  // with 2 mm flutes and a wider shank runs along a slot at Y4.88, Z-4, so the shank (z -2 up)
+  // rubs the slot's +Y wall (y = 9.88) over 2 mm of height, by (shank r - 5) mm. Cell centres
+  // (0.25 mm cells from the stock corner) at y = 9.875 (cut) and 10.125 (kept, its square
+  // starting at y = 10): V4's eroded shank (radius - 0.1868) reaches that square only when the
+  // rub exceeds 10 - 9.88 + 0.1868 = 0.3068 mm. A 0.25 mm rub is a real contact that is not
+  // reported; 0.35 mm is. (No V2 check covers the shank.) The worst case of this kind is
+  // h / 2 + h sqrt(2) / 2 + stockContactTolerance = 0.31 mm at h = 0.25.
+  auto rub = [](double shankR) {
+    auto s = viseSetup();
+    auto& a = findTool(s, 5)->assembly;
+    a.cutter.fluteLength = 2.0;
+    a.cutter.shankDiameter = 2.0 * shankR;
+    // T1 (r 5) cuts the slot first, so the shank meets no stock face ahead of it, only the wall.
+    return run({"T1 M06", "G00 G90 G54 X-10. Y4.88 S8000 M03", "G43 H01 Z25. M08", "G00 Z-4.", "G01 X110. F500.",
+                "G00 Z25.", "T5 M06", "G00 G90 G54 X-10. Y4.88 S8000 M03", "G43 H05 Z25. M08", "G00 Z-4.",
+                "G01 X110. F500.", "G00 Z25.", "M30"},
+               s);
+  };
+  auto shank = [](const MachineSimResult& r) {
+    for (const auto& is : r.issues)
+      if (is.kind == IssueKind::kShankContact) return true;
+    return false;
+  };
+  const auto r25 = rub(5.25), r35 = rub(5.35);
+  CAM_EXPECT(!shank(r25));   // KNOWN LIMIT: a real 0.25 mm rub, not seen at a 0.25 mm cell
+  CAM_EXPECT(shank(r35));
+  if (shank(r25) || !shank(r35)) std::printf("%s\n%s", describe(r25).c_str(), describe(r35).c_str());
+}
