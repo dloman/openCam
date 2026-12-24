@@ -209,3 +209,28 @@ CAM_TEST(MachineSimFcl, PositioningFeedArcIntoStockAndCycleFeedsAreCuts) {
   CAM_EXPECT(!hasError(cycle));
   if (hasError(cycle)) std::printf("%s", describe(cycle).c_str());
 }
+
+CAM_TEST(MachineSimFcl, ArcChordsLeaveTheMaterialInsideTheRealArc) {
+  // V20 prerequisite: arcs are cut into the height map as chords, and the tool on a chord reaches
+  // further toward the arc's centre than the real tool (up to the chord deviation). The chords
+  // are now cut with the tool reduced by a proven bound on their distance from the arc, so the
+  // island left inside the arc keeps its real radius. With a coarse chord deviation (0.2 mm, so
+  // the effect is visible at a 0.25 mm cell): T1 (r 5) runs a full circle of radius 10 and one
+  // of radius 12 around (50, 30) at Z-2, leaving an island of radius 5 up to Z0. A rapid at Z-1
+  // whose cutter edge comes 4.85 mm from the centre (0.15 mm into the island) at the middle of
+  // the first chord is a rapid into stock. Before the fix the first chord had cut the island
+  // back to 4.81 mm there and the rapid was verified. (V4's own sweep does not see a 0.15 mm
+  // contact: it is below the stock resolution, docs/hsim/stock-resolution.md; V2's check on the
+  // height map does.)
+  SimOptions o;
+  o.maxChordDeviation = 0.2;
+  const auto r = run({"T1 M06", "G00 G90 G54 X60. Y30. S8000 M03", "G43 H01 Z25. M08", "G01 Z-2. F300.",
+                      "G02 X60. Y30. I-10. J0. F800.", "G01 X62.", "G02 X62. Y30. I-12. J0.", "G00 Z5.",
+                      "G00 X59.0755 Y25.136", "G01 Z-1. F300.", "G00 X60.246 Y31.0207", "G00 Z25.", "M30"},
+                     viseSetup(), o);
+  CAM_EXPECT(findIssue(r, IssueKind::kHeightMapRapidIntoStock, 14) != nullptr);
+  CAM_EXPECT(r.status == RunStatus::kIssuesFound);
+  for (const auto& is : r.issues)
+    if (is.severity != Severity::kWarning) CAM_EXPECT(is.line == 14);
+  if (findIssue(r, IssueKind::kHeightMapRapidIntoStock, 14) == nullptr) std::printf("%s", describe(r).c_str());
+}
