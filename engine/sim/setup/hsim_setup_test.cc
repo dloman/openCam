@@ -10,6 +10,7 @@
 #include "engine/sim/setup/hsim_setup.h"
 #include "engine/sim/setup/setup_test_data.h"
 #include "engine/testing/cam_test.h"
+#include "engine/testing/data_file.h"
 #include "engine/types/units.h"
 
 using namespace cam;
@@ -1159,6 +1160,36 @@ CAM_TEST(HsimSetup, G53IgnoresLengthOffsetKey) {
   machineRoundTrip(with("false"));
 }
 
+// g72_first_hole (inventory gap 5): optional when reading (absent = unset), "unset" /
+// "at_start_point" / "one_spacing_from_start"; always written.
+CAM_TEST(HsimSetup, G72FirstHoleKey) {
+  const std::string m = testMachineText();
+  auto absent = parseMachineFile(m);
+  CAM_ASSERT(absent.ok());
+  CAM_EXPECT(absent.value().profile.g72FirstHole == sim::BoltLineFirstHole::kUnset);
+  CAM_EXPECT(writeMachineFile(absent.value()).find(R"("g72_first_hole": "unset")") != std::string::npos);
+  auto shop = parseMachineFile(testdata::shopMachineText());
+  CAM_ASSERT(shop.ok());
+  CAM_EXPECT(shop.value().profile.g72FirstHole == sim::BoltLineFirstHole::kUnset);
+  const std::string anchor = R"("circular_pocket_path": "semicircle_lead_in")";
+  auto with = [&](const std::string& v) {
+    return REPLACE(m, anchor, std::string(anchor) + ",\n    \"g72_first_hole\": " + v);
+  };
+  const std::pair<const char*, sim::BoltLineFirstHole> values[] = {
+      {"\"unset\"", sim::BoltLineFirstHole::kUnset},
+      {"\"at_start_point\"", sim::BoltLineFirstHole::kAtStartPoint},
+      {"\"one_spacing_from_start\"", sim::BoltLineFirstHole::kOneSpacingFromStart}};
+  for (const auto& [text, value] : values) {
+    auto f = parseMachineFile(with(text));
+    CAM_ASSERT(f.ok());
+    CAM_EXPECT(f.value().profile.g72FirstHole == value);
+    CAM_EXPECT(writeMachineFile(f.value()).find(std::string("\"g72_first_hole\": ") + text) != std::string::npos);
+    machineRoundTrip(with(text));
+  }
+  EXPECT_MACHINE_ERROR(with("\"first\""), ErrorCode::kInvalidArgument, "g72_first_hole: unknown value \"first\"");
+  EXPECT_MACHINE_ERROR(with("true"), ErrorCode::kParse, "g72_first_hole");
+}
+
 // shop_rules.positioning_feed: optional when reading (absent = unset), a feed in mm/min > 0 or
 // "unset"; always written.
 CAM_TEST(HsimSetup, PositioningFeedKey) {
@@ -1225,6 +1256,15 @@ CAM_TEST(HsimSetup, ToolChangerKey) {
   CAM_EXPECT(tc.centerIn.x == -230 && tc.centerIn.y == 0 && tc.centerParked.x == -500 && tc.centerParked.y == 0);
   CAM_EXPECT(tc.diameter == 400 && tc.undersideZ == -60);
   machineRoundTrip(m);
+  // The writer writes the type from ToolChangerSpec::type through the reader's own name table
+  // (not a literal), and reading it back gives the same type.
+  CAM_EXPECT(std::string(toolChangerTypeName(ToolChangerType::kUmbrella)) == "umbrella");
+  const std::string written = writeMachineFile(set.value());
+  CAM_EXPECT(written.find(std::string("\"tool_changer\": {\"type\": \"") +
+                          toolChangerTypeName(tc.type) + "\"") != std::string::npos);
+  auto reread = parseMachineFile(written);
+  CAM_ASSERT(reread.ok() && reread.value().toolChanger.has_value());
+  CAM_EXPECT(reread.value().toolChanger->type == tc.type);
   // Absent: no tool changer, and the writer leaves the key out.
   auto absent = parseMachineFile(with(""));
   CAM_ASSERT(absent.ok());
@@ -1291,6 +1331,42 @@ CAM_TEST(HsimSetup, ShopVacuumTemplateLoads) {
   CAM_EXPECT(again.value().fixtures.size() == 2);
 }
 
+// The InfiMaker K1 placeholder (RFC 0010): a table-table B/C machine loads in hsim.machine/3,
+// every published or guessed value is marked, and the file round-trips through the writer.
+// Loading is all it does: the machine model still refuses rotary joints.
+CAM_TEST(HsimSetup, InfimakerK1PlaceholderLoads) {
+  auto r = parseMachineFile(testing::readDataFile("fixtures/hsim/machines/infimaker_k1.machine.json"));
+  if (!r.ok()) testing::reportFailure(__FILE__, __LINE__, r.error().message);
+  CAM_ASSERT(r.ok());
+  const MachineFile& f = r.value();
+  const MachineDefinition& m = f.machine;
+  CAM_EXPECT(f.id == "infimaker-k1");
+  CAM_EXPECT(m.kinematicType == KinematicType::kTableTable);
+  CAM_EXPECT(m.workpieceLink == "platter");
+  CAM_EXPECT(m.toolCapacity == 6);
+  CAM_EXPECT(!f.toolChanger.has_value());  // no umbrella changer: the K1's changer is not expressible yet
+  CAM_ASSERT(m.links.size() == 6);
+  const Link& b = m.links[2];
+  CAM_EXPECT(b.address == "B" && b.joint.type == JointType::kRotary && !b.joint.continuous);
+  CAM_EXPECT_NEAR(b.joint.min, degToRad(-30.0), 1e-12);
+  CAM_EXPECT_NEAR(b.joint.max, degToRad(110.0), 1e-12);
+  const Link& c = m.links[3];
+  CAM_EXPECT(c.address == "C" && c.joint.type == JointType::kRotary && c.joint.continuous);
+  CAM_EXPECT(c.parent == "trunnion");
+  // Every published or guessed value is marked; with any placeholder every run is "cannot verify".
+  for (const char* k : {"controller", "max_spindle_rpm", "tool_capacity", "links[2].joint.origin",
+                        "links[2].joint.min_deg", "links[2].joint.max_deg", "links[3].joint.origin",
+                        "links[3].joint.continuous", "links[4].joint.min", "links[1].joint.min", "links[5].joint.min",
+                        "capabilities.tool_center_point", "spindle.gauge_point", "bodies[0].radius",
+                        "controller_profile.control", "kinematic_type"})
+    if (!isPlaceholder(f, k)) testing::reportFailure(__FILE__, __LINE__, std::string("K1 value not marked: ") + k);
+  auto again = parseMachineFile(writeMachineFile(f));
+  if (!again.ok()) testing::reportFailure(__FILE__, __LINE__, again.error().message);
+  CAM_ASSERT(again.ok());
+  CAM_EXPECT(again.value().placeholders.size() == f.placeholders.size());
+  CAM_EXPECT(again.value().machine.kinematicType == KinematicType::kTableTable);
+}
+
 // Finding H: the two examples in docs/formats/hsim-setup.md, copied verbatim (machine file and
 // job file). They must parse: a reader copying the doc gets a valid file. Keep in step with the
 // doc (the machine example lacked required controller_profile keys).
@@ -1354,7 +1430,8 @@ const char* kDocMachine = R"DOC(
     "g28_cancels_length_offset": "unset",
     "tool_change_xy": "unset",
     "circular_pocket_path": "unset",
-    "g53_ignores_length_offset": "unset"
+    "g53_ignores_length_offset": "unset",
+    "g72_first_hole": "unset"
   },
   "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2,
              "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},

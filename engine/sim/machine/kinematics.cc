@@ -4,7 +4,37 @@
 
 #include <cmath>
 
+#include "engine/sim/machine/det_trig.h"
+
 namespace cam::sim::machine {
+namespace {
+
+// Rotation arithmetic with one IEEE operation per statement, so no compiler fuses a multiply
+// and an add into an FMA (clang contracts inside one expression by default, e.g. in vec.h's dot
+// and cross). Rotary poses are then the same bits natively and in the wasm build (RFC 0010
+// section 7). Translations need no care: Frame's operators do one operation per element.
+double dot3(Vec3 a, Vec3 b) {
+  double r = a.x * b.x;
+  double t = a.y * b.y;
+  r = r + t;
+  t = a.z * b.z;
+  return r + t;
+}
+
+double diff2(double a, double b, double c, double d) {   // a * b - c * d
+  const double l = a * b;
+  const double r = c * d;
+  return l - r;
+}
+
+Vec3 cross3(Vec3 a, Vec3 b) {
+  return {diff2(a.y, b.z, a.z, b.y), diff2(a.z, b.x, a.x, b.z), diff2(a.x, b.y, a.y, b.x)};
+}
+
+Vec3 scale3(Vec3 a, double s) { return {a.x * s, a.y * s, a.z * s}; }
+Vec3 add3(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+
+}  // namespace
 
 Frame compose(const Frame& a, const Frame& b) {
   Frame r;
@@ -26,15 +56,23 @@ Frame inverse(const Frame& f) {
 }
 
 Frame rotationAbout(Vec3 axis, Vec3 point, double angle) {
-  const Vec3 u = normalized(axis);
-  const double c = std::cos(angle), s = std::sin(angle), t = 1.0 - c;
+  // Deterministic trig (det_trig.h): identical bits on every platform; exact at multiples of
+  // 90 deg (so a B90 pose is an exact axis permutation for an axis-aligned joint).
+  const double n = std::sqrt(dot3(axis, axis));
+  const Vec3 u{axis.x / n, axis.y / n, axis.z / n};
+  const SinCos sc = detSinCos(angle);
+  const double c = sc.cos, s = sc.sin, t = 1.0 - c;
   // Rodrigues: R v = v c + (u x v) s + u (u . v) t, applied to the basis vectors.
-  auto rot = [&](Vec3 v) { return v * c + cross(u, v) * s + u * (dot(u, v) * t); };
+  auto rot = [&](Vec3 v) {
+    const double ut = dot3(u, v) * t;
+    return add3(add3(scale3(v, c), scale3(cross3(u, v), s)), scale3(u, ut));
+  };
   Frame f;
   f.x = rot({1, 0, 0});
   f.y = rot({0, 1, 0});
   f.z = rot({0, 0, 1});
-  f.origin = point - rot(point);
+  const Vec3 rp = rot(point);
+  f.origin = {point.x - rp.x, point.y - rp.y, point.z - rp.z};
   return f;
 }
 
@@ -130,6 +168,10 @@ Result<std::vector<Frame>> KinematicModel::linkPoses(const JointValues& q) const
       return makeError(ErrorCode::kInvalidArgument, "kinematics: no joint with address '" + address + "'");
     if (!std::isfinite(value))
       return makeError(ErrorCode::kInvalidArgument, "kinematics: value for '" + address + "' is not finite");
+    const Link& l = links_[static_cast<std::size_t>(linkOfAddress(address))];
+    if (l.joint.type == JointType::kRotary && !(std::fabs(value) <= kDetTrigMaxArg))
+      return makeError(ErrorCode::kInvalidArgument, "kinematics: rotary value for '" + address +
+                                                        "' is outside the trig domain (|q| <= 1.6e6 rad)");
   }
   std::vector<Frame> poses(links_.size());
   for (int i : topo_) {

@@ -236,12 +236,31 @@ const char* blockDeleteRunName(BlockDeleteRun run) {
   return "?";
 }
 
+const std::vector<ImplementedDialect>& implementedDialects() {
+  // One row per dialect hsim implements (see prerun_check.h). The cycle list is the
+  // interpreter's canned-cycle set (GcodeInterpreter isCycle).
+  static const std::vector<ImplementedDialect> kDialects = {
+      {ControllerFamily::kHaas,
+       "Haas classic (Fanuc-style) dialect",
+       {"G73", "G74", "G76", "G77", "G81", "G82", "G83", "G84", "G85", "G86", "G89"}},
+  };
+  return kDialects;
+}
+
+const ImplementedDialect* findImplementedDialect(ControllerFamily controller) {
+  for (const ImplementedDialect& d : implementedDialects())
+    if (d.controller == controller) return &d;
+  return nullptr;
+}
+
 const char* issueKindName(IssueKind kind) {
   switch (kind) {
     case IssueKind::kMachineInvalid: return "machine_invalid";
     case IssueKind::kMachineMismatch: return "machine_mismatch";
     case IssueKind::kPlaceholderData: return "placeholder_data";
     case IssueKind::kUnsupportedProfile: return "unsupported_profile";
+    case IssueKind::kUnsupportedController: return "unsupported_controller";
+    case IssueKind::kCycleNotInDialect: return "cycle_not_in_dialect";
     case IssueKind::kUnknownTool: return "unknown_tool";
     case IssueKind::kToolNumberOutOfRange: return "tool_number_out_of_range";
     case IssueKind::kFluteLengthMissing: return "flute_length_missing";
@@ -288,6 +307,32 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
     if (m.bodies[i].mesh.triangleCount() == 0)
       add(Severity::kError, IssueKind::kMachineInvalid,
           "machine body \"" + m.bodies[i].name + "\" has no mesh (STL not loaded?)");
+  // Controller: hsim simulates only a dialect it implements (implementedDialects(), the one place
+  // that lists them). Any other controller may read the program differently from what the
+  // interpreter models, so nothing it says can be checked.
+  const ImplementedDialect* dialect = findImplementedDialect(m.controller);
+  if (!dialect) {
+    std::string known;
+    for (const ImplementedDialect& d : implementedDialects())
+      known += (known.empty() ? "" : ", ") + std::string("\"") + controllerFamilyName(d.controller) + "\" (" + d.name + ")";
+    add(Severity::kCannotVerify, IssueKind::kUnsupportedController,
+        std::string("machine controller \"") + controllerFamilyName(m.controller) +
+            "\": hsim implements no G-code dialect for this controller, so it cannot tell what the control will do "
+            "with the program (implemented: " + known + ")");
+  } else {
+    // capabilities.cycles is a post setting (which cycles the post writes); it never changes what
+    // hsim simulates, but it must be a subset of the cycles the control's dialect implements
+    // (RFC 0011 decision 3).
+    for (const std::string& c : m.capabilities.cycles)
+      if (std::find(dialect->cycles.begin(), dialect->cycles.end(), c) == dialect->cycles.end()) {
+        std::string list;
+        for (const std::string& k : dialect->cycles) list += (list.empty() ? "" : " ") + k;
+        add(Severity::kCannotVerify, IssueKind::kCycleNotInDialect,
+            "capabilities.cycles names \"" + c + "\", which the " + dialect->name +
+                " does not implement (it implements: " + list +
+                "); the post could write a cycle the control would refuse");
+      }
+  }
   if (job.machineId != mf.id)
     add(Severity::kError, IssueKind::kMachineMismatch,
         "job is for machine \"" + job.machineId + "\", machine file is \"" + mf.id + "\"");
@@ -555,6 +600,7 @@ Result<SimulationInputs> buildSimulationInputs(const Setup& setup, const std::ma
     case OnOffSetting::kOn: o.optionalStop = OptionalStopSwitch::kOn; break;
   }
   o.circularPocketPath = p.circularPocketPath;                          // G12/G13 lead-in
+  o.boltLineFirstHole = p.g72FirstHole;                                  // G72 first hole
   switch (p.g28CancelsLengthOffset) {
     case YesNoSetting::kUnset: o.g28LengthOffset = G28LengthOffset::kUnset; break;
     case YesNoSetting::kNo: o.g28LengthOffset = G28LengthOffset::kKeeps; break;

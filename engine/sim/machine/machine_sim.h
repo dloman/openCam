@@ -210,7 +210,8 @@
 //   - Needs a head that does not move in X/Y and X/Y axes that move horizontally (checked; else
 //     every M06 is "cannot verify"). No tool_changer: not checked (stated in assumptions).
 //
-// Stock contacts. The stock is V2's height map (HeightMapStock), cut motion by motion by this
+// Stock contacts (3-axis machines; rotary machines: "Rotary axes" below). The stock is V2's
+// height map (HeightMapStock), cut motion by motion by this
 // simulation, exported as a closed mesh (heightmap_mesh.h) into the CollisionWorld at each tool
 // change and whenever stockRefreshVolume mm^3 were removed since the last export. Between
 // exports the mesh holds at least as much material as the current stock (removal only takes
@@ -270,11 +271,38 @@
 //     program; SimOptions::sweptPathSink streams swept paths for very long programs.
 //   - SimOptions::progress reports motions handled; it never affects the result.
 //
+// Rotary axes (RFC 0010 M1, cards V11 and V13). Machines whose moving joints are linear X, Y, Z
+// plus rotary joints (A/B/C) are replayed in joint mode: X/Y/Z words are machine-axis positions
+// relative to the work offset, A/B/C words joint values; no dynamic work offset, no TCPC.
+//   - Every machine or control behaviour comes from the options, never from the code: wrap and
+//     interpolation per axis and the rapid path (SimOptions::rotaryAxes / rapidPath, which must
+//     equal the interpreter's InterpOptions), the rotary pose at which the work offsets were
+//     measured (workOffsetPose; a missing address makes every run "cannot verify", naming
+//     work_offset_pose) and the joints at program start (initialRotary; must equal the
+//     interpreter's InterpOptions::rotaryStart where that is given).
+//   - Each motion uses the interpreter's Motion::rotaryFrom/rotaryTo, checked against the joints
+//     this replay followed. A rotary position not known at the start of a motion (NaN, no initial
+//     value) is "cannot verify": where the table and everything on it stand is not known.
+//   - Every motion is checked with the posed bodies, tilted or not (rotary_replay.h): rotating
+//     motions through the proven sampled sweep (rotary_motion.h sweepJointPath, RFC 0010 2.2),
+//     non-rotating motions as straight sweeps at the current pose. Nothing assumes an untilted
+//     table.
+//   - The stock is a DexelStock in the part frame (engine/stock/dexel), cut by the posed tool;
+//     under rotation it is cut at sampled poses and only ever under-removed (the conservativeness
+//     rule in rotary_replay.h). Its own checks add kDexelRapidIntoStock, kDexelHolderContact and
+//     kDexelShankContact; MachineSimResult::stockHash is its content hash at the end of the run.
+//     3-axis machines keep the height map described above, unchanged.
+//   - SweptPath::rotary holds the joint values at each entry of SweptPath::joints.
+//   - Not modelled yet on rotary machines (each is "cannot verify" or stated as an assumption):
+//     the tool changer check, boring bars, feed-rate limits on rotating moves, and accepting a
+//     move from an unknown X/Y/Z position other than by vertical separation.
+//
 // Determinism: issues are sorted by motion index (execution order), then line, kind, and body
 // names. No unordered containers, no clocks, single-threaded. The CollisionWorld factory is
 // injected; the FCL adapter (engine/adapters/fcl) and the test fake both work.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -309,7 +337,48 @@ struct SimStats {
   long long level1Skipped = 0;   // exact sweeps skipped: level 1 proved the body far (boxes or bounds)
   long long level2Sweeps = 0;    // exact sweeps run (CollisionWorld::sweep calls)
   long long stockUploads = 0;    // stock meshes put into a collision world
+  // Rotary sweep (rotary_motion.h, V11).
+  long long rotarySamples = 0;   // CollisionWorld queries at samples
+  long long rotarySteps = 0;     // sampling steps before halving
+  long long rotaryLevel1Skipped = 0;   // steps skipped by the grown-box test
+  long long rotaryRefinements = 0;     // halvings
 };
+
+// Rotary-axis behaviour that the CONTROL decides (RFC 0010 sections 2.3 and 4). One definition
+// for the interpreter and this simulator: sim::RotaryWrap, sim::RotaryInterpolation,
+// sim::RapidPath and sim::RotaryAxisOptions in engine/sim/interp/gcode_interpreter.h (this
+// package depends on the interpreter, not the other way round). Never assumed: every default is
+// "unset", and a motion that depends on an unset value is "cannot verify" (rotary_motion.h).
+// The setup readers (hsim.machine/4, V14) fill these from the machine file. What each value
+// means for the machine model:
+//   wrap: how an ABSOLUTE word moves a continuous rotary axis.
+//     kUnset           absolute words on a continuous axis are "cannot verify"
+//     kNotContinuous   for limited axes (the word is the joint value); "cannot verify" on a
+//                      continuous axis (contradiction)
+//     kShortestPath    the axis turns by the shorter way to the word's angle modulo 360 deg; a
+//                      move of exactly 180 deg is "cannot verify" (either way is shortest)
+//     kSignedDirection accepted for the format, not implemented by RotaryMachineModel: its
+//                      meaning differs between controls and is not confirmed, so absolute words
+//                      are "cannot verify" there
+//     kUnwound         the word is the joint value, like a linear axis (C720 turns twice)
+//     Incremental words move by the increment under every value (no ambiguity).
+//     A limited axis takes the word as the joint value with kUnset or kNotContinuous; any other
+//     value there is "cannot verify" (contradiction).
+//   interpolation: how a FEED move interpolates the joint without TCPC.
+//     kUnset           feed moves that change the joint are "cannot verify"
+//     kJointLinear     straight line in joint space with every other joint
+//   rapid path: the path of a rapid that moves a rotary axis together with any other axis (2.3).
+//     kUnset            such a rapid is "cannot verify" (a rapid of one axis has one path)
+//     kSynchronized     straight line in joint space
+//     kIndependentAxes  every axis at its own rapid rate, all starting together (the dog-leg);
+//                       needs a rapid rate on every moving joint, else "cannot verify"
+//     A rapid of linear axes only keeps the 3-axis rule whatever this says: both the straight
+//     and the dog-leg path are swept.
+// Aliases (the same types, so code that names them through this package needs no change):
+using RotaryWrap = sim::RotaryWrap;
+using RotaryInterpolation = sim::RotaryInterpolation;
+using RapidPath = sim::RapidPath;
+using RotaryAxisBehaviour = sim::RotaryAxisOptions;
 
 struct SimOptions {
   double nearMissClearance = 2.0;        // mm
@@ -333,6 +402,23 @@ struct SimOptions {
   // "Performance" (exact, slower). The result is identical either way; tests compare the two.
   bool referencePath = false;
   SimStats* stats = nullptr;             // filled in when set (not part of the result)
+  // Rotary axes (rotary_motion.h, card V11). Control behaviour, fail-closed defaults:
+  std::map<std::string, RotaryAxisBehaviour> rotaryAxes;   // by address; a missing axis is all unset
+  RapidPath rapidPath = RapidPath::kUnset;
+  // Rotary sweep (RFC 0010 2.2): the largest pair displacement bound per sampling step (the
+  // step used is min(this, nearMissClearance) when nearMissClearance > 0), the halving floor,
+  // and the most CollisionWorld queries one motion may take ("cannot verify" beyond).
+  double rotaryStepBound = 0.5;          // mm (delta_max)
+  double rotaryStepFloor = 1e-3;         // mm
+  long long rotaryMaxSamples = 2000000;
+  // Rotary machines (see "Rotary axes"): the rotary joint values (rad, by address) at which the
+  // job's work offsets were measured (RFC 0010 section 4, job work_offset_pose; V14 will read
+  // it from the job file). A rotary address missing here is "unset": every run is "cannot
+  // verify". Ignored on 3-axis machines.
+  std::map<std::string, double> workOffsetPose;
+  // Rotary joint values (rad, by address) at program start, if known (as initialPosition for
+  // X/Y/Z). A missing address is unknown until the program's first absolute word for it.
+  std::map<std::string, double> initialRotary;
 };
 
 enum class RunStatus { kVerified, kIssuesFound, kCannotVerify };
@@ -358,6 +444,9 @@ enum class IssueKind {
   kToolChangerContact,        // M06: a table-side body within the tool changer envelope (see "Tool changer")
   kReferenceToolInSpindle,    // the spindle turns with the job's reference tool (tool_length_reference
                               // kind reference_tool: a probe or indicator) in it
+  kDexelRapidIntoStock,       // rotary machines: the dexel stock's own check (rotary_replay.h)
+  kDexelHolderContact,        // rotary machines: the dexel stock's own check
+  kDexelShankContact,         // rotary machines: the dexel stock's own check
 };
 
 enum class BodyRole { kFlutes, kShank, kHolder, kSpindleBody, kMachineBody, kFixture, kStock };
@@ -413,6 +502,9 @@ struct SweptPath {
   std::vector<Vec3> joints;    // machine X/Y/Z at segment boundaries (NaN: unknown axis)
   std::vector<std::vector<Vec3>> alternates;  // other polylines swept for the same motion
   bool fromUnknown = false;    // accepted by vertical separation, not swept against bodies
+  // Rotary machines only (empty on 3-axis machines): the rotary joint values (rad, by address)
+  // at each entry of `joints`.
+  std::vector<std::map<std::string, double>> rotary;
 };
 
 struct MachineSimResult {
@@ -427,6 +519,10 @@ struct MachineSimResult {
   std::vector<std::string> interpreterWarnings;    // InterpResult::warnings
   std::vector<InterpEvent> events;        // InterpResult::events
   std::vector<OffsetChange> offsetChanges;          // InterpResult::offsetChanges
+  // Rotary machines only: contentHash of the dexel stock at the end of the run (the
+  // determinism gate compares it across builds); 0 on 3-axis machines or when stock tracking
+  // stopped.
+  std::uint64_t stockHash = 0;
 };
 
 // Inputs of one run. `assemblies` from setup::buildSimulationInputs(); `mainText` and

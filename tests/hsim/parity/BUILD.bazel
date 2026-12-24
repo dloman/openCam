@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Card C1 (RFC 0011 step 1): the hsim parity baseline. Today's Haas results for every hsim case,
+# the generated large program, hsim_run JSON for the fixtures and the interpreter alone, as
+# checked-in golden files (golden/, parity_dump.h says what each holds). The gate for the
+# controller-profile migration (C3-C7: byte-identical) and for C8 (message text only).
+#   bazel test //tests/hsim/parity:parity_test                    exact
+#   bazel test //tests/hsim/parity:parity_ignore_messages_test    message tokens masked (C8)
+#   bazel run  //tests/hsim/parity:parity_update [-- OUT_DIR]     regenerate (founder review)
+# Deleted after RFC 0011 step 7.
+
+PARITY_DATA = [
+    "golden/hsim_api.txt",
+    "golden/hsim_cases.txt",
+    "golden/interp.txt",
+    "golden/large_program.txt",
+    "//app/web:examples",
+    "//fixtures:gcode",
+    "//fixtures/gcode/haas_corpus:programs",
+    "//fixtures/hsim:files",
+    "//fixtures/hsim:fusion",
+    "//tests/hsim:assets",
+]
+
+cc_library(
+    name = "parity_text",
+    testonly = True,
+    srcs = ["parity_text.cc"],
+    hdrs = ["parity_text.h"],
+)
+
+cc_library(
+    name = "parity_dump",
+    testonly = True,
+    srcs = ["parity_dump.cc"],
+    hdrs = ["parity_dump.h"],
+    deps = [
+        ":parity_text",
+        "//app/core_api/web:hsim_api",
+        "//engine/adapters/fcl",
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/machine",
+        "//engine/sim/setup",
+        "//engine/types",
+        "//tests/hsim:fault_set",
+        "//tests/hsim:large_program",
+    ],
+)
+
+cc_test(
+    name = "parity_text_test",
+    size = "small",
+    srcs = ["parity_text_test.cc"],
+    deps = [
+        ":parity_text",
+        "//engine/testing",
+    ],
+)
+
+cc_test(
+    name = "parity_test",
+    # Every hsim case through V4 twice (runToday and runProgramOnMachine), plus hsim_run.
+    size = "medium",
+    timeout = "long",
+    srcs = ["parity_test.cc"],
+    data = PARITY_DATA,
+    deps = [
+        ":parity_dump",
+        "//engine/testing",
+    ],
+)
+
+cc_test(
+    name = "parity_ignore_messages_test",
+    size = "medium",
+    timeout = "long",
+    srcs = ["parity_test.cc"],
+    data = PARITY_DATA,
+    env = {"HSIM_PARITY_MODE": "ignore_messages"},
+    deps = [
+        ":parity_dump",
+        "//engine/testing",
+    ],
+)
+
+cc_binary(
+    name = "parity_update",
+    testonly = True,
+    srcs = ["parity_update.cc"],
+    deps = [":parity_dump"],
+)

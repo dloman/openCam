@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Controller profiles, format hsim.controller/1 (RFC 0011, docs/formats/hsim-controller.md): the
+# G-code dialect of each control generation as data. Read by engine/sim/controller. Not wired into
+# the simulator yet (RFC 0011 steps 3-5).
+#   haas_classic.controller.json   the Haas classic control, exactly the dialect the interpreter
+#                                  accepted before RFC 0011 (coverage test in engine/sim/controller)
+#   infimaker_k1.controller.json   PLACEHOLDER skeleton: every meaning "unset" (cannot verify)
+filegroup(
+    name = "profiles",
+    srcs = glob(["*.controller.json"]),
+)

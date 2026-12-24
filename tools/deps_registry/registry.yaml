@@ -31,6 +31,7 @@ approved_licenses:
   - Zlib
   - ISC
   - NIST-PD                 # US government work, public domain (NIST test data); added for B1, needs founder confirmation
+  - SunPro                  # fdlibm notice (Sun Microsystems 1993), on the math kernels in FreeBSD msun / musl; approved by the founder 2026-12-23
 
 rejected_licenses:          # incompatible with AGPL-3.0: never add
   - GPL-2.0-only
@@ -182,6 +183,16 @@ dependencies:
     license: LGPL-2.1-or-later   # notices kept in post/posts/haas/haas_post.py
     tier: A
     owner: output
+    shipped: false
+    replacement: none-planned
+
+  - name: fdlibm-trig
+    kind: ported
+    version: "9f2beae91925ecc8f3fec9c5d9f5ae14f1401dda"
+    derived_from: "FreeBSD lib/msun/src/k_sin.c (__kernel_sin), k_cos.c (__kernel_cos), e_rem_pio2.c (__ieee754_rem_pio2 without the __kernel_rem_pio2 large-argument path), s_sin.c / s_cos.c / s_sincos.c (quadrant table), math_private.h (rnint) at commit 9f2beae91925ecc8f3fec9c5d9f5ae14f1401dda"
+    license: SunPro   # Sun fdlibm notice (Copyright 1993 Sun Microsystems), the only notice on those files; kept verbatim in engine/sim/machine/det_trig.cc
+    tier: A
+    owner: verification
     shipped: false
     replacement: none-planned
 

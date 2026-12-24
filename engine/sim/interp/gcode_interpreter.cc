@@ -190,7 +190,10 @@ Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt
     b.dprnt = dp->text;
     s.resize(i + dp->start);
   }
-  static const std::string kLetters = "GMNOTSFHDLXYZIJKRQP";
+  // A/B/C are read only for the rotary axes the machine has (InterpOptions::rotaryAxes, V5 M1);
+  // on a 3-axis machine they stay "unsupported word" as before.
+  std::string kLetters = "GMNOTSFHDLXYZIJKRQP";
+  for (const auto& [addr, axis] : opt.rotaryAxes) kLetters += addr;
   while (i < s.size()) {
     const char ch = static_cast<char>(std::toupper(static_cast<unsigned char>(s[i])));
     if (std::isspace(static_cast<unsigned char>(ch))) { ++i; continue; }
@@ -225,6 +228,14 @@ Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt
                                  "(0.0001 in / 0.001 mm), not in whole units (write it with a decimal point; "
                                  "cannot verify)");
     }
+    // The same Fanuc rule for a rotary word: without a decimal point it is read in the least
+    // increment (0.001 deg), not in whole degrees. Refused rather than guessed.
+    if (!hasDecimal && v != 0.0 && (ch == 'A' || ch == 'B' || ch == 'C')) {
+      *kind = K::kCannotVerify;
+      return lineError(line, std::string(1, ch) + std::string(s.substr(i, j - i)) +
+                                 ": rotary word without a decimal point; the control reads it in the least increment "
+                                 "(0.001 deg), not in whole degrees (write it with a decimal point; cannot verify)");
+    }
     i = j;
     if (ch == 'G') b.g.push_back(v);
     else if (ch == 'M') b.m.push_back(v);
@@ -253,7 +264,11 @@ bool isInteger(double v) { return std::fabs(v - std::round(v)) < 1e-9 && std::fa
 
 class Machine {
  public:
-  explicit Machine(const InterpOptions& o) : opt_(o), scale_(o.controlInInch ? 25.4 : 1.0) {}
+  explicit Machine(const InterpOptions& o) : opt_(o), scale_(o.controlInInch ? 25.4 : 1.0) {
+    for (const auto& [addr, axis] : o.rotaryAxes) rot_[addr] = kNaN;
+    for (const auto& [addr, rad] : o.rotaryStart) rot_[addr] = radToDeg(rad);  // validated in run()
+    rotBefore_ = rot_;
+  }
 
   RefusalKind failKind() const { return failKind_; }
 
@@ -304,6 +319,33 @@ class Machine {
       default: return gi >= 1100 && gi <= 1290 && gi % 10 == 0 ? 12 : 0;
     }
   }
+  // Codes of the rotary-machine control modes RFC 0010 leaves to M2/M3, on a machine with rotary
+  // axes: why they are refused and the machine-file option they would need. nullptr: not one of
+  // them. (A 3-axis machine keeps the plain "unsupported G code" message.)
+  static const char* fiveAxisCodeRefusal(int gi) {
+    switch (gi) {
+      case 2540: case 2550:
+        return "dynamic work offset is not modelled yet; it needs machine file "
+               "controller_profile.dynamic_work_offset (RFC 0010 M2; cannot verify)";
+      case 930:
+        return "inverse time feed is not modelled yet; it needs machine file controller_profile.inverse_time "
+               "(RFC 0010 M2; cannot verify)";
+      case 2340: case 434: case 435:
+        return "tool centre point control is not modelled yet; it needs machine file controller_profile.tcpc "
+               "(RFC 0010 M3; cannot verify)";
+      case 682: case 531:
+        return "tilted work plane is not modelled yet; it needs a tilted-plane machine file option "
+               "(RFC 0010 M2; cannot verify)";
+      default: return nullptr;
+    }
+  }
+  bool hasRotaryWord(const Block& b) const { return !rotaryWordsOf(b).empty(); }
+  std::string rotaryWordsOf(const Block& b) const {
+    std::string r;
+    for (const auto& [addr, deg] : rot_)
+      if (b.get(addr[0])) r += addr;
+    return r;
+  }
   static bool cycleUsesQ(int g) { return g == 73 || g == 83 || g == 76 || g == 77; }
   static bool cycleUsesP(int g) { return g == 73 || g == 82 || g == 83 || g == 76 || g == 89; }
   static std::string fmt(double v) {
@@ -340,6 +382,8 @@ class Machine {
     blockX_ = b.get('X').has_value();
     blockY_ = b.get('Y').has_value();
     blockZ_ = b.get('Z').has_value();
+    rotBefore_ = rot_;
+    blockRotWords_ = rotaryWordsOf(b);
     if (auto o = b.get('O')) out.programNumber = std::to_string(static_cast<long long>(*o));
     if (b.dprnt) {
       // ASSUMPTION (machinist question 8): DPRNT only sends its text out of the RS-232 port; it
@@ -444,6 +488,8 @@ class Machine {
             wcsRequest = "G154 P" + std::to_string(gi / 10 - 109);
             break;
           }
+          if (!opt_.rotaryAxes.empty())
+            if (const char* why = fiveAxisCodeRefusal(gi)) return err(K::kUnsupportedCode, "unsupported G code G" + fmt(g) + " (" + why + ")");
           return err(K::kUnsupportedCode, "unsupported G code G" + fmt(g));
       }
     }
@@ -544,7 +590,7 @@ class Machine {
           break;
         case 6:
           if (comp_.active()) return err(K::kCutterComp, "tool change with cutter compensation active");
-          if (b.get('X') || b.get('Y') || b.get('Z') || motionG || nonModal)
+          if (b.get('X') || b.get('Y') || b.get('Z') || hasRotaryWord(b) || motionG || nonModal)
             return err(K::kCannotVerify, "M06 in a block with motion (cannot verify the order)");
           blockToolChange_ = true;
           break;
@@ -581,7 +627,7 @@ class Machine {
       auto p = w(b, 'P');
       if (!p || !isInteger(*p) || *p < 1 || *p > 3)
         return err(K::kCannotVerify, "G187 is modelled only with P1, P2 or P3 (cannot verify)");
-      if (b.get('X') || b.get('Y') || b.get('Z') || motionG || nonModal)
+      if (b.get('X') || b.get('Y') || b.get('Z') || hasRotaryWord(b) || motionG || nonModal)
         return err(K::kCannotVerify, "G187 in a block with motion (cannot verify)");
       note("G187 P" + fmt(*p) + " (smoothness) accepted: corner rounding (Setting 85) is not modelled");
     }
@@ -606,6 +652,26 @@ class Machine {
 
   Status motionPart(const Block& b, std::optional<int> motionG, bool home, bool dwell, bool g40, bool g53, bool g10,
                     bool g52, bool g92, int pocket, int pattern, int compRequest) {
+    // Rotary words (V5 M1) are joint positions on plain G0/G1 blocks only.
+    if (!blockRotWords_.empty()) {
+      const std::string words = "rotary word " + std::string(1, blockRotWords_[0]);
+      const char* code = dwell ? "G04" : g10 ? "G10" : g52 ? "G52" : g92 ? "G92" : g53 ? "G53" : home ? "G28"
+                       : pocket ? "G12/G13" : pattern ? "a bolt-hole pattern (G70-G72)" : nullptr;
+      if (code)
+        return err(K::kCannotVerify, words + " in a block with " + code +
+                                         ": rotary words are modelled only on G0/G1 (cannot verify)");
+      if (comp_.active() || compRequest)
+        return err(K::kCannotVerify, words + " with cutter compensation (G41/G42): not modelled (cannot verify)");
+      const int mode = motionG ? *motionG : motion_;
+      if (mode == 2 || mode == 3)
+        return err(K::kCannotVerify, words + " in a G" + std::to_string(mode) +
+                                         " arc block (a rotary helix): not modelled (cannot verify)");
+      if (isCycle(mode))
+        return err(K::kCannotVerify, words + " in a canned cycle block (G" + std::to_string(mode) +
+                                         "): not modelled (cannot verify)");
+      if (mode != 0 && mode != 1)
+        return err(K::kCannotVerify, words + " with no G0/G1 motion mode active (cannot verify)");
+    }
     if (dwell) return doDwell(b);
     if (g10) return doG10(b);
     if (g52) return doG52(b);
@@ -665,22 +731,23 @@ class Machine {
                                      "again is not documented (cannot verify)");
       return doCycle(b);
     }
-    if (!hasAxis) {
+    if (!hasAxis && blockRotWords_.empty()) {
       if (motionG && (*motionG == 2 || *motionG == 3) && (b.get('I') || b.get('J') || b.get('K')))
         return err(K::kArcGeometry, "arc without end point");
       return Status::Ok();
     }
     if (motion_ == 80) return err(K::kCannotVerify, "axis words with G80 active and no motion mode");
     Vec3 target = targetOf(b);
-    if (motion_ == 0) {
+    if (motion_ == 0 || motion_ == 1) {
+      std::map<std::string, double> rotTarget = rot_;
+      if (!blockRotWords_.empty())
+        if (auto st = rotaryTargets(b, rotTarget); !st.ok()) return st;
+      if (motion_ == 1 && feed_ <= 0.0) return err(K::kControlAlarm, "G1 without feed rate");
+      if (auto st = checkRotaryMove(pos_, target, rotTarget); !st.ok()) return st;
       const Vec3 from = pos_;
       pos_ = target;
-      return emitMove(MotionKind::kRapid, from, target);
-    }
-    if (motion_ == 1) {
-      if (feed_ <= 0.0) return err(K::kControlAlarm, "G1 without feed rate");
-      const Vec3 from = pos_;
-      pos_ = target;
+      rot_ = rotTarget;
+      if (motion_ == 0) return emitMove(MotionKind::kRapid, from, target);
       return emitMove(MotionKind::kLinear, from, target, feed_);
     }
     if (motion_ == 2 || motion_ == 3) return doArc(b, target, motion_ == 3);
@@ -841,6 +908,9 @@ class Machine {
     m.xWord = blockX_;
     m.yWord = blockY_;
     m.zWord = blockZ_;
+    for (const auto& [addr, deg] : rotBefore_) m.rotaryFrom[addr] = known(deg) ? degToRad(deg) : kNaN;
+    for (const auto& [addr, deg] : rot_) m.rotaryTo[addr] = known(deg) ? degToRad(deg) : kNaN;
+    m.rotaryWords = blockRotWords_;
     return m;
   }
 
@@ -875,6 +945,104 @@ class Machine {
     apply('Y', t.y);
     apply('Z', t.z);
     return t;
+  }
+
+  // ------------------------------------------------------------------ rotary axes (V5 M1)
+  // Joint values in degrees after the block's rotary words (RotaryWrap in the header). Values
+  // that differ by less than kAngleTolDeg are the same angle: the accumulated joint carries the
+  // rounding of the decimal words it was summed from, which must not turn "already there" into a
+  // full turn.
+  static constexpr double kAngleTolDeg = 1e-6;
+  Status rotaryTargets(const Block& b, std::map<std::string, double>& target) const {
+    for (const char c : blockRotWords_) {
+      const std::string addr(1, c);
+      const RotaryAxisOptions& axis = opt_.rotaryAxes.at(addr);
+      const double v = *b.get(c);
+      const double cur = rot_.at(addr);
+      const std::string word = "rotary word " + addr + fmt(v);
+      switch (axis.wrap) {
+        case RotaryWrap::kUnset:
+          return err(K::kNeedsMachineSetting, word + ": how an absolute word moves this axis is not set (machine file "
+                                                     "rotary." + addr + ".wrap; cannot verify)");
+        case RotaryWrap::kNotContinuous:
+        case RotaryWrap::kUnwound:
+          target[addr] = incremental_ ? (known(cur) ? cur + v : kNaN) : v;
+          break;
+        case RotaryWrap::kShortestPath:
+        case RotaryWrap::kSignedDirection: {
+          const bool signedDir = axis.wrap == RotaryWrap::kSignedDirection;
+          const char* name = signedDir ? "signed_direction" : "shortest_path";
+          if (incremental_)
+            return err(K::kCannotVerify, word + " in G91 on a continuous axis with wrap " + name +
+                                             ": not modelled (cannot verify)");
+          const double angle = signedDir ? std::fabs(v) : v;
+          if (!(angle >= 0.0 && angle < 360.0))
+            return err(K::kCannotVerify, word + ": with wrap " + name + " the target angle must be in [0, 360) "
+                                             "(cannot verify)");
+          if (!known(cur)) {  // start of the program: the path to it is not known either way
+            target[addr] = angle;
+            break;
+          }
+          double now = std::fmod(cur, 360.0);
+          if (now < 0.0) now += 360.0;
+          double d = angle - now;  // in (-360, 360)
+          if (std::fabs(d) < kAngleTolDeg || std::fabs(std::fabs(d) - 360.0) < kAngleTolDeg) d = 0.0;
+          if (!signedDir) {
+            if (d > 180.0) d -= 360.0;
+            else if (d < -180.0) d += 360.0;
+            if (std::fabs(std::fabs(d) - 180.0) < kAngleTolDeg)
+              return err(K::kCannotVerify, word + ": the target is 180 deg away, both ways are equally short; which "
+                                               "way the control turns is not known (cannot verify)");
+          } else {
+            if (d == 0.0)
+              return err(K::kCannotVerify, word + ": the target is the current angle; whether the control stays or "
+                                               "turns a full revolution is not known (cannot verify)");
+            if (!std::signbit(v) && d < 0.0) d += 360.0;
+            if (std::signbit(v) && d > 0.0) d -= 360.0;
+          }
+          target[addr] = d == 0.0 ? cur : cur + d;
+          break;
+        }
+      }
+    }
+    return Status::Ok();
+  }
+
+  // Refusals for a G0/G1 that turns a rotary axis (RFC 0010 2.3, section 4). No-op on a 3-axis
+  // machine.
+  Status checkRotaryMove(Vec3 from, Vec3 to, const std::map<std::string, double>& rotTarget) const {
+    if (rot_.empty()) return Status::Ok();
+    auto moves = [](double a, double b, bool word) {
+      if (known(a) && known(b)) return a != b;
+      return known(a) != known(b) || word;
+    };
+    std::string turning;
+    for (const auto& [addr, before] : rot_)
+      if (moves(before, rotTarget.at(addr), blockRotWords_.find(addr) != std::string::npos)) turning += addr;
+    if (turning.empty()) return Status::Ok();
+    const int linear = (moves(from.x, to.x, blockX_) ? 1 : 0) + (moves(from.y, to.y, blockY_) ? 1 : 0) +
+                       (moves(from.z, to.z, blockZ_) ? 1 : 0);
+    if (motion_ == 0) {
+      if (opt_.rapidPath == RapidPath::kUnset && linear + turning.size() >= 2)
+        return err(K::kNeedsMachineSetting, "rapid turns rotary axis " + std::string(1, turning[0]) +
+                                                " together with other axes: the control's rapid path is not set "
+                                                "(machine file rapid_path; cannot verify)");
+      return Status::Ok();
+    }
+    for (const char c : turning) {
+      const std::string addr(1, c);
+      if (opt_.rotaryAxes.at(addr).interpolation == RotaryInterpolation::kUnset)
+        return err(K::kNeedsMachineSetting, "feed move turns rotary axis " + addr + ": how the control interpolates "
+                                                "it is not set (machine file rotary." + addr + ".interpolation; cannot verify)");
+    }
+    if (opt_.rotaryFeedG94 == RotaryFeedG94::kUnset)
+      return err(K::kNeedsMachineSetting, "feed move turns rotary axis " + std::string(1, turning[0]) +
+                                              ": how the control reads F on it under G94 is not set (machine file "
+                                              "controller_profile.rotary_feed_g94; cannot verify)");
+    if (scale_ != 1.0)
+      return err(K::kCannotVerify, "feed move turns rotary axis " + std::string(1, turning[0]) +
+                                       " in inch mode: F mixing degrees and inches is not modelled (cannot verify)");
+    return Status::Ok();
   }
 
   // Cycle, pocket and return motions (never compensated: comp is rejected around them).
@@ -921,6 +1089,11 @@ class Machine {
     if (isCycle(motion_)) return err(K::kCannotVerify, "G28 while a canned cycle is active (cannot verify)");
     blockG28_ = true;
     const bool all = !b.get('X') && !b.get('Y') && !b.get('Z');
+    // G28 without axis words homes every axis, the rotary ones too on most controls, but whether
+    // and along which path is not documented for this machine.
+    if (all && !rot_.empty())
+      return err(K::kCannotVerify, "G28 without axis words on a machine with rotary axes: whether and how it homes "
+                                   "the rotary axes is not modelled; name the linear axes (cannot verify)");
     // G28 with axis words: through the intermediate point (current point for G91 X0 / Z0),
     // then those axes to machine home. G28 without axis words: every axis straight to machine
     // zero [WB p.47]. G28 ignores the tool length offset [WB p.47]: the machine sim places the
@@ -1630,6 +1803,11 @@ class Machine {
   bool blockToolChange_ = false, blockG28_ = false, blockG53_ = false;
   bool blockMoved_ = false;                      // the block generated a motion (or handed one to comp)
   bool blockX_ = false, blockY_ = false, blockZ_ = false;  // axis words of the block
+  // Rotary joints (V5 M1): address -> joint value in degrees (NaN: not established). Kept in
+  // degrees so the program's decimal values add without radian rounding; converted per motion.
+  std::map<std::string, double> rot_;
+  std::map<std::string, double> rotBefore_;  // rot_ at the start of the block
+  std::string blockRotWords_;                // rotary addresses written in the block ("BC")
   int cycleCode_ = 0, patternCode_ = 0;
   // Canned cycle state.
   bool cycleActive_ = false;
@@ -1681,6 +1859,17 @@ Result<ParsedProgram> parseProgram(std::string_view text, std::string name, cons
 
 Result<InterpResult> run(std::string_view program, const InterpOptions& options, RefusalKind& kind) {
   InterpResult out;
+  for (const auto& [addr, axis] : options.rotaryAxes)
+    if (addr != "A" && addr != "B" && addr != "C") {
+      kind = K::kNeedsMachineSetting;
+      return Error{ErrorCode::kInvalidArgument, "InterpOptions::rotaryAxes: '" + addr + "' is not a rotary address (A, B or C)"};
+    }
+  for (const auto& [addr, rad] : options.rotaryStart)
+    if (!options.rotaryAxes.count(addr) || !std::isfinite(rad)) {
+      kind = K::kNeedsMachineSetting;
+      return Error{ErrorCode::kInvalidArgument,
+                   "InterpOptions::rotaryStart: '" + addr + "' is not a rotary axis of the machine or its value is not finite"};
+    }
   Machine machine(options);
 
   auto mainProg = parseProgram(program, options.mainProgramName, options, &kind);

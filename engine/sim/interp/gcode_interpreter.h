@@ -17,7 +17,8 @@
 // Supported G codes: G0 G1 G2 G3 G4 G10 G12 G13 G17 G18 G19 G20 G21 G28 G40 G41 G42 G43 G49 G52
 // G53 G54-G59 G70 G71 G72 G73 G74 G76 G77 G80 G81 G82 G83 G84 G85 G86 G89 G90 G91 G92 G94 G98
 // G99 G103 G110-G129 G154 G187. M codes: M0 M1 M2 M3 M4 M5 M6 M8 M9 M19 M30 M88 M89 M97 M98 M99.
-// Words: N O T S F H D L X Y Z I J K R Q P. Several of these are behind InterpOptions values that
+// Words: N O T S F H D L X Y Z I J K R Q P, and A B C only for the rotary axes named in
+// InterpOptions::rotaryAxes (joint positions on G0/G1; see RotaryAxisOptions). Several of these are behind InterpOptions values that
 // default to "unset" or false (refused until the machine profile / caller sets them): G10, G52 and
 // G92 (allowOffsetChanges, plus coordinateSystem for G52/G92), G53 (allowMachineCoordinateMoves),
 // G12/G13 (circularPocketPath), G72 (boltLineFirstHole), G76/G77 (boringShift).
@@ -119,8 +120,51 @@ enum class G28LengthOffset { kUnset, kCancels, kKeeps };
 // G72 (bolt holes along a line): where the first hole is. kUnset: G72 is an error.
 enum class BoltLineFirstHole { kUnset, kAtStartPoint, kOneSpacingFromStart };
 
+// ---- Rotary axes (V5 milestone M1, RFC 0010 sections 1, 2.3, 4 and 5) ----
+// A/B/C words are joint positions in joint mode on G0/G1: degrees in the program, radians in
+// Motion. Everything the control decides is an option below with a fail-closed default. With
+// InterpOptions::rotaryAxes empty (a 3-axis machine) A, B and C stay "unsupported word" exactly as
+// before and every Motion's rotary maps are empty.
+// These enums are the one definition shared with the machine simulator (engine/sim/machine,
+// SimOptions::rotaryAxes and rapidPath use them directly; no conversion between packages).
+
+// How a feed move (G1) interpolates this joint without TCPC (machine file
+// rotary.<addr>.interpolation). kUnset: a G1 that turns this axis is "cannot verify".
+//   kJointLinear: all joints move together along a straight joint-space line (RFC 0010 2.3).
+enum class RotaryInterpolation { kUnset, kJointLinear };
+
+// How an absolute (G90) word moves this joint (machine file rotary.<addr>.wrap). kUnset: every
+// word on this axis is "cannot verify".
+//   kNotContinuous: a limited axis; the word is the joint position in degrees (G91: added to it).
+//   kUnwound: a continuous axis read like a linear one: the word is the multi-turn joint position
+//     (G91: added to it).
+//   kShortestPath: a continuous axis; the word is the target angle in [0, 360) and the control
+//     turns the shorter way. A target exactly 180 deg away, a word outside [0, 360) and G91 words
+//     are "cannot verify".
+//   kSignedDirection: a continuous axis; |word| in [0, 360) is the target angle and the sign is
+//     the direction of turn (C-0. turns negative to 0). A word whose target is the current angle
+//     (no turn or a full turn?) and G91 words are "cannot verify".
+enum class RotaryWrap { kUnset, kNotContinuous, kUnwound, kShortestPath, kSignedDirection };
+
+// Path of a rapid that moves a rotary axis together with any other axis (machine file
+// rapid_path). The interpreter only refuses with kUnset; the machine simulator builds the path.
+//   kUnset: such a rapid is "cannot verify" (a rapid that turns one rotary axis alone is fine).
+//   kSynchronized: a straight joint-space line.  kIndependentAxes: each axis at its own rate.
+enum class RapidPath { kUnset, kSynchronized, kIndependentAxes };
+
+// How F is read on a G94 feed move that turns a rotary axis (machine file
+// controller_profile.rotary_feed_g94). It changes feed checks and cycle time, never the path.
+// kUnset: a G1 that turns a rotary axis is "cannot verify". Motion::feed stays F in mm/min as
+// written; with kCombinedDegMm degrees count as mm in it.
+enum class RotaryFeedG94 { kUnset, kCombinedDegMm, kToolTip };
+
+struct RotaryAxisOptions {
+  RotaryInterpolation interpolation = RotaryInterpolation::kUnset;
+  RotaryWrap wrap = RotaryWrap::kUnset;
+};
+
 struct InterpOptions {
-  double peckClearance = 1.0;        // G83: rapid back down to this distance above the last depth
+  double peckClearance = 1.0;       // G83: rapid back down to this distance above the last depth
   double peckRetractAboveR = 0.0;    // G83: each chip-clearing retract goes this far above R (Haas Setting 52)
   double chipBreakRetract = 0.5;     // G73: retract after each peck
   double arcRadiusTolerance = 0.002; // |start-center| vs |end-center| mismatch allowed, mm
@@ -191,6 +235,17 @@ struct InterpOptions {
   std::optional<Vec3> homeG52AtStart;
   std::map<int, double> homeLengthOffsets;
   G28LengthOffset g28LengthOffset = G28LengthOffset::kUnset;
+
+  // Rotary axes the machine has, by program address ("A", "B" or "C"; any other key is an error).
+  // Empty: a 3-axis machine. See RotaryAxisOptions, RapidPath, RotaryFeedG94 above.
+  std::map<std::string, RotaryAxisOptions> rotaryAxes;
+  // Joint values of the rotary axes as the program starts (radians, as the machine stands when the
+  // program is run: the machine simulator's SimOptions::initialRotary). An address that is missing
+  // starts unknown (NaN in Motion::rotaryFrom until the first absolute word on it). Keys must be
+  // rotaryAxes keys and values finite, else the run is refused.
+  std::map<std::string, double> rotaryStart;
+  RapidPath rapidPath = RapidPath::kUnset;
+  RotaryFeedG94 rotaryFeedG94 = RotaryFeedG94::kUnset;
 };
 
 enum class MotionKind { kRapid, kLinear, kArc, kHome };
@@ -250,6 +305,17 @@ struct Motion {
   bool xWord = false;
   bool yWord = false;
   bool zWord = false;
+
+  // Rotary joints (V5 M1), keyed by program address as KinematicModel's JointValues ("A", "B",
+  // "C"): radians, joint values (not wrapped). One entry per InterpOptions::rotaryAxes key on every
+  // motion; both maps are empty on a 3-axis machine. NaN: not established yet (before the first
+  // absolute word on that axis). The joint path of the motion runs from rotaryFrom to rotaryTo
+  // (for kShortestPath / kSignedDirection the value is unwrapped, so 350 -> 10 deg on a +20 deg
+  // turn is reported as 350 -> 370 deg). Only G0/G1 blocks change them; every other motion has
+  // rotaryFrom == rotaryTo. rotaryWords: the addresses written in the source block, e.g. "BC".
+  std::map<std::string, double> rotaryFrom;
+  std::map<std::string, double> rotaryTo;
+  std::string rotaryWords;
 };
 
 // Offset changes made by the program (G10, G52, G92), in order.
