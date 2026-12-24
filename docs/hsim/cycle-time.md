@@ -64,6 +64,7 @@ placeholders it used.
 | `spindleStopSeconds` | `timing.spindle_stop_seconds` |
 | `dwellPWithoutDecimal` | `controller_profile.dwell_p_without_decimal` |
 | `skipSameToolChange` | `controller_profile.skip_same_tool_change` (a placeholder there counts as `unset`) |
+| `optionalStop` | `controller_profile.optional_stop` (a placeholder there counts as `unset`) |
 
 A value that is 0 ("not given") or listed in the machine file's `placeholders` stays unset, so
 the estimate uses the stub default and lists it in `stubsUsed`. Placeholder paths:
@@ -128,8 +129,10 @@ whole chain. It is not the control's real algorithm.
 one, P is read per `dwell_p_without_decimal` (machine file profile). Unset means it is read as
 milliseconds and reported as a stub. Tool change, spindle and coolant events take their model
 times. M00 and M01 count as zero by default, and the result reports how many there were.
-`StopHandling::kFixedSeconds` gives each stop `stop_seconds` instead. M01 counts only when
-`optionalStopSwitch` is on. A spindle reversal (M03 <-> M04, or the two reversals of each G84 /
+`StopHandling::kFixedSeconds` gives each stop `stop_seconds` instead. M01 follows
+`CycleTimeModel::optionalStop` (the machine file's `optional_stop`): `on` times it as a stop,
+`off` as zero, and `unset` as a stop (the longer estimate), listed in `stubsUsed` as
+`optional_stop` when the program has an M01 and stops are not counted as zero. A spindle reversal (M03 <-> M04, or the two reversals of each G84 /
 G74 hole) takes `spindle_reverse_seconds`.
 
 **Tool change time.** `tool_change_seconds` is the M06 itself: it includes the spindle stop
@@ -174,6 +177,7 @@ simulating again. Nothing here changes an issue or the status.
 | `stop_seconds` | 0 s | Operator time at M00/M01, if the shop wants it counted. No machine-file key |
 | `dwell_p_without_decimal` | milliseconds | Machine file `controller_profile` (listed only when it is unset) |
 | `skip_same_tool_change` | off (a full tool change) | Machine file `controller_profile.skip_same_tool_change` (listed only when it is unset and the program has an M06 of the tool already in the spindle) |
+| `optional_stop` | on (M01 stops) | Machine file `controller_profile.optional_stop` (listed only when it is unset, the program has an M01 and stops are timed, `kFixedSeconds`) |
 | `setting_10_limit_rapid_50` | OFF | No machine-file key: the shop value below is assumed |
 | `setting_44_min_feed_radius_comp` | 50 % | No machine-file key: the shop value below is assumed |
 | `setting_85_max_corner_rounding` | 0.254 mm | No machine-file key: the shop value below is assumed |
@@ -193,8 +197,8 @@ them, so `modelFromMachine` uses these values and lists the ones a program consu
 ## Limits (known, for later)
 
 - The web app uses the default stop handling (M00 and M01 count as zero seconds, and the result
-  says how many there were) and does not pass the machine file's `optional_stop` to
-  `optionalStopSwitch`.
+  says how many there were). `modelFromMachine` passes the machine file's `optional_stop`, so
+  with `kFixedSeconds` an M01 is timed per the switch.
 - The spindle tool at cycle start is not known to the web app (`initialTool = 0`), so the first
   tool the program loads always counts as a tool change.
 - S-curve (jerk-limited) profiles are not modelled: all profiles are trapezoidal.

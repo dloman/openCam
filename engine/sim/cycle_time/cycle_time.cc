@@ -245,6 +245,9 @@ Result<CycleTimeModel> modelFromMachine(const setup::MachineFile& file) {
   m.skipSameToolChange = isPlaceholder("controller_profile.skip_same_tool_change")
                              ? setup::OnOffSetting::kUnset
                              : file.profile.skipSameToolChange;
+  // The Optional Stop switch as the shop runs it (M01). A placeholder is not a confirmed value.
+  m.optionalStop = isPlaceholder("controller_profile.optional_stop") ? setup::OnOffSetting::kUnset
+                                                                      : file.profile.optionalStop;
   // Settings 10, 44, 57, 85: no keys in the machine file (format 3); shop defaults, as stubs.
   m.settingsAreStubs = true;
   return m;
@@ -517,7 +520,14 @@ Result<CycleTimeEstimate> estimateCycleTime(const std::vector<Motion>& motions,
         return 0.0;
       case EventKind::kProgramStop:
       case EventKind::kOptionalStop:
-        if (e.kind == EventKind::kOptionalStop && !model.optionalStopSwitch) return 0.0;
+        if (e.kind == EventKind::kOptionalStop) {
+          if (model.optionalStop == setup::OnOffSetting::kOff) return 0.0;
+          // Listed only where the switch changes the number (stops not counted as zero).
+          if (model.optionalStop == setup::OnOffSetting::kUnset && model.stopHandling != StopHandling::kCountZero)
+            p.record("optional_stop", 1.0, "on/off",
+                     "the Optional Stop switch is unset in the machine file: M01 is timed as a stop (the longer "
+                     "estimate)");
+        }
         if (model.stopHandling == StopHandling::kCountZero) return 0.0;
         return p.value(model.stopSeconds, "stop_seconds", kDefaultStopSeconds, "operator time at M00/M01 not measured");
     }
@@ -560,7 +570,7 @@ Result<CycleTimeEstimate> estimateCycleTime(const std::vector<Motion>& motions,
   const bool stopsZero = model.stopHandling == StopHandling::kCountZero;
   if (out.programStops > 0 && stopsZero)
     out.notes.push_back(std::to_string(out.programStops) + " M00 program stop(s) counted as zero seconds");
-  if (out.optionalStops > 0 && (!model.optionalStopSwitch || stopsZero))
+  if (out.optionalStops > 0 && (model.optionalStop == setup::OnOffSetting::kOff || stopsZero))
     out.notes.push_back(std::to_string(out.optionalStops) + " M01 optional stop(s) counted as zero seconds");
   bool unknownUsed = false;
   for (const auto& s : out.stubsUsed)

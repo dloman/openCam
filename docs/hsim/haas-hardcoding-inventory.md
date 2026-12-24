@@ -249,7 +249,7 @@ it carries a copy of the dialect.
 | cycle_time.cc:139 | `kHome` goes to 0 ("G28: machine zero") | a | `home.reference_return` |
 | cycle_time.cc:199-202 | messages "setting 85", "setting 44" | d | labels |
 | cycle_time.cc:479-482 | an unset dwell P is read as ms (stub) | a | `dwell.p_units` |
-| cycle_time.cc:488; 243 | M01 timed only with `optionalStopSwitch`; `profile.optionalStop` **not mapped** | a (gap) | `program.optional_stop.switch` |
+| cycle_time.cc:488; 243 | M01 timed only with `optionalStopSwitch`; `profile.optionalStop` **not mapped**. **Fixed**: `CycleTimeModel::optionalStop` from the machine file (unset: timed as a stop, stated) | a (gap) | `program.optional_stop.switch` |
 | program_events.cc:35 | only "M08" counts as coolant-on time | a | `coolant.*` behaviour |
 | calibration.h:5; cycle_time.h:18-19, 96 | "the shop's Haas", "shop-haas-settings.md" | d | — |
 
@@ -354,7 +354,8 @@ Inconsistencies and gaps found while making this list. None of them changes a ve
 3. ~~`capabilities.cycles` is read and never used by hsim (C).~~ Fixed per RFC 0011 decision 3:
    still never used by the simulation, but refused (`cycle_not_in_dialect`) when it names a cycle
    the dialect's row in `implementedDialects()` does not list.
-4. `profile.optionalStop` is not passed to the cycle-time model (B3).
+4. ~~`profile.optionalStop` is not passed to the cycle-time model (B3).~~ Fixed: `modelFromMachine`
+   maps it to `CycleTimeModel::optionalStop` (unset: M01 timed as a stop, listed as a stub).
 5. `boltLineFirstHole` has no machine-file key, so G72 is always refused in the pipeline (A5).
 6. ~~The writer writes `"umbrella"` as a literal (C).~~ Fixed: the writer writes the type from
    `ToolChangerSpec::type` with the reader's own name table; round-trip test `HsimSetup.ToolChangerKey`.

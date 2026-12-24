@@ -381,11 +381,31 @@ CAM_TEST(CycleTime, ProgramAndOptionalStops) {
   CAM_EXPECT_NEAR(r.value().totalSeconds, 1.0, kTol);
   CAM_EXPECT(r.value().programStops == 1 && r.value().optionalStops == 1);
   CAM_EXPECT(r.value().notes.size() == 2);
+  // Switch unset (the default) but stops count as zero: the switch changes nothing, not listed.
+  CAM_EXPECT(!hasStub(r.value(), "optional_stop"));
   m.stopHandling = StopHandling::kFixedSeconds;
   m.stopSeconds = 30.0;
-  CAM_EXPECT_NEAR(total(ms, m, in), 31.0, kTol);  // M01 switch off
-  m.optionalStopSwitch = true;
-  CAM_EXPECT_NEAR(total(ms, m, in), 61.0, kTol);
+  m.optionalStop = setup::OnOffSetting::kOff;
+  auto off = estimateCycleTime(ms, m, in);
+  CAM_ASSERT(off.ok());
+  CAM_EXPECT_NEAR(off.value().totalSeconds, 31.0, kTol);  // M01 switch off: no time
+  CAM_EXPECT(!hasStub(off.value(), "optional_stop"));
+  m.optionalStop = setup::OnOffSetting::kOn;
+  auto on = estimateCycleTime(ms, m, in);
+  CAM_ASSERT(on.ok());
+  CAM_EXPECT_NEAR(on.value().totalSeconds, 61.0, kTol);
+  CAM_EXPECT(!hasStub(on.value(), "optional_stop"));
+  // Unset: the longer estimate (as on), stated.
+  m.optionalStop = setup::OnOffSetting::kUnset;
+  auto unset = estimateCycleTime(ms, m, in);
+  CAM_ASSERT(unset.ok());
+  CAM_EXPECT_NEAR(unset.value().totalSeconds, 61.0, kTol);
+  CAM_EXPECT(hasStub(unset.value(), "optional_stop"));
+  // No M01 in the program: nothing listed.
+  in.events.pop_back();
+  auto none = estimateCycleTime(ms, m, in);
+  CAM_ASSERT(none.ok());
+  CAM_EXPECT(!hasStub(none.value(), "optional_stop"));
 }
 
 CAM_TEST(CycleTime, RejectsBadInputs) {
@@ -504,6 +524,7 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   CAM_EXPECT(!m.value().toolChangeSeconds && !m.value().spindleStartSeconds && !m.value().spindleStopSeconds);
   CAM_EXPECT(m.value().settingsAreStubs);
   CAM_EXPECT(m.value().skipSameToolChange == setup::OnOffSetting::kOn);  // shop Setting 49
+  CAM_EXPECT(m.value().optionalStop == setup::OnOffSetting::kUnset);      // shop file: not confirmed
 
   const std::string test = ::cam::testing::readDataFile("fixtures/hsim/machines/test_vmc.machine.json");
   auto tf = setup::parseMachineFile(test);
@@ -522,6 +543,7 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   CAM_EXPECT(!tm.value().spindleReverseSeconds && !tm.value().coolantOnSeconds);  // no key: stubs
   CAM_EXPECT(tm.value().settingsAreStubs);
   CAM_EXPECT(tm.value().skipSameToolChange == setup::OnOffSetting::kOff);
+  CAM_EXPECT(tm.value().optionalStop == setup::OnOffSetting::kOn);
 
   // One axis placeholder, 0 = not given, and a placeholder timing value.
   setup::MachineFile edited = tf.value();
@@ -535,9 +557,11 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   CAM_EXPECT(!em.value().toolChangeSeconds && !em.value().spindleStopSeconds && em.value().spindleStartSeconds);
   // A placeholder skip_same_tool_change is not a confirmed value: unset (the longer estimate).
   edited.placeholders.push_back({"controller_profile.skip_same_tool_change", "not confirmed"});
+  edited.placeholders.push_back({"controller_profile.optional_stop", "not confirmed"});
   auto pm = modelFromMachine(edited);
   CAM_ASSERT(pm.ok());
   CAM_EXPECT(pm.value().skipSameToolChange == setup::OnOffSetting::kUnset);
+  CAM_EXPECT(pm.value().optionalStop == setup::OnOffSetting::kUnset);
 }
 
 // Settings the machine file does not give are listed as stubs when the estimate uses them.

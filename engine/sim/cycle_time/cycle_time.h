@@ -92,7 +92,10 @@ struct CycleTimeModel {
   setup::OnOffSetting skipSameToolChange = setup::OnOffSetting::kUnset;
   StopHandling stopHandling = StopHandling::kCountZero;
   std::optional<double> stopSeconds;   // used only with kFixedSeconds
-  bool optionalStopSwitch = false;     // M01 honoured only when the operator's switch is on
+  // Optional Stop switch (machine file controller_profile.optional_stop) for M01: kOn: M01 is a
+  // stop (timed as M00); kOff: no time; kUnset: timed as a stop (the longer estimate) and listed
+  // in stubsUsed as "optional_stop" (only with kFixedSeconds: with kCountZero every stop is zero).
+  setup::OnOffSetting optionalStop = setup::OnOffSetting::kUnset;
 
   // Operator overrides for the run.
   double rapidOverride = 1.0;          // (0, 1]: Haas rapid override 5/25/50/100 %
@@ -115,8 +118,8 @@ struct CycleTimeModel {
 Status validate(const CycleTimeModel& model);
 
 // Model from the machine file: rapid rate and max feed of the joints addressed X, Y, Z, half of
-// each axis travel as the unknown-move distance, the dwell P reading and skip_same_tool_change
-// from the controller profile (a placeholder skip_same_tool_change counts as unset), and the
+// each axis travel as the unknown-move distance, the dwell P reading, skip_same_tool_change and
+// optional_stop from the controller profile (a placeholder there counts as unset), and the
 // file's "timing": axis_acceleration (per axis X, Y, Z), tool_change_seconds,
 // spindle_start_seconds, spindle_stop_seconds. A value that is 0 ("not given") or listed in the
 // file's placeholders ("timing.tool_change_seconds", "timing.axis_acceleration" for all three
@@ -230,7 +233,7 @@ struct CycleTimeEstimate {
   int toolChanges = 0;                   // kToolChange events (same-tool M06 timed in full included)
   int sameToolChangesSkipped = 0;        // kSameToolChange with skipSameToolChange kOn
   int programStops = 0;                  // M00 seen
-  int optionalStops = 0;                 // M01 seen (timed only if optionalStopSwitch)
+  int optionalStops = 0;                 // M01 seen (timed unless optionalStop is kOff)
 };
 
 // Estimates the run time of `motions`. Errors (kInvalidArgument): invalid model, events out of
