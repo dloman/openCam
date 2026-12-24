@@ -59,6 +59,26 @@ ToolAssembly rotaryTestTool();
 // Box fixture in part coordinates.
 setup::FixtureSpec boxFixture(const char* name, Vec3 lo, Vec3 hi);
 
+// NC replay on the table-table machine (card V13). tableTableSetup(): tableTableMachine() with
+// Z travel -200..200 (so the tool reaches the B axis) and the tool-change position (0, 0, 200);
+// the job: G54 (0, 0, -150) (part zero at the platter centre, so program X/Y/Z are the tool
+// tip's machine-frame coordinates at Y0), T1 rotaryTestTool() with H1 = 80, D1 = 10, fixture
+// "vise" box x -15..15, y -15..15, z 0..40, stock box x -25..25, y -25..25, z 40..60.
+setup::Setup tableTableSetup();
+// Options for it, all set: B not continuous, C shortest path, both joint-linear; rapid path
+// synchronized; G94 rotary feed combined deg/mm (interpreter); work offsets measured at B0 C0;
+// start at X0 Y0 Z200 B0 C0; M06 moves only Z.
+struct RotaryRunOptions {
+  InterpOptions interp;   // only the rotary fields are used (the rest comes from the setup)
+  SimOptions sim;
+};
+RotaryRunOptions rotaryRunOptions();
+// Interprets `program` with the setup's interpreter options plus options.interp's rotary
+// fields and simulates it (no pre-run check). An interpreter error is a kCannotVerify issue
+// with the interpreter's message, as in runProgramOnMachine.
+Result<MachineSimResult> runRotaryText(const setup::Setup& setup, const std::string& program,
+                                       const CollisionWorldFactory& factory, const RotaryRunOptions& options);
+
 // Program text from lines: "%", then each line, then "%"; line numbers start at 1 with "%".
 std::string program(const std::vector<std::string>& lines);
 

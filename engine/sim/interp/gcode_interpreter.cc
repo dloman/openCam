@@ -266,6 +266,7 @@ class Machine {
  public:
   explicit Machine(const InterpOptions& o) : opt_(o), scale_(o.controlInInch ? 25.4 : 1.0) {
     for (const auto& [addr, axis] : o.rotaryAxes) rot_[addr] = kNaN;
+    for (const auto& [addr, rad] : o.rotaryStart) rot_[addr] = radToDeg(rad);  // validated in run()
     rotBefore_ = rot_;
   }
 
@@ -1862,6 +1863,12 @@ Result<InterpResult> run(std::string_view program, const InterpOptions& options,
     if (addr != "A" && addr != "B" && addr != "C") {
       kind = K::kNeedsMachineSetting;
       return Error{ErrorCode::kInvalidArgument, "InterpOptions::rotaryAxes: '" + addr + "' is not a rotary address (A, B or C)"};
+    }
+  for (const auto& [addr, rad] : options.rotaryStart)
+    if (!options.rotaryAxes.count(addr) || !std::isfinite(rad)) {
+      kind = K::kNeedsMachineSetting;
+      return Error{ErrorCode::kInvalidArgument,
+                   "InterpOptions::rotaryStart: '" + addr + "' is not a rotary axis of the machine or its value is not finite"};
     }
   Machine machine(options);
 

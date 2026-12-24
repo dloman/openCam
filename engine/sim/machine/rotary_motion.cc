@@ -221,6 +221,16 @@ Result<double> RotaryMachineModel::resolveRotary(const std::string& address, dou
 
 Result<std::vector<std::vector<JointLeg>>> RotaryMachineModel::plan(const JointValues& from, const JointValues& to,
                                                                     bool rapid) const {
+  return planJointPaths(*kin_, opt_, from, to, rapid);
+}
+
+Result<std::vector<std::vector<JointLeg>>> planJointPaths(const KinematicModel& kin, const SimOptions& opt,
+                                                          const JointValues& from, const JointValues& to, bool rapid) {
+  const KinematicModel* kin_ = &kin;
+  const SimOptions& opt_ = opt;
+  for (const auto& a : kin.addresses())
+    if (!from.count(a) || !to.count(a) || !std::isfinite(from.at(a)) || !std::isfinite(to.at(a)))
+      return makeError(ErrorCode::kUnsupported, "the position of " + a + " is not known");
   std::vector<std::string> moving;
   bool rotaryMoves = false;
   for (const auto& a : kin_->addresses()) {

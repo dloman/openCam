@@ -83,9 +83,11 @@ build cycle_time_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" 
 MACHINE=(engine/sim/machine/det_trig.cc engine/sim/machine/line_words.cc engine/sim/machine/heightmap_mesh.cc
          engine/sim/machine/height_bound.cc engine/sim/machine/kinematics.cc
          engine/sim/machine/machine_sim.cc engine/sim/machine/result_dump.cc engine/sim/machine/rotary_motion.cc
-         engine/sim/machine/rotary_sweep.cc engine/sim/machine/tool_bodies.cc engine/sim/machine/tool_changer.cc)
+         engine/sim/machine/rotary_replay.cc engine/sim/machine/rotary_sweep.cc engine/sim/machine/tool_bodies.cc
+         engine/sim/machine/tool_changer.cc)
 build machine_fake_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" "${INTERP[@]}" \
-  "${SETUP[@]}" "${HEIGHTMAP[@]}" engine/fakes/fake_collision_world.cc "${MACHINE[@]}" engine/sim/machine/test_setup.cc \
+  "${SETUP[@]}" "${HEIGHTMAP[@]}" "${DEXEL[@]}" engine/fakes/fake_collision_world.cc "${MACHINE[@]}" \
+  engine/sim/machine/test_setup.cc \
   engine/sim/machine/det_trig_test.cc engine/sim/machine/height_bound_test.cc engine/sim/machine/kinematics_test.cc \
   engine/sim/machine/machine_sim_fake_test.cc engine/sim/machine/machine_sim_state_test.cc
 # hsim web API (A4) and the hsim fault set (V9): both link the FCL CollisionWorld adapter, and
@@ -104,6 +106,7 @@ compile_only app/core_api/web/hsim_api.cc app/core_api/web/hsim_cycle_time.cc ap
 compile_only -Wno-missing-field-initializers -Wno-unused-parameter \
   tests/hsim/fault_set.cc tests/hsim/hsim_json.cc tests/hsim/fault_set_test.cc
 compile_only tests/hsim/large_program.cc tests/hsim/large_program_test.cc tests/hsim/large_program_bench.cc
+compile_only engine/sim/machine/machine_rotary_replay_test.cc
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0

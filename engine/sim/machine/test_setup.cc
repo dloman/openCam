@@ -212,6 +212,80 @@ RotaryModelInput tableTableInput(const MachineDefinition& machine, bool tool, bo
   return in;
 }
 
+setup::Setup tableTableSetup() {
+  setup::Setup s = viseSetup();   // controller profile of the synthetic VMC
+  s.machine.id = "test-table-table";
+  s.machine.bodies.clear();
+  MachineDefinition m = tableTableMachine();
+  m.z = {-200, 200, 5000, 10000};
+  for (auto& l : m.links)
+    if (l.address == "Z") {
+      l.joint.min = -200;
+      l.joint.max = 200;
+    }
+  m.toolChangePosition = Vec3{0, 0, 200};
+  s.machine.machine = m;
+  setup::JobFile& j = s.job;
+  j.machineId = s.machine.id;
+  j.workOffsets = {{"G54", {0, 0, -150}}};
+  j.lengthOffsets = {{1, {80, 0}}};
+  j.diameterOffsets = {{1, {10, 0}}};
+  Tool t;
+  t.id = ToolId{"t1"};
+  t.number = 1;
+  t.lengthOffset = 1;
+  t.diameterOffset = 1;
+  t.assembly = rotaryTestTool();
+  j.tools = {t};
+  j.stock = Box3{{-25, -25, 40}, {25, 25, 60}};
+  j.fixtures = {boxFixture("vise", {-15, -15, 0}, {15, 15, 40})};
+  return s;
+}
+
+RotaryRunOptions rotaryRunOptions() {
+  RotaryRunOptions o;
+  o.interp.rotaryAxes["B"] = {RotaryInterpolation::kJointLinear, RotaryWrap::kNotContinuous};
+  o.interp.rotaryAxes["C"] = {RotaryInterpolation::kJointLinear, RotaryWrap::kShortestPath};
+  o.interp.rapidPath = RapidPath::kSynchronized;
+  o.interp.rotaryFeedG94 = RotaryFeedG94::kCombinedDegMm;
+  o.interp.rotaryStart = {{"B", 0.0}, {"C", 0.0}};
+  o.sim.rotaryAxes = o.interp.rotaryAxes;
+  o.sim.rapidPath = o.interp.rapidPath;
+  o.sim.workOffsetPose = {{"B", 0.0}, {"C", 0.0}};
+  o.sim.initialRotary = {{"B", 0.0}, {"C", 0.0}};
+  o.sim.initialPosition = Vec3{0, 0, 200};
+  o.sim.toolChangeXY = ToolChangeXY::kStay;
+  return o;
+}
+
+Result<MachineSimResult> runRotaryText(const setup::Setup& setup, const std::string& program,
+                                       const CollisionWorldFactory& factory, const RotaryRunOptions& options) {
+  auto inputs = setup::buildSimulationInputs(setup, {});
+  if (!inputs.ok()) return inputs.error();
+  InterpOptions iopt = inputs.value().options;
+  iopt.mainProgramName = "";
+  iopt.rotaryAxes = options.interp.rotaryAxes;
+  iopt.rapidPath = options.interp.rapidPath;
+  iopt.rotaryFeedG94 = options.interp.rotaryFeedG94;
+  iopt.rotaryStart = options.interp.rotaryStart;
+  auto interp = interpret(program, iopt);
+  if (!interp.ok()) {
+    MachineSimResult r;
+    Issue is;
+    is.message = "cannot verify: the interpreter stopped: " + interp.error().message;
+    r.issues.push_back(is);
+    r.status = RunStatus::kCannotVerify;
+    return r;
+  }
+  MachineSimInput in;
+  in.setup = &setup;
+  in.assemblies = &inputs.value().assemblies;
+  in.interp = &interp.value();
+  in.interpOptions = &iopt;
+  in.mainText = program;
+  return simulateOnMachine(in, factory, options.sim);
+}
+
 CollisionWorldFactory fakeFactory() {
   return [] { return std::unique_ptr<CollisionWorld>(new fakes::FakeCollisionWorld()); };
 }

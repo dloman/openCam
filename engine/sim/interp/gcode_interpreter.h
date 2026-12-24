@@ -125,6 +125,8 @@ enum class BoltLineFirstHole { kUnset, kAtStartPoint, kOneSpacingFromStart };
 // Motion. Everything the control decides is an option below with a fail-closed default. With
 // InterpOptions::rotaryAxes empty (a 3-axis machine) A, B and C stay "unsupported word" exactly as
 // before and every Motion's rotary maps are empty.
+// These enums are the one definition shared with the machine simulator (engine/sim/machine,
+// SimOptions::rotaryAxes and rapidPath use them directly; no conversion between packages).
 
 // How a feed move (G1) interpolates this joint without TCPC (machine file
 // rotary.<addr>.interpolation). kUnset: a G1 that turns this axis is "cannot verify".
@@ -237,6 +239,11 @@ struct InterpOptions {
   // Rotary axes the machine has, by program address ("A", "B" or "C"; any other key is an error).
   // Empty: a 3-axis machine. See RotaryAxisOptions, RapidPath, RotaryFeedG94 above.
   std::map<std::string, RotaryAxisOptions> rotaryAxes;
+  // Joint values of the rotary axes as the program starts (radians, as the machine stands when the
+  // program is run: the machine simulator's SimOptions::initialRotary). An address that is missing
+  // starts unknown (NaN in Motion::rotaryFrom until the first absolute word on it). Keys must be
+  // rotaryAxes keys and values finite, else the run is refused.
+  std::map<std::string, double> rotaryStart;
   RapidPath rapidPath = RapidPath::kUnset;
   RotaryFeedG94 rotaryFeedG94 = RotaryFeedG94::kUnset;
 };
