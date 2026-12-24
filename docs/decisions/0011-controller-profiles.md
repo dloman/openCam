@@ -46,7 +46,7 @@ Two layers, because they change at different rates:
 
 | Layer | Where | Holds | Shared by |
 |---|---|---|---|
-| dialect | `fixtures/hsim/controllers/<id>.controller.json` | codes to behaviours, modal groups, letters, lexical rules, power-up modes, register names and ranges, the **declarations** of the settings | every machine with that control generation and software |
+| dialect | `controllers/<id>.controller.json` | codes to behaviours, modal groups, letters, lexical rules, power-up modes, register names and ranges, the **declarations** of the settings | every machine with that control generation and software |
 | settings | machine file, `controller_settings` (today's `controller_profile`, renamed) | the **values** of the declared settings, read off this machine's settings pages | one machine |
 
 **Versions.**
@@ -415,15 +415,17 @@ suite (section 7), local to `engine/sim/interp`.
 
 ## Decision
 
-Left for the founder. Open questions:
-1. Two layers (dialect file plus `controller_settings` in the machine file, recommended) or one
-   file per machine?
-2. Do shop rules that are really control alarms (Setting 15 H/T agreement, today
-   `shop_rules.h_must_match_t`) move to the profile?
+Decided by the founder (2026-12-23):
+1. Two layers: the shared dialect file and the per-machine `controller_settings` in the machine
+   file ("they are different things").
+2. Control alarms that hsim modelled as shop rules move to where they belong: the behaviour (for
+   example Setting 15, H must agree with T, else alarm) is declared in the dialect profile, and its
+   on/off value for a given machine sits in that machine's `controller_settings`.
+4. Profiles live in a top-level `controllers/` directory.
+
+Still open:
 3. Should `capabilities.cycles` (RFC 0007, for posts) be checked against the profile's cycles,
    or derived from the profile?
-4. Where do profiles live: `fixtures/hsim/controllers/` (proposed), or a top-level `controllers/`
-   that the web app can offer to users?
 5. Is step 8 (message rewording) wanted at all?
 
 ## Proposed task cards (scopes only)
@@ -431,11 +433,11 @@ Left for the founder. Open questions:
 | Card | Scope | Owns |
 |---|---|---|
 | C1 | parity dump and baseline test | `tests/hsim/parity` |
-| C2 | `hsim.controller/1` reader, writer, compile, fuzz, format doc, Haas profile, K1 skeleton | `engine/sim/controller`, `fixtures/hsim/controllers`, `docs/formats` |
+| C2 | `hsim.controller/1` reader, writer, compile, fuzz, format doc, Haas profile, K1 skeleton | `engine/sim/controller`, `controllers`, `docs/formats` |
 | C3 | interpreter dispatch on behaviours, power-up and lexical rules from the dialect | `engine/sim/interp` |
 | C4 | settings into the dialect, label-based messages, no Haas defaults | `engine/sim/interp`, `engine/sim/setup` |
 | C5 | `hsim.machine/4` / `hsim.job/4` readers and writer (shared with V14), v3 bound to the Haas profile, profile-must-load check (replaces V19) | `engine/sim/setup`, `docs/formats` |
 | C5a | v3 to v4 converter, fixture conversion with parity proof, docs, web editor opens v3 and saves v4 | `tools/hsim`, `fixtures/hsim`, `tests/hsim`, `app/web`, `docs/hsim` |
 | C6 | pre-run scanner, machine line words, cycle-time events off raw codes | `engine/sim/setup`, `engine/sim/machine`, `engine/sim/cycle_time` |
-| C7 | behaviour conformance suite, relabelled and LinuxCNC-like profiles | `engine/sim/interp/conformance`, `fixtures/hsim/controllers` |
+| C7 | behaviour conformance suite, relabelled and LinuxCNC-like profiles | `engine/sim/interp/conformance`, `controllers` |
 | C8 | optional message wording | `engine/sim/*` |
