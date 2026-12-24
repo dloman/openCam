@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# Card C2 (RFC 0011 step 2): controller profiles, format hsim.controller/1
+# (docs/formats/hsim-controller.md). The behaviour catalogue, the profile reader and writer, and
+# compile(profile, settings) -> Dialect. Not wired into the interpreter or the setup readers yet
+# (cards C3-C5).
+cc_library(
+    name = "controller",
+    srcs = [
+        "behaviour_catalogue.cc",
+        "controller_profile.cc",
+        "dialect.cc",
+    ],
+    hdrs = [
+        "behaviour_catalogue.h",
+        "controller_profile.h",
+        "dialect.h",
+    ],
+    deps = [
+        "//engine/tools:json_doc",
+        "//engine/types",
+    ],
+)
+
+# Reader, writer, validation and compile, with the shipped profiles (also built by
+# tools/dev/smoke_build.sh).
+cc_test(
+    name = "controller_test",
+    size = "small",
+    srcs = [
+        "controller_fuzz_test.cc",
+        "controller_profile_test.cc",
+        "controller_test_data.h",
+        "dialect_test.cc",
+    ],
+    data = ["//controllers:profiles"],
+    deps = [
+        ":controller",
+        "//engine/testing",
+    ],
+)
+
+# The Haas classic profile lists exactly the codes, letters, modal groups and power-up modes the
+# interpreter accepts today, probed from the interpreter itself so the two cannot drift.
+cc_test(
+    name = "haas_profile_coverage_test",
+    size = "small",
+    srcs = [
+        "controller_test_data.h",
+        "haas_profile_coverage_test.cc",
+    ],
+    data = ["//controllers:profiles"],
+    deps = [
+        ":controller",
+        "//engine/sim/interp:gcode_interpreter",
+        "//engine/testing",
+    ],
+)
