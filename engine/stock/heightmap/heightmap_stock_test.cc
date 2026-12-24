@@ -482,6 +482,24 @@ CAM_TEST(HeightMapStock, ArcRemovalNeverDeeperThanTheAnalyticSweptTool) {
   CAM_EXPECT(cut > 100000);
 }
 
+// The real tool stands exactly at an arc's end point, so a rapid retract from there meets no
+// material: the full tool is cut at every chord vertex besides the inner tool along the chord
+// (posted_program_check's contour fixture found this).
+CAM_TEST(HeightMapStock, RetractFromTheEndOfAnArcIsClean) {
+  HeightMapStock s(0.5);
+  auto base = s.createBox(Box3{{-20, -20, -20}, {120, 80, 0}});
+  CAM_ASSERT(base.ok());
+  Toolpath tp;
+  tp.start = {-5, 0, -2};
+  tp.moves.push_back(ArcMove{{-10, 5, -2}, {-10, 0, 0}, Plane::kXY, true, 0, 1200, MoveType::kCutting});
+  tp.moves.push_back(LinearMove{{-10, 5, 25}, 0.0, MoveType::kRapid});
+  auto r = s.remove(base.value(), tp, flat10());
+  CAM_ASSERT(r.ok());
+  CAM_EXPECT(r.value().issues.empty());
+  // Without the end points the inner tool (r 5 - dev) would have left the cells between
+  // 5 - dev and 5 from (-10, 5) standing, and the retract would be a rapid into stock.
+}
+
 // removeWithin: deviations widen the checks and narrow the cut; zero deviations change nothing.
 CAM_TEST(HeightMapStock, RemoveWithinDeviation) {
   HeightMapStock s(0.25);

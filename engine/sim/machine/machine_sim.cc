@@ -1873,7 +1873,7 @@ class Simulator {
   }
 
   std::vector<Seg> rapidSegments(const Q& a, const Q& b) const {
-    std::vector<Seg> segs{{a, b, 0.0}};
+    std::vector<Seg> segs{{a, b, 0.0, {}}};
     // Dog-leg: every axis at its own rapid rate, all starting together.
     std::array<double, 3> t{};
     bool ok = true;
@@ -1902,7 +1902,7 @@ class Simulator {
         p[k] = a[k] + (d < 0 ? -s : s);
       }
       if (T == times.back()) p = b;
-      segs.push_back({prev, p, 0.0});
+      segs.push_back({prev, p, 0.0, {}});
       prev = p;
     }
     return segs;
@@ -2216,8 +2216,9 @@ class Simulator {
       double chordDev = 0.0;
       if (!arcChords(m, off, pts, extra, why, &arcExtremes, &chordDev)) return fail(why);
       // In the XY plane the chord's Z is exact (linear on both); in XZ / YZ the deviation is in
-      // a plane that contains Z, so it counts both across and up or down.
-      stockDev = {chordDev, m.plane == Plane::kXY ? 0.0 : chordDev};
+      // a plane that contains Z, so it counts both across and up or down. The chord vertices
+      // are on the arc (endsOnPath).
+      stockDev = {chordDev, m.plane == Plane::kXY ? 0.0 : chordDev, true};
       if (!helixKnown) {
         // Uncommanded helical axis that the interpreter has elsewhere: it stays on the machine.
         if (!known(q_[wax])) return fail(std::string(kAxisName[wax]) + " machine position unknown on an arc");
@@ -2278,8 +2279,8 @@ class Simulator {
       }
     }
     for (const auto& ep : extraPaths)
-      for (std::size_t k = 0; k + 1 < ep.size(); ++k) segs.push_back({ep[k], ep[k + 1], 0.0});
-    if (path.size() == 1) segs.push_back({q_, q_, extra});
+      for (std::size_t k = 0; k + 1 < ep.size(); ++k) segs.push_back({ep[k], ep[k + 1], 0.0, {}});
+    if (path.size() == 1) segs.push_back({q_, q_, extra, stockDev});
     // Positioning feed: the path stays the programmed straight line (or arc), segs above, but
     // for the stock it is a rapid: flutes entering stock are kRapidIntoStock, no own-cut
     // re-check of the shank/holder, and V2 sees it as a rapid (its second check reports a
@@ -3052,8 +3053,10 @@ class Simulator {
     std::map<std::size_t, Finding> first;  // body -> first contact (else first near miss)
     for (std::size_t k = 0; k < pieces.size(); ++k) {
       if (k > 0) {
-        if (auto st = stock_->removeNow(assembly_, {{tipInSetup(pieces[k - 1].a), tipInSetup(pieces[k - 1].b)}},
-                                        pieces[k - 1].stockDev);
+        // A piece of a chord: its ends are not on the arc, so not endsOnPath.
+        stock::HeightMapStock::Deviation dev = pieces[k - 1].stockDev;
+        dev.endsOnPath = false;
+        if (auto st = stock_->removeNow(assembly_, {{tipInSetup(pieces[k - 1].a), tipInSetup(pieces[k - 1].b)}}, dev);
             !st.ok()) {
           stockBroken("height map: " + st.error().message);
           return;

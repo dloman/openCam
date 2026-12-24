@@ -152,11 +152,16 @@ collision risk.
   cylinder grown by the deviation. On a rapid the cutter check uses the **outer tool** (radius
   R + dev, profile min(P(d - dev), P(d + dev))), which finds every cell any real position cuts.
   The number of chords and their vertices are unchanged, so every cell is cut no deeper than
-  before. For straight moves (deviation 0) the code takes exactly the old steps.
+  before. The chord vertices lie on the arc, so the full tool standing at each vertex is cut
+  too (`Deviation::endsOnPath`). Otherwise the inner tool would leave a thin ring around the
+  arc's end point, and a retract from there would be a false "rapid into stock". The contour
+  fixture of `posted_program_check_test` showed this; `RetractFromTheEndOfAnArcIsClean` pins it.
+  For straight moves (deviation 0) the code takes exactly the old steps.
 - **V4** (`arcChords`, `StockTracker`). V4 cuts arcs into chords itself (0.01 mm) and gave them
   to the height map as straight moves. `arcChords` now also returns the bound
   D^2 (R + 2|r1 - r0| / |sweep|) / 8 + 1e-9: the same argument, with the radius allowed to vary
-  linearly. The chords go through the new `HeightMapStock::removeWithin`. XY arcs deviate only
+  linearly. The chords go through the new `HeightMapStock::removeWithin`, with `endsOnPath`
+  (not for `ownCut`'s pieces of a chord, whose ends are not on the arc). XY arcs deviate only
   across; XZ and YZ arcs also up and down, so for those the cut is raised and the checks
   lowered. Clearances (`Seg::extra`) are untouched.
 - **Tests.** `ArcChordsNeverCutInsideTheRealTool` (exact ring), `ArcRemovalNeverDeeperThanTheAnalyticSweptTool`
@@ -165,7 +170,7 @@ collision risk.
   `RemoveWithinDeviation`, `ZeroDeviationIsBitIdenticalToRemove`, and the V4 arc-island test.
   The first two and the V4 test fail without the fix.
 - **Haas results.** `machine_result_dump` is byte-identical before and after (every manifest
-  case and the 20k-motion synthetic program). No verdict in the fault and clean sets depends on
+  case and the 20k-motion synthetic program, on the fast and on the reference path). No verdict in the fault and clean sets depends on
   material within 0.01 mm inside an arc. The four cases with arcs (C01, C03, C09, F27) record
   only the initial stock snapshot, so no stock volume after an arc appears in the dump.
 

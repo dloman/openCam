@@ -43,8 +43,11 @@ class HeightMapStock final : public StockModel {
   // How far the real tool tip may be from a move's straight line, at the same parameter along
   // it (a caller that cut an arc into chords itself, such as V4): within `horizontal` mm in XY
   // and `vertical` mm in Z. Both >= 0.
+  // endsOnPath: the move's two end points are on the real path (deviation zero there, as for
+  // arc chord vertices); remove() then also cuts the full tool standing at each end point.
   struct Deviation {
     double horizontal = 0.0, vertical = 0.0;
+    bool endsOnPath = false;
   };
   // remove() for a toolpath whose move k stands for a real path within deviation[k] of it
   // (deviation.size() == moves.size()). Conservative both ways: material is removed only where

@@ -215,6 +215,7 @@ Status segmentsOf(const Toolpath& tp, double chordTol, const std::vector<HeightM
     pts.back() = arc.to;
     HeightMapStock::Deviation dev = given;
     dev.horizontal += r * D * D / 8.0 + snap + 1e-9;
+    dev.endsOnPath = moveDev == nullptr || given.endsOnPath || (given.horizontal == 0.0 && given.vertical == 0.0);
     for (int k = 1; k <= n; ++k) {
       segs.push_back({pts[static_cast<std::size_t>(k) - 1], pts[static_cast<std::size_t>(k)], dev});
       moveOf.push_back(mi);
@@ -350,16 +351,27 @@ Result<RemovalResult> HeightMapStock::removeImpl(SnapshotId base, const Toolpath
     }
     // Removal with the inner tool (lowestAt outer = false, segment raised by dz): only what
     // every real tool position cuts. For dh = dz = 0 these are the segment and tool as given.
+    // When the segment's end points are on the real path (dev.endsOnPath: arc chord vertices),
+    // the full tool standing at each end point is cut too: the real tool is exactly there, so
+    // this removes nothing the real tool leaves, and a retract from the end of an arc does not
+    // meet a ring of material the inner tool left around its end point.
     const Seg si{s.a + Vec3{0, 0, dz}, s.b + Vec3{0, 0, dz}, {}};
+    const bool ends = !exact && s.dev.endsOnPath;
     // Same reasoning for the cutter: every height lowestAt() returns is at least the segment's
     // lowest z plus the profile's lowest offset (0, or the cone's offset at R if negative), so
-    // a segment wholly above the stock top neither removes nor reports anything.
-    if (std::min(si.a.z, si.b.z) + cutterMinOffset >= g->top) continue;
+    // a segment wholly above the stock top neither removes nor reports anything. (The bound
+    // and this test use s, not si: s is at or below si, and its end points are the end-point
+    // tools' tips, so both stay below everything computed here.)
+    if (std::min(s.a.z, s.b.z) + cutterMinOffset >= g->top) continue;
     forCells(*g, si, R, [&](int i, int j) {
       if (g->empty(i, j)) return;  // cut through: nothing left to hit or remove
       double& h = g->at(i, j);
-      if (lowestBound(si, g->center(i, j), tool.cutter) >= h) return;  // cannot cut this cell
-      const double low = lowestAt(si, g->center(i, j), tool.cutter, dh, false);
+      if (lowestBound(s, g->center(i, j), tool.cutter) >= h) return;  // cannot cut this cell
+      double low = lowestAt(si, g->center(i, j), tool.cutter, dh, false);
+      if (ends) {
+        low = std::min(low, lowestAt(Seg{s.a, s.a, {}}, g->center(i, j), tool.cutter));
+        low = std::min(low, lowestAt(Seg{s.b, s.b, {}}, g->center(i, j), tool.cutter));
+      }
       if (low < h - kEps) {
         if (exact && isRapid[k] && lastRapidIssue != mi) {
           out.issues.push_back({StockIssue::Kind::kRapidIntoStock, mi, s.b});
