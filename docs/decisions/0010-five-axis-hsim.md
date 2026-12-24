@@ -94,7 +94,7 @@ Contents (all kept in the final design):
 - Stock: the **dexel stock** (section 3) with its Z grid. It is carried on the workpiece link,
   cut in the workpiece frame from tool poses in any orientation, and exported per tile into the
   CollisionWorld.
-- Setup: the new keys of section 4, added to the existing formats in place (beta, no version bump), with the rotary keys required for rotary
+- Setup: `hsim.machine/4` and `hsim.job/4` (section 4), with the rotary keys required for rotary
   machines and every mode allowed to be `"unset"`.
 - The K1 fault set started (section 6): every case that needs only M1.
 
@@ -316,7 +316,7 @@ Per-tile spacing (fine tiles only where small tools, thin walls or fixtures are)
 option inside `engine/stock/dexel`, if memory is tight; it needs its own tests at the boundary
 between tiles of different spacing. None of this changes `engine/types` or `engine/ports`.
 
-### 4. Setup format additions (in place; see the Decision section)
+### 4. Setup format additions (`hsim.machine/4`, `hsim.job/4`)
 
 By the format's version rules, a new allowed meaning is a new version. Readers accept 3 and 4;
 writers write 4. A version 3 file with rotary joints still loads, as today, but a run on it is
@@ -535,7 +535,7 @@ would move `wrap` into `Joint` and add a tool axis to `LinearMove`, and it would
 | V11 | M1 | rotary sweep with the 2.1 bound, level-1 rotary bound, rotary travel and rates | `engine/sim/machine` |
 | V12 | M1 | dexel stock (Z grid, tiles, posed-tool cuts, export mesh), StockModel conformance, benchmark against the height map | `engine/stock/dexel` |
 | V13 | M1 | machine sim on the dexel stock in the workpiece frame; cuts under rotation; Haas parity run | `engine/sim/machine` |
-| V14 | M1, M2 | the section 4 keys in the machine/job readers and writers (in place), docs | `engine/sim/setup`, `docs/formats` |
+| V14 | M1, M2 | `hsim.machine/4` and `hsim.job/4` readers and writers (all fixtures moved, no /3 reader), docs | `engine/sim/setup`, `docs/formats` |
 | V15 | M2 | the K1's control modes, split per mode once InfiMaker answers; K1 tool changer | `engine/sim/*` |
 | V16 | M3 | TCPC: table-table IK, joint-path bound, singularity handling | `engine/sim/machine` |
 | V17 | M4 | tri-dexel X/Y grids, contoured display, viewer animating rotary links (with A4) | `engine/stock/dexel`, `app/web` |
@@ -587,10 +587,10 @@ Decided by the founder:
   our own series code.
 - 2026-12-23: stock model: tri-dexel, written in our own code, accepted (sparse voxels stay the
   fallback).
-- 2026-12-23: formats: this is beta software, so the new keys go into the existing machine and
-  job formats in place, with no version bump and no compatibility readers until 1.0. Safety rules
-  stay: unknown keys are refused and "unset" means cannot verify. Where section 4 says `/4`, read
-  "the current format". Controller profiles (RFC 0011) may reshape these files further.
+- 2026-12-23: formats: `hsim.machine/4` and `hsim.job/4`. Beta software, so no compatibility
+  readers for version 3: every fixture and doc moves to `/4` in the same change. Safety rules stay:
+  unknown keys are refused and "unset" means cannot verify. Controller profiles (RFC 0011) may
+  reshape these files further before 1.0.
 - 2026-12-23: dynamic resolution (section 3a) added at the founder's request: automatic spacing
   per job plus re-checking borderline motions at a finer spacing, for both machines (card V20).
 
@@ -598,6 +598,6 @@ Still to decide:
 1. (decided above)
 2. (decided above: tri-dexel)
 3. (decided above: fdlibm)
-4. (decided above: in place, no version bump)
+4. (decided above: `/4`, no compatibility readers)
 5. whether V19 (controller check) goes in now, ahead of everything else;
 6. who sends the questions in section 6 to InfiMaker.
