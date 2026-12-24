@@ -134,7 +134,7 @@ Known refusals with specific messages. Each becomes a profile `refuse` entry, ke
 | 91-95 | `DwellPUnits` | a | `dwell.p_units` |
 | 100-108 | `CircularPocketPath` (assumed lead-in) | a | `pocket.circular.path` |
 | 110-118 | `G28LengthOffset`, citing the Haas workbook | a | `home.reference_return.length_offset_after` |
-| 120-121 | `BoltLineFirstHole` (never set by setup, so G72 is always refused in the pipeline) | a | `pattern.bolt_line.first_hole` |
+| 120-121 | `BoltLineFirstHole` (never set by setup, so G72 is always refused in the pipeline). **Fixed**: machine file key `controller_profile.g72_first_hole` (optional, absent = unset = refused as before) | a | `pattern.bolt_line.first_hole` |
 | 165-169 | **non-unset defaults**: peckClearance 1.0, chipBreakRetract 0.5, arcRadiusTolerance 0.002, blockDelete true | a (Haas-like defaults) | dialect, default unset |
 | 166, 170 | "Haas Setting 52", "Haas Setting 9" | d | labels |
 | 183 | maxSubprogramNesting 4 (a default) | a | `max_nesting` setting |
@@ -275,7 +275,7 @@ it carries a copy of the dialect.
 | prerun_check.cc:194-199 | M30/M2/M99 and M97/M98 reset the known tool | a (numbers) | `program.end`, `call.*` |
 | prerun_check.cc:302-306 | message "Setting 33 HAAS" | d | label |
 | prerun_check.cc:395-396 | "Haas power-up offset is G54" | a | `power_up.work_offset` |
-| prerun_check.cc:536-570 | `buildSimulationInputs` maps each profile key to an `InterpOptions` field by hand (Settings 27, 33 in comments); comp style must be fanuc; `boltLineFirstHole` never set | a | `compile(profile, settings)` |
+| prerun_check.cc:536-570 | `buildSimulationInputs` maps each profile key to an `InterpOptions` field by hand (Settings 27, 33 in comments); comp style must be fanuc; `boltLineFirstHole` ~~never set~~ set from `g72_first_hole` | a | `compile(profile, settings)` |
 | prerun_check.h:46, 56-62, 87-93, 176-185 | header lists the same codes | d | — |
 | hsim_setup_writer.cc:114-120 | writes `coordinate_system: "haas"` | a | profile value |
 | hsim_setup_writer.cc:205 | ~~writes `"type": "umbrella"` as a literal, not from `tc->type`~~ **fixed**: written from `tc->type` through the reader's name table (`toolChangerTypeName`) | a (small bug) | from the type |
@@ -356,7 +356,9 @@ Inconsistencies and gaps found while making this list. None of them changes a ve
    the dialect's row in `implementedDialects()` does not list.
 4. ~~`profile.optionalStop` is not passed to the cycle-time model (B3).~~ Fixed: `modelFromMachine`
    maps it to `CycleTimeModel::optionalStop` (unset: M01 timed as a stop, listed as a stub).
-5. `boltLineFirstHole` has no machine-file key, so G72 is always refused in the pipeline (A5).
+5. ~~`boltLineFirstHole` has no machine-file key, so G72 is always refused in the pipeline (A5).~~
+   Fixed: optional `controller_profile.g72_first_hole` (`unset` / `at_start_point` /
+   `one_spacing_from_start`; absent = `unset`, G72 still refused); reader, writer, docs, tests.
 6. ~~The writer writes `"umbrella"` as a literal (C).~~ Fixed: the writer writes the type from
    `ToolChangerSpec::type` with the reader's own name table; round-trip test `HsimSetup.ToolChangerKey`.
 7. Three tokenizers (interpreter, V4 line words, pre-run scan) each carry the lexical rules

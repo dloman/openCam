@@ -228,7 +228,9 @@ std::string writeMachineFile(const MachineFile& f) {
   static const char* const kPocketPath[] = {"unset", "semicircle_lead_in"};
   o += "    \"circular_pocket_path\": " + quoted(kPocketPath[static_cast<int>(p.circularPocketPath)]) + ",\n";
   // Optional when reading (absent = unset); always written, so a placeholder can name it.
-  o += "    \"g53_ignores_length_offset\": " + yesNoText(p.g53IgnoresLengthOffset) + "\n";
+  o += "    \"g53_ignores_length_offset\": " + yesNoText(p.g53IgnoresLengthOffset) + ",\n";
+  // Optional when reading (absent = unset); always written, so a placeholder can name it.
+  o += "    \"g72_first_hole\": " + quoted(g72FirstHoleName(p.g72FirstHole)) + "\n";
   o += "  },\n";
   const MachineTiming& t = f.timing;
   o += "  \"timing\": {\"axis_acceleration\": " + vec(t.axisAcceleration) +

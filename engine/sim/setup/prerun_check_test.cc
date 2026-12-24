@@ -2,6 +2,8 @@
 // Copyright (C) 2026 The cam contributors
 // Pre-run validation (tasks/V7.md), the program scan it uses, and the simulation inputs built
 // from a setup.
+#include <cmath>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -471,6 +473,39 @@ CAM_TEST(PrerunCheck, DialectCyclesMatchTheInterpreter) {
     if (!accepted(c)) testing::reportFailure(__FILE__, __LINE__, "dialect lists " + c + " but the interpreter refuses it");
   for (const char* c : {"G87", "G88", "G75", "G78", "G79", "G80.5"})
     if (accepted(c)) testing::reportFailure(__FILE__, __LINE__, std::string("interpreter accepts ") + c + ", not listed");
+}
+
+// Gap 5: g72_first_hole reaches the interpreter. Unset keeps G72 refused; a value lets the
+// pipeline run G72.
+CAM_TEST(SimulationInputs, G72FirstHoleFromTheProfile) {
+  const std::string prog = "G21 G90 G54 G17\nT1 M06\nG00 X0. Y0. Z10. S1000 M03\nG99 G81 Z-3. R2. F100. L0\n"
+                           "G72 I10. J30. L3\nG80\nM30\n";
+  Setup s = viseBasicSetup();
+  CAM_ASSERT(s.machine.profile.g72FirstHole == sim::BoltLineFirstHole::kUnset);
+  auto unset = buildSimulationInputs(s, {});
+  CAM_ASSERT(unset.ok());
+  CAM_EXPECT(unset.value().options.boltLineFirstHole == sim::BoltLineFirstHole::kUnset);
+  auto refused = sim::interpret(prog, unset.value().options);
+  CAM_EXPECT(!refused.ok() && refused.error().message.find("G72") != std::string::npos);
+  double firstX[2] = {0, 0};
+  int k = 0;
+  for (sim::BoltLineFirstHole v : {sim::BoltLineFirstHole::kAtStartPoint, sim::BoltLineFirstHole::kOneSpacingFromStart}) {
+    s.machine.profile.g72FirstHole = v;
+    auto in = buildSimulationInputs(s, {});
+    CAM_ASSERT(in.ok());
+    CAM_EXPECT(in.value().options.boltLineFirstHole == v);
+    auto r = sim::interpret(prog, in.value().options);
+    if (!r.ok()) testing::reportFailure(__FILE__, __LINE__, "G72 refused: " + r.error().message);
+    CAM_ASSERT(r.ok());
+    // First rapid after the cycle definition goes to the first hole.
+    const auto& ms = r.value().motions;
+    for (std::size_t i = 1; i < ms.size(); ++i)
+      if (ms[i].line == 5) { firstX[k] = ms[i].to.x; break; }
+    ++k;
+  }
+  // At the start point vs one spacing (10 mm at 30 degrees) along the line.
+  CAM_EXPECT_NEAR(firstX[0], 0.0, 1e-9);
+  CAM_EXPECT_NEAR(firstX[1], 10.0 * std::cos(std::numbers::pi / 6), 1e-9);
 }
 
 CAM_TEST(PrerunCheck, MachineProblems) {

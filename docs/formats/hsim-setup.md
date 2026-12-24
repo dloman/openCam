@@ -10,7 +10,8 @@ schema. The optional job key `boring_bars` (2026-12-22) was added to version 3 w
 version number, by decision for task V4: every version 3 file without it reads and writes
 exactly as before, and a reader that predates the key refuses a file that uses it (unknown
 key), so no file is ever read "mostly". The optional machine keys `shop_rules.positioning_feed`
-and `tool_changer` (2026-12-22) were added the same way. Reader and writer:
+and `tool_changer` (2026-12-22), and the controller profile's optional `g53_ignores_length_offset`
+and `g72_first_hole` (2026-12-23), were added the same way. Reader and writer:
 `engine/sim/setup/hsim_setup.h`; pre-run checks and simulation inputs:
 `engine/sim/setup/prerun_check.h`. Examples: `fixtures/hsim/`.
 
@@ -112,7 +113,8 @@ hsim needs everything the control knows that the program does not say. It comes 
     "g28_cancels_length_offset": "unset",
     "tool_change_xy": "unset",
     "circular_pocket_path": "unset",
-    "g53_ignores_length_offset": "unset"
+    "g53_ignores_length_offset": "unset",
+    "g72_first_hole": "unset"
   },
   "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2,
              "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
@@ -227,6 +229,7 @@ allows it; the interpreter then refuses the codes that depend on them ("cannot v
 | `tool_change_xy` | `unset`, `stay`, `tool_change_position` | What X and Y do at M06 (Z always goes to `tool_change_position` Z). The machine model (V4) uses it for the tool-change move; `unset` falls back to `SimOptions::toolChangeXY` (default: X and Y unknown after M06, fail closed) |
 | `circular_pocket_path` | `unset`, `semicircle_lead_in` | G12/G13 tool path; `InterpOptions::circularPocketPath`. The manual gives the words but not the lead-in. `semicircle_lead_in` (an assumption for the machinist to confirm against the control's graphics): from the centre, a half circle of diameter equal to the path radius to the +X side of the finish circle, the full circle, a half circle back to the centre, all at F, CW for G12 and CCW for G13. Only the I-only form is modelled (K/Q multi-pass refused). `unset`: G12/G13 are "cannot verify" |
 | `g53_ignores_length_offset` | `true`, `false`, `"unset"` (a JSON bool or the string); **optional** when reading, absent = `"unset"` (the writer always writes it) | Whether a G53 Z move made with G43 still active ignores the tool length offset (the Fusion 360 Haas post retracts with `G53 G0 Z0.` and leaves G43 on; the 2005 workbook only says to program G49 with G53). `InterpOptions::g53IgnoresLengthOffset`, true only for `true`: the G53 move goes to the commanded machine Z with no offset (as the machine model places every G53 move), G43 stays modal, and a block that moves Z in program coordinates (Z word, canned cycle, G12/G13, pattern, G28) is "cannot verify" until a G43 H or G49 block, because what H does after the G53 is not documented. `false` (the control applies H in G53) is not modelled. `unset` or `false`: G53 Z with G43 active is "cannot verify" at its line |
+| `g72_first_hole` | `unset`, `at_start_point`, `one_spacing_from_start`; **optional** when reading, absent = `"unset"` (the writer always writes it) | G72 (bolt holes along a line, L holes I apart at J degrees): where the first hole is. `at_start_point`: the first hole is at the position before the G72 block; `one_spacing_from_start`: one spacing I along the line from it. `InterpOptions::boltLineFirstHole`. `unset`: G72 is "cannot verify" (the manual does not say; the machinist confirms it in graphics mode) |
 | `skip_same_tool_change` | `unset`, `off`, `on` | Setting 49. For an M06 that asks for the tool already in the spindle (spindle tool known), the machine model (V4) moves nothing when `on`, runs the full tool-change move when `off`, and when `unset` sweeps the move in case it happens and then treats Z as unknown (fail closed: the next motions cannot be verified until Z is known again). The cycle-time estimate follows the same setting: `on` no time, `off` a full tool change, `unset` a full tool change (the longer estimate, listed as a stub); a placeholder counts as `unset` there |
 
 The setting numbers are the founder's to confirm against the shop's control generation.

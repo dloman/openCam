@@ -202,7 +202,8 @@ struct SimulationInputs {
 // seconds -> kSeconds), g76_g77_shift -> boringShift (Setting 27), coordinate_system ->
 // coordinateSystem (Setting 33), g154_selects_work_offset -> g154SelectsWorkOffset (true only
 // when the file says true), optional_stop -> optionalStop, circular_pocket_path ->
-// circularPocketPath, g28_cancels_length_offset -> g28LengthOffset (true kCancels, false kKeeps).
+// circularPocketPath, g28_cancels_length_offset -> g28LengthOffset (true kCancels, false kKeeps),
+// g72_first_hole -> boltLineFirstHole.
 // Job -> InterpOptions: work offsets, G52 at start and H totals -> homeWorkOffsets /
 // homeG52AtStart / homeLengthOffsets (program position of machine home after G28). allowOffsetChanges and
 // allowMachineCoordinateMoves are true: the machine model (V4) places G53 moves and applies

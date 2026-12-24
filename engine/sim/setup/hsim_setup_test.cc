@@ -1160,6 +1160,36 @@ CAM_TEST(HsimSetup, G53IgnoresLengthOffsetKey) {
   machineRoundTrip(with("false"));
 }
 
+// g72_first_hole (inventory gap 5): optional when reading (absent = unset), "unset" /
+// "at_start_point" / "one_spacing_from_start"; always written.
+CAM_TEST(HsimSetup, G72FirstHoleKey) {
+  const std::string m = testMachineText();
+  auto absent = parseMachineFile(m);
+  CAM_ASSERT(absent.ok());
+  CAM_EXPECT(absent.value().profile.g72FirstHole == sim::BoltLineFirstHole::kUnset);
+  CAM_EXPECT(writeMachineFile(absent.value()).find(R"("g72_first_hole": "unset")") != std::string::npos);
+  auto shop = parseMachineFile(testdata::shopMachineText());
+  CAM_ASSERT(shop.ok());
+  CAM_EXPECT(shop.value().profile.g72FirstHole == sim::BoltLineFirstHole::kUnset);
+  const std::string anchor = R"("circular_pocket_path": "semicircle_lead_in")";
+  auto with = [&](const std::string& v) {
+    return REPLACE(m, anchor, std::string(anchor) + ",\n    \"g72_first_hole\": " + v);
+  };
+  const std::pair<const char*, sim::BoltLineFirstHole> values[] = {
+      {"\"unset\"", sim::BoltLineFirstHole::kUnset},
+      {"\"at_start_point\"", sim::BoltLineFirstHole::kAtStartPoint},
+      {"\"one_spacing_from_start\"", sim::BoltLineFirstHole::kOneSpacingFromStart}};
+  for (const auto& [text, value] : values) {
+    auto f = parseMachineFile(with(text));
+    CAM_ASSERT(f.ok());
+    CAM_EXPECT(f.value().profile.g72FirstHole == value);
+    CAM_EXPECT(writeMachineFile(f.value()).find(std::string("\"g72_first_hole\": ") + text) != std::string::npos);
+    machineRoundTrip(with(text));
+  }
+  EXPECT_MACHINE_ERROR(with("\"first\""), ErrorCode::kInvalidArgument, "g72_first_hole: unknown value \"first\"");
+  EXPECT_MACHINE_ERROR(with("true"), ErrorCode::kParse, "g72_first_hole");
+}
+
 // shop_rules.positioning_feed: optional when reading (absent = unset), a feed in mm/min > 0 or
 // "unset"; always written.
 CAM_TEST(HsimSetup, PositioningFeedKey) {
@@ -1400,7 +1430,8 @@ const char* kDocMachine = R"DOC(
     "g28_cancels_length_offset": "unset",
     "tool_change_xy": "unset",
     "circular_pocket_path": "unset",
-    "g53_ignores_length_offset": "unset"
+    "g53_ignores_length_offset": "unset",
+    "g72_first_hole": "unset"
   },
   "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2,
              "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},

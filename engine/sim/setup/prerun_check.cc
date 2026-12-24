@@ -600,6 +600,7 @@ Result<SimulationInputs> buildSimulationInputs(const Setup& setup, const std::ma
     case OnOffSetting::kOn: o.optionalStop = OptionalStopSwitch::kOn; break;
   }
   o.circularPocketPath = p.circularPocketPath;                          // G12/G13 lead-in
+  o.boltLineFirstHole = p.g72FirstHole;                                  // G72 first hole
   switch (p.g28CancelsLengthOffset) {
     case YesNoSetting::kUnset: o.g28LengthOffset = G28LengthOffset::kUnset; break;
     case YesNoSetting::kNo: o.g28LengthOffset = G28LengthOffset::kKeeps; break;

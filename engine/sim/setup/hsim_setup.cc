@@ -306,6 +306,8 @@ constexpr const char* kControllers[] = {"fanuc", "haas", "linuxcnc", "grbl", "si
 constexpr const char* kJointTypes[] = {"fixed", "linear", "rotary"};
 constexpr const char* kKinematicTypes[] = {"unspecified", "three_axis", "four_axis_table",
                                            "table_table", "head_head", "head_table"};
+// File names of BoltLineFirstHole, in enum order (machine file "g72_first_hole").
+constexpr const char* kG72FirstHole[] = {"unset", "at_start_point", "one_spacing_from_start"};
 // File names of ToolChangerType, in enum order (reader and writer share this table).
 constexpr const char* kToolChangerTypes[] = {"umbrella"};
 
@@ -404,6 +406,9 @@ ControllerProfile readProfile(Reader& r, const Node& obj, const std::string& pat
     else if (g->isString() && g->string() == "unset") p.g53IgnoresLengthOffset = YesNoSetting::kUnset;
     else r.fail(ErrorCode::kParse, at(path, "g53_ignores_length_offset"), "expected true, false, or \"unset\"");
   }
+  // Optional (added within version 3, like g53_ignores_length_offset): absent = "unset".
+  if (r.member(obj, path, "g72_first_hole", false))
+    p.g72FirstHole = static_cast<BoltLineFirstHole>(r.choice(obj, path, "g72_first_hole", kG72FirstHole));
   r.noUnknownKeys(obj, path);
   return p;
 }
@@ -656,6 +661,7 @@ const char* kinematicTypeName(KinematicType type) { return kKinematicTypes[stati
 const char* jointTypeName(JointType type) { return kJointTypes[static_cast<int>(type)]; }
 const char* toolChangerTypeName(ToolChangerType type) { return kToolChangerTypes[static_cast<int>(type)]; }
 const char* controllerFamilyName(ControllerFamily family) { return kControllers[static_cast<int>(family)]; }
+const char* g72FirstHoleName(BoltLineFirstHole value) { return kG72FirstHole[static_cast<int>(value)]; }
 
 // --- shapes -----------------------------------------------------------------------------------
 

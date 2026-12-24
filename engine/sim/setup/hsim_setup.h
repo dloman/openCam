@@ -147,6 +147,10 @@ struct ControllerProfile {
   // "g53_ignores_length_offset", optional when reading: absent means "unset"; always written). Only kYes is modelled
   // (InterpOptions::g53IgnoresLengthOffset); kNo and kUnset keep G53 Z with G43 refused.
   YesNoSetting g53IgnoresLengthOffset = YesNoSetting::kUnset;
+  // G72 (bolt holes along a line): where the first hole is (machine file key "g72_first_hole",
+  // optional when reading: absent means "unset"; always written). InterpOptions::boltLineFirstHole;
+  // kUnset keeps G72 refused ("cannot verify").
+  BoltLineFirstHole g72FirstHole = BoltLineFirstHole::kUnset;
 };
 
 // Machine timing for the cycle-time estimate (engine/sim/cycle_time CycleTimeModel). Never used
@@ -360,5 +364,6 @@ const char* kinematicTypeName(KinematicType type);
 const char* jointTypeName(JointType type);
 const char* toolChangerTypeName(ToolChangerType type);   // "umbrella"
 const char* controllerFamilyName(ControllerFamily family);  // machine file "controller": "haas", ...
+const char* g72FirstHoleName(BoltLineFirstHole value);      // "unset", "at_start_point", ...
 
 }  // namespace cam::sim::setup
