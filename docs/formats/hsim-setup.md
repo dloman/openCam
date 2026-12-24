@@ -10,7 +10,8 @@ schema. The optional job key `boring_bars` (2026-12-22) was added to version 3 w
 version number, by decision for task V4: every version 3 file without it reads and writes
 exactly as before, and a reader that predates the key refuses a file that uses it (unknown
 key), so no file is ever read "mostly". The optional machine keys `shop_rules.positioning_feed`
-and `tool_changer` (2026-12-22) were added the same way. Reader and writer:
+and `tool_changer` (2026-12-22), and the controller profile's optional `g53_ignores_length_offset`
+and `g72_first_hole` (2026-12-23), were added the same way. Reader and writer:
 `engine/sim/setup/hsim_setup.h`; pre-run checks and simulation inputs:
 `engine/sim/setup/prerun_check.h`. Examples: `fixtures/hsim/`.
 
@@ -112,7 +113,8 @@ hsim needs everything the control knows that the program does not say. It comes 
     "g28_cancels_length_offset": "unset",
     "tool_change_xy": "unset",
     "circular_pocket_path": "unset",
-    "g53_ignores_length_offset": "unset"
+    "g53_ignores_length_offset": "unset",
+    "g72_first_hole": "unset"
   },
   "timing": {"axis_acceleration": [2500, 2500, 2500], "tool_change_seconds": 4.2,
              "spindle_start_seconds": 2.0, "spindle_stop_seconds": 1.5},
@@ -127,10 +129,10 @@ All keys are required except `description`, `tool_change_position` and `tool_cha
 | --- | --- |
 | `id` | non-empty; job files name it in `machine_id` |
 | `name` | non-empty; `MachineDefinition::name` |
-| `controller` | `fanuc`, `haas`, `linuxcnc`, `grbl`, `siemens`, `heidenhain` |
+| `controller` | `fanuc`, `haas`, `linuxcnc`, `grbl`, `siemens`, `heidenhain`. Selects the G-code dialect hsim simulates. hsim implements only the dialects listed in `implementedDialects()` (`engine/sim/setup/prerun_check.h`, the one place that lists them): today `haas` (the Haas classic, Fanuc-style dialect). Any other value reads and writes, but the pre-run check refuses the run (`unsupported_controller`, cannot verify) until RFC 0011's controller profiles add its dialect |
 | `max_spindle_rpm` | > 0, <= 100 000 |
 | `tool_capacity` | integer 1..999; pockets in the tool changer |
-| `capabilities` | as `MachineCapabilities`; `cycles` are G codes as strings; `max_arc_sweep_deg` 0..360, 0 = no limit |
+| `capabilities` | as `MachineCapabilities`; `max_arc_sweep_deg` 0..360, 0 = no limit. `cycles` are G codes as strings (`"G81"`): a **post** setting (which canned cycles the post may write). It never changes what hsim simulates (hsim runs whatever cycle the control's dialect implements, RFC 0011 decision 3), but it must be a subset of the dialect's cycles: a name the dialect does not list, compared exactly, is refused before the run (`cycle_not_in_dialect`, cannot verify). The Haas classic dialect implements G73 G74 G76 G77 G81 G82 G83 G84 G85 G86 G89 |
 | `links` | the RFC 0007 link tree, at least one link, definition order. See below |
 | `spindle` | `link` (non-empty), `gauge_point` (machine frame at home), `tool_direction` (unit) |
 | `workpiece_link` | link that carries fixtures, stock, and part |
@@ -222,12 +224,13 @@ allows it; the interpreter then refuses the codes that depend on them ("cannot v
 | `g76_g77_shift` | `unset`, `x_plus`, `x_minus`, `y_plus`, `y_minus` | Setting 27: the direction G76/G77 shift the boring bar off the wall; `InterpOptions::boringShift`. `unset`: G76/G77 are "cannot verify" |
 | `coordinate_system` | `unset`, `fanuc`, `haas`, `yasnac` | Setting 33: what G52 and G92 do; `InterpOptions::coordinateSystem`. Only `haas` is modelled: any other value leaves G52/G92 "cannot verify" |
 | `g154_selects_work_offset` | `true`, `false`, `"unset"` (a JSON bool or the string) | G154 P1-P99 selects a work offset from Haas software 12.02; before that G154 is a five-axis tapping cycle. `InterpOptions::g154SelectsWorkOffset`, true only for `true`. G110-G129 (= G154 P1-P20) are accepted either way |
-| `optional_stop` | `unset`, `off`, `on` | the Optional Stop switch as the shop runs (M01); `InterpOptions::optionalStop`. Recorded on the M01 event only |
+| `optional_stop` | `unset`, `off`, `on` | the Optional Stop switch as the shop runs (M01); `InterpOptions::optionalStop`. Recorded on the M01 event; the cycle-time estimate times M01 per the switch (`off`: no time; `on` or `unset`: as a stop, `unset` stated as an estimate assumption; with the web app's default stop handling every stop is still zero seconds) |
 | `g28_cancels_length_offset` | `true`, `false`, `"unset"` (a JSON bool or the string) | Whether G28 cancels tool length compensation (G43). The 2005 Haas workbook says only that G28 ignores the offset; later Haas manuals list G28 among the codes that cancel it. `InterpOptions::g28LengthOffset` (`true` kCancels, `false` kKeeps), and the machine model (V4) follows the same rule. `unset`: after a G28 made with G43 active, a block that moves Z (Z word, canned cycle, G12/G13, pattern) is "cannot verify" until a G43 H or G49 block, and the program Z of machine home after G28 Z is unknown. With a value, the interpreter places machine home in program coordinates after G28 (from the job's work offsets, `g52_at_start`, and H with `false`), so G91 words after G28 can be checked |
 | `tool_change_xy` | `unset`, `stay`, `tool_change_position` | What X and Y do at M06 (Z always goes to `tool_change_position` Z). The machine model (V4) uses it for the tool-change move; `unset` falls back to `SimOptions::toolChangeXY` (default: X and Y unknown after M06, fail closed) |
 | `circular_pocket_path` | `unset`, `semicircle_lead_in` | G12/G13 tool path; `InterpOptions::circularPocketPath`. The manual gives the words but not the lead-in. `semicircle_lead_in` (an assumption for the machinist to confirm against the control's graphics): from the centre, a half circle of diameter equal to the path radius to the +X side of the finish circle, the full circle, a half circle back to the centre, all at F, CW for G12 and CCW for G13. Only the I-only form is modelled (K/Q multi-pass refused). `unset`: G12/G13 are "cannot verify" |
 | `g53_ignores_length_offset` | `true`, `false`, `"unset"` (a JSON bool or the string); **optional** when reading, absent = `"unset"` (the writer always writes it) | Whether a G53 Z move made with G43 still active ignores the tool length offset (the Fusion 360 Haas post retracts with `G53 G0 Z0.` and leaves G43 on; the 2005 workbook only says to program G49 with G53). `InterpOptions::g53IgnoresLengthOffset`, true only for `true`: the G53 move goes to the commanded machine Z with no offset (as the machine model places every G53 move), G43 stays modal, and a block that moves Z in program coordinates (Z word, canned cycle, G12/G13, pattern, G28) is "cannot verify" until a G43 H or G49 block, because what H does after the G53 is not documented. `false` (the control applies H in G53) is not modelled. `unset` or `false`: G53 Z with G43 active is "cannot verify" at its line |
-| `skip_same_tool_change` | `unset`, `off`, `on` | Setting 49. For an M06 that asks for the tool already in the spindle (spindle tool known), the machine model (V4) moves nothing when `on`, runs the full tool-change move when `off`, and when `unset` sweeps the move in case it happens and then treats Z as unknown (fail closed: the next motions cannot be verified until Z is known again) |
+| `g72_first_hole` | `unset`, `at_start_point`, `one_spacing_from_start`; **optional** when reading, absent = `"unset"` (the writer always writes it) | G72 (bolt holes along a line, L holes I apart at J degrees): where the first hole is. `at_start_point`: the first hole is at the position before the G72 block; `one_spacing_from_start`: one spacing I along the line from it. `InterpOptions::boltLineFirstHole`. `unset`: G72 is "cannot verify" (the manual does not say; the machinist confirms it in graphics mode) |
+| `skip_same_tool_change` | `unset`, `off`, `on` | Setting 49. For an M06 that asks for the tool already in the spindle (spindle tool known), the machine model (V4) moves nothing when `on`, runs the full tool-change move when `off`, and when `unset` sweeps the move in case it happens and then treats Z as unknown (fail closed: the next motions cannot be verified until Z is known again). The cycle-time estimate follows the same setting: `on` no time, `off` a full tool change, `unset` a full tool change (the longer estimate, listed as a stub); a placeholder counts as `unset` there |
 
 The setting numbers are the founder's to confirm against the shop's control generation.
 
@@ -421,6 +424,8 @@ there are none (a warning blocks "verified" too).
 | `machine_mismatch` | error | `machine_id` is not the machine file's `id` |
 | `placeholder_data` | cannot verify | one per placeholder in the machine file and in the job file |
 | `unsupported_profile` | cannot verify | reserved: no profile value is refused before the run today (an inch control is modelled; a comp style the interpreter does not model is refused at the G41/G42 line) |
+| `unsupported_controller` | cannot verify | the machine file's `controller` has no dialect hsim implements (`implementedDialects()`; today only `haas`). The message names the controller and the implemented dialects (setup issue, line 0) |
+| `cycle_not_in_dialect` | cannot verify | one per `capabilities.cycles` entry the controller's dialect does not implement (exact name; setup issue, line 0). Not checked when the controller itself is `unsupported_controller` |
 | `tool_number_out_of_range` | error | a job tool number above the machine's `tool_capacity` |
 | `flute_length_missing` | error | a tool with no flute length (setups built in code) |
 | `tool_geometry_missing` | error | a tool without shank, overall length, stick-out, gauge length, or holder profile |

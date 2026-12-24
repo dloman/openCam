@@ -134,7 +134,7 @@ Known refusals with specific messages. Each becomes a profile `refuse` entry, ke
 | 91-95 | `DwellPUnits` | a | `dwell.p_units` |
 | 100-108 | `CircularPocketPath` (assumed lead-in) | a | `pocket.circular.path` |
 | 110-118 | `G28LengthOffset`, citing the Haas workbook | a | `home.reference_return.length_offset_after` |
-| 120-121 | `BoltLineFirstHole` (never set by setup, so G72 is always refused in the pipeline) | a | `pattern.bolt_line.first_hole` |
+| 120-121 | `BoltLineFirstHole` (never set by setup, so G72 is always refused in the pipeline). **Fixed**: machine file key `controller_profile.g72_first_hole` (optional, absent = unset = refused as before) | a | `pattern.bolt_line.first_hole` |
 | 165-169 | **non-unset defaults**: peckClearance 1.0, chipBreakRetract 0.5, arcRadiusTolerance 0.002, blockDelete true | a (Haas-like defaults) | dialect, default unset |
 | 166, 170 | "Haas Setting 52", "Haas Setting 9" | d | labels |
 | 183 | maxSubprogramNesting 4 (a default) | a | `max_nesting` setting |
@@ -241,7 +241,7 @@ it carries a copy of the dialect.
 
 | Line | Hardcodes | Class | Profile / machine file |
 |---|---|---|---|
-| cycle_time.cc:286-288 | a tool change is counted only when the tool number changes (Setting 49 ON always), **ignoring `skip_same_tool_change`**, which V4 honours | a (**inconsistency**) | `tool.change.skip_same_tool` |
+| cycle_time.cc:286-288 | a tool change is counted only when the tool number changes (Setting 49 ON always), **ignoring `skip_same_tool_change`**, which V4 honours. **Fixed**: a same-tool M06 reaches V8 as `kSameToolChange` and is timed per `CycleTimeModel::skipSameToolChange` from the machine file (unset: full change, stated) | a (**inconsistency**) | `tool.change.skip_same_tool` |
 | cycle_time.h:38-50 | stub defaults from the "Classic Haas VF-series catalogue": rapid 25400, feed 12700, tool change 4.2 s "umbrella" | a | machine file `timing` (already), stubs named as such |
 | cycle_time.h:93-94 | "Haas rapid override 5/25/50/100 %", "feed override 10..200 %" | a | profile `overrides` |
 | cycle_time.h:97-106; cc:243-244, 304, 326-328, 368-377, 422-431 | Settings 10, 44, 57, 85 as model fields with shop defaults (85 = 0.254 mm) | a | profile settings (timing) |
@@ -249,7 +249,7 @@ it carries a copy of the dialect.
 | cycle_time.cc:139 | `kHome` goes to 0 ("G28: machine zero") | a | `home.reference_return` |
 | cycle_time.cc:199-202 | messages "setting 85", "setting 44" | d | labels |
 | cycle_time.cc:479-482 | an unset dwell P is read as ms (stub) | a | `dwell.p_units` |
-| cycle_time.cc:488; 243 | M01 timed only with `optionalStopSwitch`; `profile.optionalStop` **not mapped** | a (gap) | `program.optional_stop.switch` |
+| cycle_time.cc:488; 243 | M01 timed only with `optionalStopSwitch`; `profile.optionalStop` **not mapped**. **Fixed**: `CycleTimeModel::optionalStop` from the machine file (unset: timed as a stop, stated) | a (gap) | `program.optional_stop.switch` |
 | program_events.cc:35 | only "M08" counts as coolant-on time | a | `coolant.*` behaviour |
 | calibration.h:5; cycle_time.h:18-19, 96 | "the shop's Haas", "shop-haas-settings.md" | d | — |
 
@@ -261,11 +261,11 @@ it carries a copy of the dialect.
 | hsim_setup.h:246, 321; cc:436-448, 908 | work-offset codes G54..G59 and "G154 P1".."P99", canonical order | a | profile `registers.work_offsets` (job /4) |
 | hsim_setup.h:87-149 | `ControllerProfile`: comments "Haas settings pages", Settings 9/40/43/58/52/49/27/33; `powerUpUnits` default mm; `blockDelete` default true | a + d | dialect settings declarations (RFC 0011 section 1) |
 | hsim_setup.h:133-135; cc:382-385 | `g154_selects_work_offset` "(Haas software 12.02)" | a | `wcs.select_indexed.enabled` |
-| cc:304, 713 | `controller` enum read (fanuc, haas, linuxcnc, grbl, siemens, heidenhain) but never checked | a (**gap**, RFC 0010 P5) | `controller_profile` reference |
+| cc:304, 713 | `controller` enum read (fanuc, haas, linuxcnc, grbl, siemens, heidenhain) ~~but never checked~~ **fixed**: the pre-run check refuses a controller with no row in `implementedDialects()` (`prerun_check.h`, the one data table), `unsupported_controller` | a (**gap**, RFC 0010 P5) | `controller_profile` reference |
 | cc:351, 377-379 | `comp_style` {fanuc, yasnac}; `coordinate_system` {fanuc, haas, yasnac} | a | profile-declared enums |
 | cc:347-402 | the fixed key list of `controller_profile` | a | keys declared by the profile |
 | cc:789; h:186-201 | only `"umbrella"` | a (machine) | machine file changer types |
-| cc:717-725 | `capabilities.cycles` read but not used by hsim (the interpreter accepts cycles not listed) | a (**inconsistency**) | RFC 0011 open question 3 |
+| cc:717-725 | `capabilities.cycles` read but not used by hsim (the interpreter accepts cycles not listed). **Fixed** per RFC 0011 decision 3: a post setting that never changes the simulation, checked as a subset of the dialect's cycles (`implementedDialects()`), `cycle_not_in_dialect` | a (**inconsistency**) | RFC 0011 decision 3 |
 | hsim_setup.h:267-274 | reference tool scheme: "H = T, Setting 15", Haimer | a/d | shop rule / profile alarm |
 | hsim_setup.h:339 | G52 at start "Setting 33 HAAS" | d | — |
 | prerun_check.cc:31-110 | a third tokenizer (comments, `/`, DPRNT, letters) | a | dialect lexer |
@@ -275,10 +275,10 @@ it carries a copy of the dialect.
 | prerun_check.cc:194-199 | M30/M2/M99 and M97/M98 reset the known tool | a (numbers) | `program.end`, `call.*` |
 | prerun_check.cc:302-306 | message "Setting 33 HAAS" | d | label |
 | prerun_check.cc:395-396 | "Haas power-up offset is G54" | a | `power_up.work_offset` |
-| prerun_check.cc:536-570 | `buildSimulationInputs` maps each profile key to an `InterpOptions` field by hand (Settings 27, 33 in comments); comp style must be fanuc; `boltLineFirstHole` never set | a | `compile(profile, settings)` |
+| prerun_check.cc:536-570 | `buildSimulationInputs` maps each profile key to an `InterpOptions` field by hand (Settings 27, 33 in comments); comp style must be fanuc; `boltLineFirstHole` ~~never set~~ set from `g72_first_hole` | a | `compile(profile, settings)` |
 | prerun_check.h:46, 56-62, 87-93, 176-185 | header lists the same codes | d | — |
 | hsim_setup_writer.cc:114-120 | writes `coordinate_system: "haas"` | a | profile value |
-| hsim_setup_writer.cc:205 | writes `"type": "umbrella"` as a literal, not from `tc->type` | a (small bug) | from the type |
+| hsim_setup_writer.cc:205 | ~~writes `"type": "umbrella"` as a literal, not from `tc->type`~~ **fixed**: written from `tc->type` through the reader's name table (`toolChangerTypeName`) | a (small bug) | from the type |
 | hsim_setup_writer.cc:216-243 | the fixed key list, Haas-centric names (g154, g76_g77) | a | profile-declared |
 
 ## D. Verify (`engine/sim/verify`)
@@ -297,7 +297,7 @@ There is no G/M or Haas knowledge otherwise. Its tests use Haas fixtures.
 | hsim_api.cc:285-293; h:147 | display units from `powerUpUnits` "(Setting 9)" | a/d | `power_up.units` |
 | hsim_api.cc:697-731, 753-755; h:52-72, 122, 273-279 | block-delete runs from the profile; strings name "/" and "Block delete switch" | (driven) / d | `lexical.block_delete` |
 | hsim_api.cc:17; h:24, 32-42, 188-202 | comments and kinds named G187, G53, G28, M06, G84/G74, Settings 10/44/85 | d | — |
-| hsim_scene.h:41-42 | M06 gap "Setting 49" depends on V8's tool changes (inherits B3's inconsistency) | a | follows B3 |
+| hsim_scene.h:41-42 | M06 gap "Setting 49" depends on V8's tool changes (inherited B3's inconsistency; **fixed** with B3: V8's tool-change events now follow the same setting as V4) | a | follows B3 |
 | hsim_scene.h:103-106 | display pacing fallbacks; `kDefaultToolChangeSeconds` (Haas umbrella stub) | a | machine `timing` |
 | hsim_scene.h:12-21, 114-117, 172-207, 238; cc:418-420, 813-814, 1048-1063 | G28/G53/M06 segment names | d | behaviour names |
 | hsim_cycle_time.h:15-21; cc:44, 47-55 | "Settings 10, 44, 57, 85 ... shop values assumed"; `machineFrameFromJob` (H = T) | a/d | profile timing settings; interpreter H |
@@ -345,11 +345,21 @@ Many rows are mixed (for example "b + a": generic geometry, but a control-specif
 parameter). They are counted under their first class.
 
 Inconsistencies and gaps found while making this list. None of them changes a verdict today:
-1. Cycle time always skips a same-tool M06; V4 follows `skip_same_tool_change` (B3).
-2. `controller` is read and never checked (C; RFC 0010 Problem 5).
-3. `capabilities.cycles` is read and never used by hsim (C).
-4. `profile.optionalStop` is not passed to the cycle-time model (B3).
-5. `boltLineFirstHole` has no machine-file key, so G72 is always refused in the pipeline (A5).
-6. The writer writes `"umbrella"` as a literal (C).
+1. ~~Cycle time always skips a same-tool M06; V4 follows `skip_same_tool_change` (B3).~~ Fixed:
+   V8 times a same-tool M06 per the same setting (on: none; off: full change; unset: full change,
+   listed as a stub); the scene's M06 gap inherits it.
+2. ~~`controller` is read and never checked (C; RFC 0010 Problem 5).~~ Fixed: pre-run issue
+   `unsupported_controller` for a controller without a row in `implementedDialects()`
+   (`engine/sim/setup/prerun_check.h`, today only `haas`); the K1 placeholder is refused with it.
+3. ~~`capabilities.cycles` is read and never used by hsim (C).~~ Fixed per RFC 0011 decision 3:
+   still never used by the simulation, but refused (`cycle_not_in_dialect`) when it names a cycle
+   the dialect's row in `implementedDialects()` does not list.
+4. ~~`profile.optionalStop` is not passed to the cycle-time model (B3).~~ Fixed: `modelFromMachine`
+   maps it to `CycleTimeModel::optionalStop` (unset: M01 timed as a stop, listed as a stub).
+5. ~~`boltLineFirstHole` has no machine-file key, so G72 is always refused in the pipeline (A5).~~
+   Fixed: optional `controller_profile.g72_first_hole` (`unset` / `at_start_point` /
+   `one_spacing_from_start`; absent = `unset`, G72 still refused); reader, writer, docs, tests.
+6. ~~The writer writes `"umbrella"` as a literal (C).~~ Fixed: the writer writes the type from
+   `ToolChangerSpec::type` with the reader's own name table; round-trip test `HsimSetup.ToolChangerKey`.
 7. Three tokenizers (interpreter, V4 line words, pre-run scan) each carry the lexical rules
    (A2, B1, C).

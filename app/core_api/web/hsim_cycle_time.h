@@ -9,7 +9,8 @@
 // per-motion start and duration (hsim_scene.h maps the machine timeline onto them).
 //
 // Inputs to the estimate
-//   - model: modelFromMachine(machine file): rates, travels, dwell P reading, and the file's
+//   - model: modelFromMachine(machine file): rates, travels, dwell P reading,
+//     skip_same_tool_change (the setting V4 follows; unset times a same-tool M06 in full), and the file's
 //     "timing" (axis acceleration, tool change seconds, spindle start / stop seconds). If that
 //     fails (no linear X/Y/Z), every value is a V8 stub and a note says why. Values listed as
 //     placeholders in the machine file stay stubs (V8 rule). Settings 10, 44, 57 and 85 have no
@@ -17,7 +18,8 @@
 //     (docs/hsim/shop-haas-settings.md), and are listed as stubs where the estimate uses them.
 //   - events: ct::eventsFromInterpreter(InterpResult) (program_events.h): G04 and hole-bottom
 //     dwells, M00, M01, M08, spindle reversals (M03 <-> M04 while running, G84/G74); subprograms
-//     included. Tool changes and spindle start/stop/speed changes are derived by V8 from the motions.
+//     included, and an M06 of the tool already in the spindle (kSameToolChange, V4's rule). Other
+//     tool changes and spindle start/stop/speed changes are derived by V8 from the motions.
 //   - machine frame: machineFrameFromJob(job) (work offsets, H register n as tool n's length).
 //     If V8 refuses it (a work offset the job does not set), the estimate runs again without it
 //     (moves from unknown positions then use the unknown-distance stub) and a note says so.

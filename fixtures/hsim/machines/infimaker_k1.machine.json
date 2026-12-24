@@ -66,7 +66,7 @@
   "shop_rules": {"h_must_match_t": true, "d_must_match_t": true, "positioning_feed": "unset"},
   "placeholders": [
     {"field": "name", "note": "model name as on the machine's plate"},
-    {"field": "controller", "note": "controller family unknown; 'fanuc' is a guess from the claim 'standard G-code'. hsim interprets the Haas dialect whatever this says (RFC 0010 asks for a dialect check)"},
+    {"field": "controller", "note": "controller family unknown; 'fanuc' is a guess from the claim 'standard G-code'. hsim implements no dialect for it, so the pre-run check refuses this machine (unsupported_controller, cannot verify) until an RFC 0011 controller profile exists"},
     {"field": "max_spindle_rpm", "note": "published 20,000 rpm (manufacturer claim); confirm the control's limit"},
     {"field": "tool_capacity", "note": "published 6 stations (5 tools + touch probe); confirm pocket count and numbering"},
     {"field": "capabilities.cycles", "note": "canned cycles the K1 control accepts: unknown"},

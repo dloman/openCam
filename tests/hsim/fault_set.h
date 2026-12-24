@@ -103,7 +103,8 @@ inline const std::vector<std::string> kTodayKinds = {
     "program_error", "cannot_verify", "subprogram_not_found", "arc_plane_words", "units_mismatch",
     "comp_interference", "interpreter_warning",
     // V7 pre-run kinds (engine/sim/setup issueKindName).
-    "machine_invalid", "machine_mismatch", "placeholder_data", "unsupported_profile", "unknown_tool",
+    "machine_invalid", "machine_mismatch", "placeholder_data", "unsupported_profile", "unsupported_controller",
+    "cycle_not_in_dialect", "unknown_tool",
     "tool_number_out_of_range", "flute_length_missing", "tool_geometry_missing", "missing_length_offset",
     "missing_diameter_offset", "length_offset_not_tool", "diameter_offset_not_tool", "missing_work_offset",
     "work_offset_outside_travel", "tool_length_mismatch", "program_scan", "g52_at_start_unset",

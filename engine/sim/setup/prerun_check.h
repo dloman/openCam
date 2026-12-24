@@ -112,6 +112,27 @@ Setup withBlockDelete(const Setup& setup, BlockDeleteRun run);
 
 const char* blockDeleteRunName(BlockDeleteRun run);  // "on" | "off" | "both"
 
+// --- Dialects hsim implements ----------------------------------------------------------------
+
+// The G-code dialects hsim's interpreter (engine/sim/interp) and machine model implement, and
+// the machine file "controller" value that selects each. This table is the ONE place that says
+// which controllers hsim can check (inventory gap 2) and which canned cycles each dialect knows
+// (gap 3, RFC 0011 decision 3); no code compares the controller to a value anywhere else. Until
+// RFC 0011's controller profiles exist it holds one row, the Haas classic dialect. A machine
+// whose controller has no row is refused before the run (unsupported_controller); a
+// capabilities.cycles entry its dialect does not list is refused (cycle_not_in_dialect).
+struct ImplementedDialect {
+  ControllerFamily controller = ControllerFamily::kHaas;  // machine file "controller"
+  std::string name;                   // for messages
+  // Canned-cycle G codes the dialect implements, as written in capabilities.cycles ("G81").
+  // Must match the interpreter's canned-cycle set (pinned by prerun_check_test).
+  std::vector<std::string> cycles;
+};
+
+const std::vector<ImplementedDialect>& implementedDialects();
+// nullptr when hsim implements no dialect for `controller`.
+const ImplementedDialect* findImplementedDialect(ControllerFamily controller);
+
 // --- Pre-run check --------------------------------------------------------------------------
 
 // kWarning: legitimate but unusual (e.g. the reference tool loaded to indicate). Any pre-run
@@ -123,6 +144,8 @@ enum class IssueKind {
   kMachineMismatch,           // job.machineId != machine.id
   kPlaceholderData,           // the machine or job file has values that are not measured
   kUnsupportedProfile,        // a controller profile value the interpreter cannot honour
+  kUnsupportedController,     // the machine file's controller has no dialect hsim implements
+  kCycleNotInDialect,         // capabilities.cycles names a cycle the controller's dialect lacks
   kUnknownTool,               // T called by the program, not in the job
   kToolNumberOutOfRange,      // job tool number above the machine's tool capacity
   kFluteLengthMissing,        // tool without a flute length (non-flute contact needs it)
@@ -179,7 +202,8 @@ struct SimulationInputs {
 // seconds -> kSeconds), g76_g77_shift -> boringShift (Setting 27), coordinate_system ->
 // coordinateSystem (Setting 33), g154_selects_work_offset -> g154SelectsWorkOffset (true only
 // when the file says true), optional_stop -> optionalStop, circular_pocket_path ->
-// circularPocketPath, g28_cancels_length_offset -> g28LengthOffset (true kCancels, false kKeeps).
+// circularPocketPath, g28_cancels_length_offset -> g28LengthOffset (true kCancels, false kKeeps),
+// g72_first_hole -> boltLineFirstHole.
 // Job -> InterpOptions: work offsets, G52 at start and H totals -> homeWorkOffsets /
 // homeG52AtStart / homeLengthOffsets (program position of machine home after G28). allowOffsetChanges and
 // allowMachineCoordinateMoves are true: the machine model (V4) places G53 moves and applies
