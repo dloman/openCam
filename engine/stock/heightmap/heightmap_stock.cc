@@ -93,6 +93,34 @@ double lowestAt(const Seg& s, Vec2 p, const Cutter& c) {
   return best;
 }
 
+// A height that lowestAt(s, p, c) cannot go below, as computed, for any cell centre p; cheap
+// (no sampling). remove() skips a cell when this is at or above the cell's height: lowestAt()
+// would then return at least that height minus rounding, never below the height minus kEps,
+// so the cell would not change and no issue would be reported. Same result, less work.
+//
+// For review. Every value lowestAt() takes is zAt(t) + profileOffset(c, min(R, dist(t))) at some
+// t in [0, 1] (or zAt(t0) / zAt(t1) for a flat profile, where the offset is 0):
+//   - zAt(t) >= min(a.z, b.z) up to one rounding of a value of the size of z;
+//   - dist(t), the horizontal distance from p to the tip at t, is at least dmin, the distance
+//     from p to the whole XY segment (closest point below), up to rounding of the coordinates
+//     (far below 1e-12 mm for coordinates under 1e3 mm) and, for a segment shorter than 1e-9 mm
+//     in XY (A <= 1e-18, taken as a point here), its length; dlow = dmin - 1e-8 mm covers both;
+//   - profileOffset(c, d) is monotone in d as computed (floating-point -, *, / by a constant
+//     and sqrt are monotone): nondecreasing for ball, bull and cones with 0 < tip angle < 180
+//     deg, nonincreasing for a cone with a tip angle above 180 deg, 0 otherwise; so its least
+//     value over [min(R, dlow), R] is at one of the two ends.
+// The sum is rounded once more. All these errors are below 1e-12 mm, and the skip needs the
+// bound to reach the height itself, kEps (1e-9 mm) above the threshold remove() tests.
+double lowestBound(const Seg& s, Vec2 p, const Cutter& c) {
+  const double R = 0.5 * c.diameter;
+  const Vec2 a = xy(s.a), d = xy(s.b) - xy(s.a);
+  const double A = dot(d, d);
+  const double t = A > 1e-18 ? std::clamp(-dot(a - p, d) / A, 0.0, 1.0) : 0.0;
+  const double dlow = std::max(0.0, norm(a + d * t - p) - 1e-8);
+  const double offset = std::min(profileOffset(c, std::min(R, dlow)), profileOffset(c, R));
+  return std::min(s.a.z, s.b.z) + offset;
+}
+
 // Expand a toolpath into straight segments (arcs subdivided). Returns kUnsupported for arcs
 // outside the XY plane.
 Status segmentsOf(const Toolpath& tp, double chordTol, std::vector<Seg>& segs, std::vector<std::size_t>& moveOf,
@@ -229,8 +257,9 @@ Result<RemovalResult> HeightMapStock::remove(SnapshotId base, const Toolpath& tp
     if (std::min(s.a.z, s.b.z) + cutterMinOffset >= g->top) continue;
     forCells(*g, s, R, [&](int i, int j) {
       if (g->empty(i, j)) return;  // cut through: nothing left to hit or remove
-      const double low = lowestAt(s, g->center(i, j), tool.cutter);
       double& h = g->at(i, j);
+      if (lowestBound(s, g->center(i, j), tool.cutter) >= h) return;  // cannot cut this cell
+      const double low = lowestAt(s, g->center(i, j), tool.cutter);
       if (low < h - kEps) {
         if (isRapid[k] && lastRapidIssue != mi) {
           out.issues.push_back({StockIssue::Kind::kRapidIntoStock, mi, s.b});
@@ -274,5 +303,10 @@ Result<double> HeightMapStock::topAt(SnapshotId snapshot, Vec2 p) const {
   if (i < 0 || j < 0 || i >= g.nx || j >= g.ny) return makeError(ErrorCode::kInvalidArgument, "heightmap: point outside stock");
   return g.at(i, j);
 }
+
+namespace detail {
+double lowestHeight(Vec3 a, Vec3 b, Vec2 p, const Cutter& cutter) { return lowestAt(Seg{a, b}, p, cutter); }
+double lowestHeightBound(Vec3 a, Vec3 b, Vec2 p, const Cutter& cutter) { return lowestBound(Seg{a, b}, p, cutter); }
+}  // namespace detail
 
 }  // namespace cam::stock

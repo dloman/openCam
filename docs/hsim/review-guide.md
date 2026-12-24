@@ -60,5 +60,8 @@ bazel test --config=wasm //engine/adapters/fcl:fcl_collision_world_wasm_test //e
 python3 tools/checks/check_boundaries.py && python3 tools/checks/check_registry.py && python3 tools/checks/check_license_headers.py
 ```
 
+How hsim does on real-size programs (10k-300k lines: times, memory, known limits) and the size
+regression `//tests/hsim:large_program_test`: [performance.md](performance.md).
+
 Bugs found in review: open them against the file and line, or note them in the PR. Fixes to tier 1
 code should each come with a test that fails before the fix.

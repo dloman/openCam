@@ -81,7 +81,7 @@ build machine_fake_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}
 # hsim web API (A4) and the hsim fault set (V9): both link the FCL CollisionWorld adapter, and
 # FCL (with Eigen and libccd) is fetched and configured only by Bazel. They cannot link here, so
 # they are compiled only (-fsyntax-only) to catch compile errors; run them with Bazel:
-#   bazel test //app/core_api/web:hsim_api_test //tests/hsim:fault_set_test
+#   bazel test //app/core_api/web:hsim_api_test //tests/hsim:fault_set_test //tests/hsim:large_program_test
 # The fault set runner builds Finding with partial aggregate initializers and keeps an unused
 # parameter, which -Wextra rejects (Bazel does not use -Wextra): those two warnings are off for it.
 compile_only() {
@@ -93,6 +93,7 @@ compile_only app/core_api/web/hsim_api.cc app/core_api/web/hsim_cycle_time.cc ap
   app/core_api/web/hsim_api_test.cc
 compile_only -Wno-missing-field-initializers -Wno-unused-parameter \
   tests/hsim/fault_set.cc tests/hsim/hsim_json.cc tests/hsim/fault_set_test.cc
+compile_only tests/hsim/large_program.cc tests/hsim/large_program_test.cc tests/hsim/large_program_bench.cc
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 
 status=0
