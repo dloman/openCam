@@ -2594,13 +2594,13 @@ class Simulator {
         if (rapid) {
           for (auto& sg : rapidSegments(path[k], path[k + 1])) segs.push_back(sg);
         } else {
-          segs.push_back({path[k], path[k + 1], extra});
+          segs.push_back({path[k], path[k + 1], extra, {}});
         }
         rm.cutLegs.push_back({joints(path[k], from), joints(path[k + 1], from)});
       }
       for (const auto& ep : extraPaths)
-        for (std::size_t k = 0; k + 1 < ep.size(); ++k) segs.push_back({ep[k], ep[k + 1], 0.0});
-      if (path.size() == 1) segs.push_back({q_, q_, extra});
+        for (std::size_t k = 0; k + 1 < ep.size(); ++k) segs.push_back({ep[k], ep[k + 1], 0.0, {}});
+      if (path.size() == 1) segs.push_back({q_, q_, extra, {}});
       for (const auto& sg : segs) rm.legs.push_back({joints(sg.a, from), joints(sg.b, from)});
       rm.extraClearance = extra;
     }
