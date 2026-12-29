@@ -10,8 +10,9 @@
 
 namespace cam::sim::cycle_time {
 
-EventScan eventsFromInterpreter(const InterpResult& interp) {
+EventScan eventsFromInterpreter(const InterpResult& interp, int initialTool) {
   EventScan scan;
+  int spindleTool = initialTool;  // tool loaded by the last M06 (0: not known)
   const std::size_t n = interp.motions.size();
   bool dwellWithoutP = false;
   for (const InterpEvent& e : interp.events) {
@@ -36,7 +37,14 @@ EventScan eventsFromInterpreter(const InterpResult& interp) {
         t.kind = EventKind::kCoolantOn;
         break;
       case ::cam::sim::EventKind::kSpindleReverse: t.kind = EventKind::kSpindleReverse; break;
-      case ::cam::sim::EventKind::kToolChange:        // derived from the motions by V8
+      case ::cam::sim::EventKind::kToolChange: {
+        // Same rule as the machine model (V4): same tool only when the spindle tool is known.
+        const bool same = spindleTool != 0 && e.tool == spindleTool;
+        spindleTool = e.tool;
+        if (!same) continue;           // a real change: derived from the motions by V8
+        t.kind = EventKind::kSameToolChange;
+        break;
+      }
       case ::cam::sim::EventKind::kSpindleOrient:
       case ::cam::sim::EventKind::kToolLengthOffset:
       case ::cam::sim::EventKind::kNote:
@@ -57,7 +65,7 @@ Result<ProgramEstimate> estimateProgram(std::string_view program, const InterpOp
   if (!interp.ok()) return interp.error();
   ProgramEstimate out;
   out.interp = std::move(interp).value();
-  EventScan scan = eventsFromInterpreter(out.interp);
+  EventScan scan = eventsFromInterpreter(out.interp, inputs.initialTool);
   CycleTimeInputs merged = inputs;
   merged.events = scan.events;
   merged.events.insert(merged.events.end(), inputs.events.begin(), inputs.events.end());

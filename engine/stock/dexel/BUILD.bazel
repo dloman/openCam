@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+load("@emsdk//emscripten_toolchain:wasm_rules.bzl", "wasm_cc_binary")
+load("//tools/wasm:defs.bzl", "node_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# Package V12: Z-grid dexel StockModel (RFC 0010 section 3), cut by tools in any orientation.
+#
+# Floating-point contraction (fused multiply-add) is off so native builds round exactly as the
+# WebAssembly build does (wasm has no implicit FMA): dexel snapshots are byte-identical across
+# platforms (RFC 0010 section 7). MSVC does not contract by default (/fp:precise).
+DEXEL_COPTS = select({
+    "@platforms//os:windows": [],
+    "//conditions:default": ["-ffp-contract=off"],
+})
+
+cc_library(
+    name = "dexel",
+    srcs = [
+        "det_math.cc",
+        "dexel_grid.cc",
+        "dexel_stock.cc",
+        "tool_body.cc",
+    ],
+    hdrs = [
+        "det_math.h",
+        "dexel_grid.h",
+        "dexel_stock.h",
+        "tool_body.h",
+    ],
+    copts = DEXEL_COPTS,
+    deps = [
+        "//engine/ports:stock_model",
+        "//engine/types",
+    ],
+)
+
+# Unit, analytic, property and determinism tests (shared by the native and wasm targets).
+cc_library(
+    name = "dexel_tests",
+    testonly = True,
+    srcs = [
+        "dexel_stock_test.cc",
+        "test_util.cc",
+        "test_util.h",
+        "tool_body_test.cc",
+    ],
+    copts = DEXEL_COPTS,
+    deps = [
+        ":dexel",
+        "//engine/conformance:stock_model_conformance",
+        "//engine/fixtures",
+        "//engine/testing:testing_no_main",
+        "//engine/types",
+    ],
+    alwayslink = True,
+)
+
+cc_test(
+    name = "dexel_test",
+    size = "medium",
+    srcs = ["dexel_test_main.cc"],
+    deps = [
+        ":dexel_tests",
+        "//engine/testing:testing_no_main",
+    ],
+)
+
+# Parity with the V2 height map for vertical tools (RFC 0010: the dexel stock generalises it).
+cc_test(
+    name = "dexel_parity_test",
+    size = "medium",
+    srcs = ["dexel_parity_test.cc"],
+    copts = DEXEL_COPTS,
+    deps = [
+        ":dexel",
+        "//engine/fixtures",
+        "//engine/stock/heightmap:heightmap_stock",
+        "//engine/testing",
+        "//engine/types",
+    ],
+)
+
+# Memory and speed (not a test; prints numbers):
+#   bazel run -c opt //engine/stock/dexel:dexel_benchmark [-- moves]
+cc_binary(
+    name = "dexel_benchmark",
+    srcs = ["dexel_benchmark.cc"],
+    copts = DEXEL_COPTS,
+    deps = [
+        ":dexel",
+        "//engine/types",
+    ],
+)
+
+# WebAssembly timing of the benchmark (manual; prints timings, not a test):
+#   bazel build -c opt --config=wasm //engine/stock/dexel:dexel_benchmark_wasm
+#   node bazel-bin/engine/stock/dexel/dexel_benchmark_wasm_main.js 100000
+cc_binary(
+    name = "dexel_benchmark_wasm_main",
+    srcs = ["dexel_benchmark.cc"],
+    copts = DEXEL_COPTS,
+    linkopts = [
+        "-sENVIRONMENT=node",
+        "-sEXIT_RUNTIME=1",
+        "-sALLOW_MEMORY_GROWTH=1",
+        "-sMAXIMUM_MEMORY=4GB",
+        "-sSTACK_SIZE=1048576",
+    ],
+    tags = [
+        "manual",
+        "wasm",
+    ],
+    target_compatible_with = ["@platforms//cpu:wasm32"],
+    deps = [
+        ":dexel",
+        "//engine/types",
+    ],
+)
+
+wasm_cc_binary(
+    name = "dexel_benchmark_wasm",
+    cc_target = ":dexel_benchmark_wasm_main",
+    outputs = [
+        "dexel_benchmark_wasm_main.js",
+        "dexel_benchmark_wasm_main.wasm",
+    ],
+    tags = [
+        "manual",
+        "wasm",
+    ],
+)
+
+# WebAssembly (A4 pattern; tagged "wasm", run with --config=wasm): the same tests, including the
+# determinism hash fixed by the native build, compiled with Emscripten and run under Node.js.
+#   bazel test --config=wasm //engine/stock/dexel:dexel_wasm_test
+cc_binary(
+    name = "dexel_wasm_main",
+    testonly = True,
+    srcs = ["dexel_test_main.cc"],
+    linkopts = [
+        "-sENVIRONMENT=node",
+        "-sEXIT_RUNTIME=1",
+        "-sALLOW_MEMORY_GROWTH=1",
+        "-sSTACK_SIZE=1048576",
+    ],
+    tags = ["wasm"],
+    target_compatible_with = ["@platforms//cpu:wasm32"],
+    deps = [
+        ":dexel_tests",
+        "//engine/testing:testing_no_main",
+    ],
+)
+
+wasm_cc_binary(
+    name = "dexel_wasm",
+    testonly = True,
+    cc_target = ":dexel_wasm_main",
+    outputs = [
+        "dexel_wasm_main.js",
+        "dexel_wasm_main.wasm",
+    ],
+    tags = ["wasm"],
+)
+
+node_test(
+    name = "dexel_wasm_test",
+    size = "medium",
+    data = [":dexel_wasm"],
+    entry = "dexel_wasm_test.js",
+    tags = ["wasm"],
+)

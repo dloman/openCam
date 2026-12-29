@@ -13,7 +13,9 @@
 //
 // Contract
 //   - Tokenizing follows engine/sim/interp: comments in ( ) and after ';', '%' lines, '/'
-//     block delete per `blockDelete`, letters G M N O T S F H D L X Y Z I J K R Q P, a DPRNT[...]
+//     block delete per `blockDelete`, letters G M N O T S F H D L X Y Z I J K R Q P, plus A, B
+//     and C only where `rotaryAddresses` names them (the interpreter's InterpOptions::rotaryAxes
+//     keys; empty for a 3-axis machine, where A/B/C stay "unsupported word"), a DPRNT[...]
 //     statement read as no words (sim::findDprnt). A line
 //     the tokenizer cannot read is an error (kInvalidArgument with the program and line).
 //   - Deterministic; no I/O.
@@ -42,8 +44,9 @@ struct BlockWords {
 
 // Words of one line (1-based `line` in `program`, for messages); nullopt for blank, '%',
 // comment-only, and block-deleted lines.
+// `rotaryAddresses`: e.g. "BC"; any letter other than A, B, C is kInvalidArgument.
 Result<std::optional<BlockWords>> parseBlockLine(std::string_view raw, int line, bool blockDelete,
-                                                 const std::string& program);
+                                                 const std::string& program, std::string_view rotaryAddresses = {});
 
 // Every line of the main program and its subprograms.
 struct ProgramLines {
@@ -58,6 +61,7 @@ struct ProgramLines {
 // `subprograms`: O number -> text, as given to the interpreter (InterpOptions::subprograms);
 // they are named "O<n>" as in sim::Motion::program.
 Result<ProgramLines> readProgramLines(std::string_view mainText, const std::string& mainName,
-                                      const std::map<int, std::string>& subprograms, bool blockDelete);
+                                      const std::map<int, std::string>& subprograms, bool blockDelete,
+                                      std::string_view rotaryAddresses = {});
 
 }  // namespace cam::sim::machine

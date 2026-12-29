@@ -1,0 +1,68 @@
+{
+  "schema": "hsim.controller/1",
+  "id": "infimaker-k1-unknown",
+  "name": "InfiMaker K1 controller (unknown; PLACEHOLDER)",
+  "placeholder": true,
+  "sources": [
+    "InfiMaker K1 published material: 'standard G-code' (no programming manual seen)"
+  ],
+  "notes": [
+    "PLACEHOLDER. The K1 controller and its dialect are unknown (RFC 0010 section 6, questions to InfiMaker). Every behaviour, lexical rule, power-up mode and register range is \"unset\", so every K1 program is cannot verify.",
+    "The codes listed are a guess at 'standard G-code', unverified; each is \"unset\" until InfiMaker confirms its meaning.",
+    "No settings are declared: which settings the K1 controller has is not known."
+  ],
+  "lexical": {
+    "comments": "unset",
+    "program_delimiter": "unset",
+    "block_delete": "unset",
+    "block_delete_switch": "unset",
+    "letters": "unset",
+    "rotary_letters": "unset",
+    "length_letters": "unset",
+    "length_word_without_decimal": "unset",
+    "rotary_word_without_decimal": "unset",
+    "m_codes_per_block": "unset",
+    "m_code_timing": "unset",
+    "group_conflict": "unset",
+    "group_conflict_exceptions": "unset",
+    "serial_output_keyword": "unset",
+    "serial_output_form": "unset",
+    "feed_word_without_decimal": "unset",
+    "feed_word_without_decimal_label": "unset"
+  },
+  "power_up": {
+    "motion": "unset",
+    "plane": "unset",
+    "distance": "unset",
+    "feed_mode": "unset",
+    "cycle_return": "unset",
+    "comp": "unset",
+    "length": "unset",
+    "work_offset": "unset",
+    "units": "unset"
+  },
+  "registers": {
+    "h": "unset",
+    "d": "unset",
+    "t": "unset",
+    "work_offsets": "unset"
+  },
+  "settings": {},
+  "codes": {
+    "G0": {"behaviour": "unset"},
+    "G1": {"behaviour": "unset"},
+    "G2": {"behaviour": "unset"},
+    "G3": {"behaviour": "unset"},
+    "G17": {"behaviour": "unset"},
+    "G21": {"behaviour": "unset"},
+    "G43": {"behaviour": "unset"},
+    "G54": {"behaviour": "unset"},
+    "G80": {"behaviour": "unset"},
+    "G81": {"behaviour": "unset"},
+    "G83": {"behaviour": "unset"},
+    "M3": {"behaviour": "unset"},
+    "M5": {"behaviour": "unset"},
+    "M6": {"behaviour": "unset"},
+    "M30": {"behaviour": "unset"}
+  }
+}

@@ -252,6 +252,70 @@ CAM_TEST(CycleTime, ToolChangesCountedFromMotions) {
   CAM_EXPECT_NEAR(r2.value().perTool[1].breakdown.toolChange, 5.0, kTol);
 }
 
+// Inventory gap 1: a same-tool M06 (kSameToolChange) follows skip_same_tool_change, as V4 does:
+// on -> no time; off -> a full tool change (plus the spindle start after it); unset -> as off
+// (the longer estimate) and listed as a stub.
+CAM_TEST(CycleTime, SameToolChangeFollowsSkipSetting) {
+  std::vector<Motion> ms{rapid({0, 0, 0}, {60, 0, 0}, 1), rapid({60, 0, 0}, {0, 0, 0}, 1)};
+  for (auto& mo : ms) {
+    mo.spindleOn = true;
+    mo.spindleRpm = 1000;
+  }
+  CycleTimeInputs in;
+  in.initialTool = 1;
+  TimedEvent same;
+  same.kind = EventKind::kSameToolChange;
+  same.beforeMotion = 1;
+  same.line = 7;
+  in.events = {same};
+  // Rapids 6000 mm/min, no accel: each rapid 0.6 s; the spindle start before motion 0 is 2 s.
+  CycleTimeModel m = model();
+  m.toolChangeSeconds = 4.0;
+  m.spindleStartSeconds = 2.0;
+
+  m.skipSameToolChange = setup::OnOffSetting::kOn;
+  auto on = estimateCycleTime(ms, m, in);
+  CAM_ASSERT(on.ok());
+  CAM_EXPECT_NEAR(on.value().totalSeconds, 1.2 + 2.0, kTol);
+  CAM_EXPECT(on.value().toolChanges == 0 && on.value().sameToolChangesSkipped == 1);
+  CAM_EXPECT(on.value().events.size() == 1);  // the first spindle start only
+  CAM_EXPECT(!hasStub(on.value(), "skip_same_tool_change"));
+  bool noted = false;
+  for (const auto& n : on.value().notes) noted = noted || n.find("skip_same_tool_change is on") != std::string::npos;
+  CAM_EXPECT(noted);
+
+  m.skipSameToolChange = setup::OnOffSetting::kOff;
+  auto off = estimateCycleTime(ms, m, in);
+  CAM_ASSERT(off.ok());
+  CAM_EXPECT_NEAR(off.value().totalSeconds, 1.2 + 2.0 + 4.0 + 2.0, kTol);
+  CAM_EXPECT(off.value().toolChanges == 1 && off.value().sameToolChangesSkipped == 0);
+  CAM_EXPECT_NEAR(off.value().breakdown.toolChange, 4.0, kTol);
+  CAM_EXPECT_NEAR(off.value().breakdown.other, 4.0, kTol);
+  CAM_ASSERT(off.value().events.size() == 3);
+  CAM_EXPECT(off.value().events[1].kind == EventKind::kToolChange && off.value().events[1].line == 7);
+  CAM_EXPECT(off.value().events[1].beforeMotion == 1);
+  CAM_EXPECT(off.value().events[2].kind == EventKind::kSpindleStart);
+  CAM_EXPECT(!hasStub(off.value(), "skip_same_tool_change"));
+
+  m.skipSameToolChange = setup::OnOffSetting::kUnset;
+  auto unset = estimateCycleTime(ms, m, in);
+  CAM_ASSERT(unset.ok());
+  CAM_EXPECT(unset.value().totalSeconds == off.value().totalSeconds);
+  CAM_EXPECT(hasStub(unset.value(), "skip_same_tool_change"));
+  CAM_EXPECT(CycleTimeModel{}.skipSameToolChange == setup::OnOffSetting::kUnset);
+
+  // After the last motion, and together with a real change in the same gap.
+  in.events[0].beforeMotion = 2;
+  m.skipSameToolChange = setup::OnOffSetting::kOff;
+  CAM_EXPECT_NEAR(total(ms, m, in), 1.2 + 2.0 + 4.0, kTol);  // no motion after it: no spindle start
+  ms[1].tool = 2;
+  in.events[0].beforeMotion = 1;
+  auto both = estimateCycleTime(ms, m, in);
+  CAM_ASSERT(both.ok());
+  CAM_EXPECT(both.value().toolChanges == 2);
+  CAM_EXPECT_NEAR(both.value().totalSeconds, 1.2 + 2.0 + 8.0 + 2.0, kTol);
+}
+
 CAM_TEST(CycleTime, SpindleEvents) {
   CycleTimeModel m = model();
   m.spindleStartSeconds = 2.0;
@@ -317,11 +381,31 @@ CAM_TEST(CycleTime, ProgramAndOptionalStops) {
   CAM_EXPECT_NEAR(r.value().totalSeconds, 1.0, kTol);
   CAM_EXPECT(r.value().programStops == 1 && r.value().optionalStops == 1);
   CAM_EXPECT(r.value().notes.size() == 2);
+  // Switch unset (the default) but stops count as zero: the switch changes nothing, not listed.
+  CAM_EXPECT(!hasStub(r.value(), "optional_stop"));
   m.stopHandling = StopHandling::kFixedSeconds;
   m.stopSeconds = 30.0;
-  CAM_EXPECT_NEAR(total(ms, m, in), 31.0, kTol);  // M01 switch off
-  m.optionalStopSwitch = true;
-  CAM_EXPECT_NEAR(total(ms, m, in), 61.0, kTol);
+  m.optionalStop = setup::OnOffSetting::kOff;
+  auto off = estimateCycleTime(ms, m, in);
+  CAM_ASSERT(off.ok());
+  CAM_EXPECT_NEAR(off.value().totalSeconds, 31.0, kTol);  // M01 switch off: no time
+  CAM_EXPECT(!hasStub(off.value(), "optional_stop"));
+  m.optionalStop = setup::OnOffSetting::kOn;
+  auto on = estimateCycleTime(ms, m, in);
+  CAM_ASSERT(on.ok());
+  CAM_EXPECT_NEAR(on.value().totalSeconds, 61.0, kTol);
+  CAM_EXPECT(!hasStub(on.value(), "optional_stop"));
+  // Unset: the longer estimate (as on), stated.
+  m.optionalStop = setup::OnOffSetting::kUnset;
+  auto unset = estimateCycleTime(ms, m, in);
+  CAM_ASSERT(unset.ok());
+  CAM_EXPECT_NEAR(unset.value().totalSeconds, 61.0, kTol);
+  CAM_EXPECT(hasStub(unset.value(), "optional_stop"));
+  // No M01 in the program: nothing listed.
+  in.events.pop_back();
+  auto none = estimateCycleTime(ms, m, in);
+  CAM_ASSERT(none.ok());
+  CAM_EXPECT(!hasStub(none.value(), "optional_stop"));
 }
 
 CAM_TEST(CycleTime, RejectsBadInputs) {
@@ -439,6 +523,8 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   CAM_EXPECT(!m.value().axes[0].accel && !m.value().axes[2].accel);
   CAM_EXPECT(!m.value().toolChangeSeconds && !m.value().spindleStartSeconds && !m.value().spindleStopSeconds);
   CAM_EXPECT(m.value().settingsAreStubs);
+  CAM_EXPECT(m.value().skipSameToolChange == setup::OnOffSetting::kOn);  // shop Setting 49
+  CAM_EXPECT(m.value().optionalStop == setup::OnOffSetting::kUnset);      // shop file: not confirmed
 
   const std::string test = ::cam::testing::readDataFile("fixtures/hsim/machines/test_vmc.machine.json");
   auto tf = setup::parseMachineFile(test);
@@ -456,6 +542,8 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   CAM_EXPECT(tm.value().spindleStopSeconds && *tm.value().spindleStopSeconds == 1.5);
   CAM_EXPECT(!tm.value().spindleReverseSeconds && !tm.value().coolantOnSeconds);  // no key: stubs
   CAM_EXPECT(tm.value().settingsAreStubs);
+  CAM_EXPECT(tm.value().skipSameToolChange == setup::OnOffSetting::kOff);
+  CAM_EXPECT(tm.value().optionalStop == setup::OnOffSetting::kOn);
 
   // One axis placeholder, 0 = not given, and a placeholder timing value.
   setup::MachineFile edited = tf.value();
@@ -467,6 +555,13 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   CAM_ASSERT(em.ok());
   CAM_EXPECT(em.value().axes[0].accel && !em.value().axes[1].accel && !em.value().axes[2].accel);
   CAM_EXPECT(!em.value().toolChangeSeconds && !em.value().spindleStopSeconds && em.value().spindleStartSeconds);
+  // A placeholder skip_same_tool_change is not a confirmed value: unset (the longer estimate).
+  edited.placeholders.push_back({"controller_profile.skip_same_tool_change", "not confirmed"});
+  edited.placeholders.push_back({"controller_profile.optional_stop", "not confirmed"});
+  auto pm = modelFromMachine(edited);
+  CAM_ASSERT(pm.ok());
+  CAM_EXPECT(pm.value().skipSameToolChange == setup::OnOffSetting::kUnset);
+  CAM_EXPECT(pm.value().optionalStop == setup::OnOffSetting::kUnset);
 }
 
 // Settings the machine file does not give are listed as stubs when the estimate uses them.
@@ -518,6 +613,43 @@ CAM_TEST(ProgramEvents, InterpreterEventsPlacedBetweenMotions) {
   CAM_ASSERT(est.ok());
   CAM_EXPECT_NEAR(est.value().estimate.breakdown.dwell, 1.75, kTol);
   CAM_EXPECT(est.value().estimate.programStops == 1);
+}
+
+// eventsFromInterpreter passes an M06 of the tool already in the spindle (spindle tool known) as
+// kSameToolChange, by V4's rule; other M06 stay derived from the motions.
+CAM_TEST(ProgramEvents, SameToolM06) {
+  const std::string prog =
+      "O1\nG21 G90 G54 G17\nT1 M06\nG00 X0 Y0 Z10. S1000 M03\nT1 M06\nS1000 M03\nG00 X10.\n"
+      "T2 M06\nS1000 M03\nG00 X0.\nM30\n";
+  InterpOptions opt;
+  opt.mainProgramName = "O1";
+  auto r = interpret(prog, opt);
+  CAM_ASSERT(r.ok());
+  EventScan scan = eventsFromInterpreter(r.value());
+  int same = 0;
+  for (const auto& e : scan.events)
+    if (e.kind == EventKind::kSameToolChange) {
+      ++same;
+      CAM_EXPECT(e.line == 5 && e.beforeMotion == 1);
+    }
+  CAM_EXPECT(same == 1);
+  // With T1 already in the spindle at the start the first M06 is a same-tool change too.
+  scan = eventsFromInterpreter(r.value(), 1);
+  same = 0;
+  for (const auto& e : scan.events) same += e.kind == EventKind::kSameToolChange;
+  CAM_EXPECT(same == 2);
+
+  CycleTimeModel m = model();
+  m.toolChangeSeconds = 4.0;
+  m.skipSameToolChange = setup::OnOffSetting::kOn;
+  auto skipped = estimateProgram(prog, opt, m);
+  CAM_ASSERT(skipped.ok());
+  CAM_EXPECT(skipped.value().estimate.toolChanges == 2);  // T1 and T2 loaded
+  m.skipSameToolChange = setup::OnOffSetting::kOff;
+  auto full = estimateProgram(prog, opt, m);
+  CAM_ASSERT(full.ok());
+  CAM_EXPECT(full.value().estimate.toolChanges == 3);
+  CAM_EXPECT_NEAR(full.value().estimate.totalSeconds - skipped.value().estimate.totalSeconds, 4.0, kTol);
 }
 
 InterpOptions corpusOptions(const std::string& name) {

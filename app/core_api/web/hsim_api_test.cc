@@ -1045,3 +1045,24 @@ CAM_TEST(Adversarial, EmptyProgram) {
   }
   CAM_EXPECT(has(run("%\nO1\nM30\n%\n"), "\"status\":\"cannot verify\""));
 }
+
+// V13: a machine with a rotary joint runs through the pipeline without crashing and is never
+// "verified" while the machine file does not give the rotary control options (setup mapping,
+// card V14): the interpreter has no rotary axes, so a B word is refused, and a program without
+// one stops at the machine simulation's rotary option check.
+CAM_TEST(HsimApi, RotaryMachineWithoutRotaryOptionsCannotVerify) {
+  std::string machine = edit(testMachine(), "\"workpiece_link\": \"table\"", "\"workpiece_link\": \"tilt\"");
+  machine = edit(machine, "\"kinematic_type\": \"three_axis\"", "\"kinematic_type\": \"four_axis_table\"");
+  machine = edit(machine, "    {\"name\": \"head\", \"parent\": \"base\", \"address\": \"Z\",",
+                 "    {\"name\": \"tilt\", \"parent\": \"table\", \"address\": \"B\",\n"
+                 "     \"joint\": {\"type\": \"rotary\", \"axis\": [0, 1, 0], \"origin\": [-350, -200, -500], "
+                 "\"min_deg\": -110, \"max_deg\": 110, \"max_feed_deg_per_min\": 3600, "
+                 "\"rapid_rate_deg_per_min\": 7200}},\n"
+                 "    {\"name\": \"head\", \"parent\": \"base\", \"address\": \"Z\",");
+  const std::string plain = run(machine, viseJob(), file("fixtures/gcode/haas_simple_contour.nc"));
+  CAM_EXPECT(has(plain, "\"status\":\"cannot verify\""));
+  CAM_EXPECT(!has(plain, "\"status\":\"verified\""));
+  const std::string withB = run(machine, viseJob(), "%\nO1\nT1 M06\nG0 G90 G54 B10.\nM30\n%\n");
+  CAM_EXPECT(has(withB, "\"status\":\"cannot verify\""));
+  CAM_EXPECT(has(withB, "\"kind\":\"interpreter\",\"severity\":\"cannot_verify\",\"program\":\"\",\"line\":4,"));
+}

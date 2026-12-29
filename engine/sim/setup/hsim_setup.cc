@@ -301,10 +301,15 @@ const Node* resolve(const Node& root, const std::string& path) {
 
 // --- machine file ------------------------------------------------------------------------------
 
+// File names of ControllerFamily, in enum order (reader and writer share this table).
 constexpr const char* kControllers[] = {"fanuc", "haas", "linuxcnc", "grbl", "siemens", "heidenhain"};
 constexpr const char* kJointTypes[] = {"fixed", "linear", "rotary"};
 constexpr const char* kKinematicTypes[] = {"unspecified", "three_axis", "four_axis_table",
                                            "table_table", "head_head", "head_table"};
+// File names of BoltLineFirstHole, in enum order (machine file "g72_first_hole").
+constexpr const char* kG72FirstHole[] = {"unset", "at_start_point", "one_spacing_from_start"};
+// File names of ToolChangerType, in enum order (reader and writer share this table).
+constexpr const char* kToolChangerTypes[] = {"umbrella"};
 
 Link readLink(Reader& r, const Node& obj, const std::string& path) {
   Link l;
@@ -401,6 +406,9 @@ ControllerProfile readProfile(Reader& r, const Node& obj, const std::string& pat
     else if (g->isString() && g->string() == "unset") p.g53IgnoresLengthOffset = YesNoSetting::kUnset;
     else r.fail(ErrorCode::kParse, at(path, "g53_ignores_length_offset"), "expected true, false, or \"unset\"");
   }
+  // Optional (added within version 3, like g53_ignores_length_offset): absent = "unset".
+  if (r.member(obj, path, "g72_first_hole", false))
+    p.g72FirstHole = static_cast<BoltLineFirstHole>(r.choice(obj, path, "g72_first_hole", kG72FirstHole));
   r.noUnknownKeys(obj, path);
   return p;
 }
@@ -651,6 +659,9 @@ const char* fixtureKindName(FixtureKind kind) {
 
 const char* kinematicTypeName(KinematicType type) { return kKinematicTypes[static_cast<int>(type)]; }
 const char* jointTypeName(JointType type) { return kJointTypes[static_cast<int>(type)]; }
+const char* toolChangerTypeName(ToolChangerType type) { return kToolChangerTypes[static_cast<int>(type)]; }
+const char* controllerFamilyName(ControllerFamily family) { return kControllers[static_cast<int>(family)]; }
+const char* g72FirstHoleName(BoltLineFirstHole value) { return kG72FirstHole[static_cast<int>(value)]; }
 
 // --- shapes -----------------------------------------------------------------------------------
 
@@ -786,9 +797,8 @@ Result<MachineFile> parseMachineFile(std::string_view json) {
   // = no tool changer modelled. Every key inside is required.
   if (const Node* tc = r.object(root, "", "tool_changer", false)) {
     const std::string tp = "tool_changer";
-    static const char* const kTypes[] = {"umbrella"};
     ToolChangerSpec spec;
-    spec.type = static_cast<ToolChangerType>(r.choice(*tc, tp, "type", kTypes));
+    spec.type = static_cast<ToolChangerType>(r.choice(*tc, tp, "type", kToolChangerTypes));
     spec.pockets = r.integer(*tc, tp, "pockets", 1, kMaxToolNumber);
     if (r.ok() && spec.pockets != m.toolCapacity)
       r.fail(ErrorCode::kInvalidArgument, at(tp, "pockets"),

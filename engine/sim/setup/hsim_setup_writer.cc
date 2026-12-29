@@ -21,18 +21,6 @@ using detail::vec;
 
 std::string boolean(bool b) { return b ? "true" : "false"; }
 
-const char* controllerName(ControllerFamily c) {
-  switch (c) {
-    case ControllerFamily::kFanuc: return "fanuc";
-    case ControllerFamily::kHaas: return "haas";
-    case ControllerFamily::kLinuxCnc: return "linuxcnc";
-    case ControllerFamily::kGrbl: return "grbl";
-    case ControllerFamily::kSiemens: return "siemens";
-    case ControllerFamily::kHeidenhain: return "heidenhain";
-  }
-  return "?";
-}
-
 std::string shapeText(const Shape& s) {
   switch (s.kind) {
     case ShapeKind::kBox:
@@ -176,7 +164,7 @@ std::string writeMachineFile(const MachineFile& f) {
   o += "  \"id\": " + quoted(f.id) + ",\n";
   o += "  \"name\": " + quoted(m.name) + ",\n";
   o += "  \"description\": " + quoted(f.description) + ",\n";
-  o += "  \"controller\": " + quoted(controllerName(m.controller)) + ",\n";
+  o += "  \"controller\": " + quoted(controllerFamilyName(m.controller)) + ",\n";
   o += "  \"max_spindle_rpm\": " + number(m.maxSpindleRpm) + ",\n";
   o += "  \"tool_capacity\": " + std::to_string(m.toolCapacity) + ",\n";
   const MachineCapabilities& c = m.capabilities;
@@ -202,7 +190,8 @@ std::string writeMachineFile(const MachineFile& f) {
   if (m.toolChangePosition) o += "  \"tool_change_position\": " + vec(*m.toolChangePosition) + ",\n";
   if (const auto& tc = f.toolChanger) {
     auto xy = [](Vec2 v) { return "[" + number(v.x) + ", " + number(v.y) + "]"; };
-    o += "  \"tool_changer\": {\"type\": \"umbrella\", \"pockets\": " + std::to_string(tc->pockets) +
+    o += "  \"tool_changer\": {\"type\": " + quoted(toolChangerTypeName(tc->type)) +
+         ", \"pockets\": " + std::to_string(tc->pockets) +
          ", \"center_in\": " + xy(tc->centerIn) + ", \"center_parked\": " + xy(tc->centerParked) +
          ", \"diameter\": " + number(tc->diameter) + ", \"underside_z\": " + number(tc->undersideZ) + "},\n";
   }
@@ -239,7 +228,9 @@ std::string writeMachineFile(const MachineFile& f) {
   static const char* const kPocketPath[] = {"unset", "semicircle_lead_in"};
   o += "    \"circular_pocket_path\": " + quoted(kPocketPath[static_cast<int>(p.circularPocketPath)]) + ",\n";
   // Optional when reading (absent = unset); always written, so a placeholder can name it.
-  o += "    \"g53_ignores_length_offset\": " + yesNoText(p.g53IgnoresLengthOffset) + "\n";
+  o += "    \"g53_ignores_length_offset\": " + yesNoText(p.g53IgnoresLengthOffset) + ",\n";
+  // Optional when reading (absent = unset); always written, so a placeholder can name it.
+  o += "    \"g72_first_hole\": " + quoted(g72FirstHoleName(p.g72FirstHole)) + "\n";
   o += "  },\n";
   const MachineTiming& t = f.timing;
   o += "  \"timing\": {\"axis_acceleration\": " + vec(t.axisAcceleration) +

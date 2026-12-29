@@ -46,7 +46,8 @@ CycleTimeSetup prepareCycleTime(const sim::setup::Setup& setup, const sim::Inter
 
   // Events from the interpreter (V6), in execution order, subprograms included: dwells (G04 and
   // the G82/G89 hole-bottom dwell), M00, M01, M08, spindle reversals (M03 <-> M04 while running,
-  // G84/G74 at the hole bottom and back at R). V8 derives tool changes and spindle start/stop.
+  // G84/G74 at the hole bottom and back at R), and same-tool M06 (timed per skip_same_tool_change).
+  // V8 derives the other tool changes and spindle start/stop.
   ct::EventScan scan = ct::eventsFromInterpreter(interp);
   s.inputs.events = std::move(scan.events);
   s.notes.insert(s.notes.end(), scan.warnings.begin(), scan.warnings.end());
