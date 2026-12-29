@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 //
-// Package V1 / V6: interpreter for Haas (Fanuc-style) G-code. Turns an NC program into explicit
-// motions (canned cycles expanded, subprograms inlined, cutter compensation applied) so simulation
-// checks the code as the control reads it, not CLData.
+// Package V1 / V6: interpreter for Fanuc-style G-code. Turns an NC program into explicit motions
+// (canned cycles expanded, subprograms inlined, cutter compensation applied) so simulation checks
+// the code as the control reads it, not CLData.
+//
+// The dialect is data (RFC 0011, card C3): InterpOptions::dialect, a compiled controller profile
+// (engine/sim/controller/dialect.h), says which G and M codes exist and which catalogue behaviour
+// each one has, the modal groups, the letters a block may hold, the comment, block-delete and
+// decimal-point rules, the serial output keyword and the power-up modes. The interpreter dispatches
+// on the behaviour, never on the code number: a code the profile does not list is refused, a code
+// listed as "refuse" is refused with the profile's reason, a code listed as "unset" is cannot verify,
+// and a profile whose power-up modes or lexical rules are unset refuses every program at its first
+// block. Without a dialect the interpreter uses the Haas classic profile
+// (controllers/haas_classic.controller.json, embedded at build time), the meaning hsim.machine/3
+// files have; that fallback is transitional until the setup readers pass the dialect (RFC 0011
+// steps 4-5). The code lists below are that profile's.
 //
 // Fail closed (decision 0009 rule 1): anything not modelled exactly is an error carrying the
 // program and source line ("line 12: ..." for the main program, "O1000 line 3: ..." for a
@@ -60,6 +72,7 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -70,6 +83,10 @@
 #include "engine/types/vec.h"
 
 namespace cam::sim {
+
+namespace controller {
+struct Dialect;  // engine/sim/controller/dialect.h
+}
 
 // How D-register values are measured (Haas Setting 40). kUnset: G41/G42 is an error.
 enum class DOffsetMeasure { kUnset, kRadius, kDiameter };
@@ -164,7 +181,14 @@ struct RotaryAxisOptions {
 };
 
 struct InterpOptions {
-  double peckClearance = 1.0;       // G83: rapid back down to this distance above the last depth
+  // The control's G-code dialect (see the top of this file). nullptr: the Haas classic profile, as
+  // hsim.machine/3 files mean (transitional, RFC 0011 steps 4-5). Only the dialect's literal
+  // parameters are read; a parameter that refers to a machine setting is not, because the setting
+  // values below are still these options (RFC 0011 step 4, card C4). Its power-up units are this
+  // struct's controlInInch.
+  std::shared_ptr<const controller::Dialect> dialect = nullptr;
+
+  double peckClearance = 1.0;      // G83: rapid back down to this distance above the last depth
   double peckRetractAboveR = 0.0;    // G83: each chip-clearing retract goes this far above R (Haas Setting 52)
   double chipBreakRetract = 0.5;     // G73: retract after each peck
   double arcRadiusTolerance = 0.002; // |start-center| vs |end-center| mismatch allowed, mm

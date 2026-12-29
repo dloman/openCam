@@ -34,9 +34,18 @@
 //     rapid in, shift, spindle on, bore up, stop, shift, rapid out [WB p.94].
 //   - G70/G71/G72: angles from 3 o'clock CCW, a canned cycle must be active, the cycle and the
 //     pattern may share a block (then no hole at the start position) [WB p.95-98].
+//
+// RFC 0011 card C3: the codes, modal groups, letters, lexical rules and power-up modes come from the
+// controller profile (InterpOptions::dialect); the switches below dispatch on catalogue behaviours
+// (Op), and each case body is that behaviour's implementation. The workbook facts above are what
+// the Haas profile's behaviours were written from. Message text is unchanged by C3 (parity gate):
+// codes the message names as fixed text stay as they were until card C8 rewords messages; codes and
+// ranges the code used to compute come from the dialect.
 #include "engine/sim/interp/gcode_interpreter.h"
 
+#include "engine/sim/controller/dialect.h"
 #include "engine/sim/interp/cutter_comp.h"
+#include "engine/sim/interp/default_dialect.h"
 
 #include <algorithm>
 #include <cctype>
@@ -78,14 +87,20 @@ const char* refusalKindName(RefusalKind kind) {
   return "unknown";
 }
 
-std::optional<DprntStatement> findDprnt(std::string_view block) {
+namespace {
+
+// The serial output statement "<keyword>[text]" of a dialect (lexical serial_output_keyword, form
+// plain_text_only); findDprnt is it with the Haas keyword, for the scanners that do not read the
+// dialect yet (RFC 0011 card C6).
+std::optional<DprntStatement> findSerialOutput(std::string_view block, std::string_view keyword) {
+  if (keyword.empty()) return std::nullopt;
   std::string up(block);
   for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-  const std::size_t at = up.find("DPRNT");
+  const std::size_t at = up.find(keyword);
   if (at == std::string::npos) return std::nullopt;
   DprntStatement d;
   d.start = at;
-  std::size_t i = at + 5;
+  std::size_t i = at + keyword.size();
   while (i < block.size() && block[i] == ' ') ++i;
   if (i >= block.size() || block[i] != '[') return d;  // not the modelled form
   const std::size_t close = block.rfind(']');
@@ -98,6 +113,10 @@ std::optional<DprntStatement> findDprnt(std::string_view block) {
   d.text = std::string(text);
   return d;
 }
+
+}  // namespace
+
+std::optional<DprntStatement> findDprnt(std::string_view block) { return findSerialOutput(block, "DPRNT"); }
 
 namespace {
 
@@ -124,8 +143,347 @@ struct Block {
 
 Error lineError(int line, const std::string& msg) { return detail::locatedError("", line, msg); }
 
-// True if `s` holds the G code G<code> as a word (G65, G065, G65.0; not G650 or G6.5).
-bool hasGWord(const std::string& s, int code) {
+// ------------------------------------------------------------------ the dialect (RFC 0011)
+namespace ctl = ::cam::sim::controller;
+using PK = ctl::ParamValue::Kind;
+
+// What a code does: the catalogue behaviours this interpreter implements
+// (engine/sim/controller/behaviour_catalogue.h). The interpreter switches on these, never on code
+// numbers.
+enum class Op {
+  kUnimplemented,  // a catalogue behaviour this interpreter does not implement (refused)
+  kRefuse,         // "refuse": the profile's reason
+  kUnset,          // "unset": the meaning is not confirmed
+  // Acting as G codes (before and with the block's motion).
+  kRapid, kLinear, kArc, kCycleCancel, kDwell,
+  kPlaneXY, kPlaneXZ, kPlaneYZ, kUnitsInch, kUnitsMm, kAbsolute, kIncremental, kFeedPerMinute,
+  kWcsSelect, kWcsIndexed, kWcsAlias, kMachineCoords, kHome, kProgramSet, kLocalShift, kCoordinateSet,
+  kLengthPositive, kLengthCancel, kCompCancel, kCompLeft, kCompRight,
+  kDrill, kDrillDwell, kPeckChipBreak, kPeckFullRetract, kTapRigid, kFineBore, kBackBore, kReam, kBoreStop,
+  kBoreDwell, kReturnInitial, kReturnR, kBoltCircle, kBoltArc, kBoltLine, kPocket, kLookahead, kSmoothing,
+  // Acting as M codes (one per block, after the motion).
+  kStop, kOptionalStop, kEnd, kCallLocal, kCallProgram, kReturn, kSpindleCw, kSpindleCcw, kSpindleStop,
+  kSpindleOrient, kFloodOn, kFloodOff, kThroughSpindleOn, kThroughSpindleOff, kToolChange,
+};
+
+struct OpInfo {
+  std::string_view behaviour;
+  Op op;
+  bool mSlot;  // acts in the block's M-code slot (after the motion)
+};
+
+constexpr OpInfo kOps[] = {
+    {"motion.rapid", Op::kRapid, false},
+    {"motion.linear", Op::kLinear, false},
+    {"motion.arc", Op::kArc, false},
+    {"motion.cycle_cancel", Op::kCycleCancel, false},
+    {"dwell", Op::kDwell, false},
+    {"plane.xy", Op::kPlaneXY, false},
+    {"plane.xz", Op::kPlaneXZ, false},
+    {"plane.yz", Op::kPlaneYZ, false},
+    {"units.inch", Op::kUnitsInch, false},
+    {"units.mm", Op::kUnitsMm, false},
+    {"distance.absolute", Op::kAbsolute, false},
+    {"distance.incremental", Op::kIncremental, false},
+    {"feed.per_minute", Op::kFeedPerMinute, false},
+    {"wcs.select", Op::kWcsSelect, false},
+    {"wcs.select_indexed", Op::kWcsIndexed, false},
+    {"wcs.alias_range", Op::kWcsAlias, false},
+    {"machine_coords", Op::kMachineCoords, false},
+    {"home.reference_return", Op::kHome, false},
+    {"offset.program_set", Op::kProgramSet, false},
+    {"offset.local_shift", Op::kLocalShift, false},
+    {"offset.coordinate_set", Op::kCoordinateSet, false},
+    {"length.positive", Op::kLengthPositive, false},
+    {"length.cancel", Op::kLengthCancel, false},
+    {"comp.cancel", Op::kCompCancel, false},
+    {"comp.left", Op::kCompLeft, false},
+    {"comp.right", Op::kCompRight, false},
+    {"cycle.drill", Op::kDrill, false},
+    {"cycle.drill_dwell", Op::kDrillDwell, false},
+    {"cycle.peck_chip_break", Op::kPeckChipBreak, false},
+    {"cycle.peck_full_retract", Op::kPeckFullRetract, false},
+    {"cycle.tap_rigid", Op::kTapRigid, false},
+    {"cycle.fine_bore", Op::kFineBore, false},
+    {"cycle.back_bore", Op::kBackBore, false},
+    {"cycle.ream", Op::kReam, false},
+    {"cycle.bore_stop", Op::kBoreStop, false},
+    {"cycle.bore_dwell", Op::kBoreDwell, false},
+    {"cycle.return_initial", Op::kReturnInitial, false},
+    {"cycle.return_r", Op::kReturnR, false},
+    {"pattern.bolt_circle", Op::kBoltCircle, false},
+    {"pattern.bolt_arc", Op::kBoltArc, false},
+    {"pattern.bolt_line", Op::kBoltLine, false},
+    {"pocket.circular", Op::kPocket, false},
+    {"lookahead.limit", Op::kLookahead, false},
+    {"smoothing.note", Op::kSmoothing, false},
+    {"program.stop", Op::kStop, true},
+    {"program.optional_stop", Op::kOptionalStop, true},
+    {"program.end", Op::kEnd, true},
+    {"call.local_label", Op::kCallLocal, true},
+    {"call.program", Op::kCallProgram, true},
+    {"call.return", Op::kReturn, true},
+    {"spindle.cw", Op::kSpindleCw, true},
+    {"spindle.ccw", Op::kSpindleCcw, true},
+    {"spindle.stop", Op::kSpindleStop, true},
+    {"spindle.orient", Op::kSpindleOrient, true},
+    {"coolant.flood_on", Op::kFloodOn, true},
+    {"coolant.flood_off", Op::kFloodOff, true},
+    {"coolant.through_spindle_on", Op::kThroughSpindleOn, true},
+    {"coolant.through_spindle_off", Op::kThroughSpindleOff, true},
+    {"tool.change", Op::kToolChange, true},
+};
+
+bool isCycleOp(Op op) {
+  switch (op) {
+    case Op::kDrill: case Op::kDrillDwell: case Op::kPeckChipBreak: case Op::kPeckFullRetract: case Op::kTapRigid:
+    case Op::kFineBore: case Op::kBackBore: case Op::kReam: case Op::kBoreStop: case Op::kBoreDwell:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// One code of the dialect, ready for dispatch.
+struct Code {
+  Op op = Op::kUnimplemented;
+  bool mSlot = false;
+  int x10 = 0;
+  std::string name;                      // canonical, "G81", "G43.4", "M30"
+  const ctl::DialectCode* entry = nullptr;
+  bool cycle() const { return isCycleOp(op); }
+  // The code number in the public int fields (Motion::cycleCode, patternCode, InterpEvent::cycleCode).
+  int number() const { return x10 / 10; }
+  bool reads(char word) const { return entry->words.find(word) != std::string::npos; }
+};
+
+// A literal parameter of a code; nullptr when it is absent or refers to a machine setting (setting
+// values are still InterpOptions fields until card C4).
+const ctl::ParamValue* literal(const Code& c, const char* name) {
+  auto it = c.entry->params.find(name);
+  if (it == c.entry->params.end() || !it->second.setting.empty()) return nullptr;
+  return &it->second.value;
+}
+std::string literalText(const Code& c, const char* name) {
+  const ctl::ParamValue* p = literal(c, name);
+  return p && p->kind == PK::kText ? p->text : std::string();
+}
+bool literalBool(const Code& c, const char* name) {
+  const ctl::ParamValue* p = literal(c, name);
+  return p && p->kind == PK::kBool && p->boolean;
+}
+const ctl::ParamValue* literalRange(const Code& c, const char* name) {
+  const ctl::ParamValue* p = literal(c, name);
+  return p && p->kind == PK::kIntRange ? p : nullptr;
+}
+bool literalListHas(const Code& c, const char* name, std::string_view value) {
+  const ctl::ParamValue* p = literal(c, name);
+  return p && p->kind == PK::kTextList && std::find(p->list.begin(), p->list.end(), value) != p->list.end();
+}
+// "G154 P{n}" with n.
+std::string registerName(std::string pattern, long long n) {
+  const std::size_t at = pattern.find("{n}");
+  if (at != std::string::npos) pattern.replace(at, 3, std::to_string(n));
+  return pattern;
+}
+
+// The block rules of the dialect (profile "lexical").
+struct Lexical {
+  bool parentheses = false, semicolon = false;  // comment forms
+  bool percentLine = false;                      // a line starting with '%' is the program delimiter
+  bool leadingSlash = false;                     // block delete: a '/' at the start of the block
+  std::string letters;                           // words a block may hold, the machine's rotary addresses included
+  std::string lengthLetters;                     // refused without a decimal point (not zero)
+  std::string serialKeyword;                     // "" when the control has no serial output statement
+  std::size_t mCodesPerBlock = 1;
+  std::vector<std::pair<int, int>> groupExceptions;  // G codes x10: the second may follow the first in one block
+  std::string feedLabel;                         // what decides how an F without a decimal point is read
+};
+
+// The dialect, prepared for one run. Not copyable: powerUpMotion points into `g` (a move keeps
+// the map's nodes).
+struct Prepared {
+  Prepared() = default;
+  Prepared(const Prepared&) = delete;
+  Prepared& operator=(const Prepared&) = delete;
+  Prepared(Prepared&&) = default;
+  Prepared& operator=(Prepared&&) = default;
+
+  std::string id;
+  std::map<int, Code> g, m;                      // key: code x10
+  Lexical lex;
+  const Code* powerUpMotion = nullptr;
+  Plane powerUpPlane = Plane::kXY;
+  bool powerUpIncremental = false;
+  bool powerUpReturnInitial = true;
+  std::string powerUpWorkOffset;
+  std::string notReady;                          // why no program can run with it; "" ready
+
+  // The entry for a code value as read from a block; nullptr when not listed (or listed as a refusal
+  // for rotary machines on a machine without rotary axes).
+  const Code* find(char letter, double value) const {
+    const double scaled = value * 10.0;
+    const long long x10 = std::llround(scaled);
+    if (std::fabs(scaled - static_cast<double>(x10)) > 1e-6 || x10 < 0 || x10 > 100000) return nullptr;
+    const auto& table = letter == 'G' ? g : m;
+    auto it = table.find(static_cast<int>(x10));
+    return it == table.end() ? nullptr : &it->second;
+  }
+};
+
+const ctl::Resolved* lexicalValue(const ctl::Dialect& d, const char* key) {
+  auto it = d.lexical.find(key);
+  return it == d.lexical.end() ? nullptr : &it->second;
+}
+
+// Builds the dispatch table and checks that the dialect says everything the interpreter needs
+// before any block runs (power-up modes, lexical rules). `rotaryAxes`: the machine's rotary
+// addresses.
+Prepared prepare(const ctl::Dialect& d, const std::string& rotaryAxes, bool controlInInch) {
+  Prepared p;
+  p.id = d.id;
+  const bool rotaryMachine = !rotaryAxes.empty();
+  for (const auto* table : {&d.gCodes, &d.mCodes}) {
+    for (const auto& [x10, e] : *table) {
+      Code c;
+      c.x10 = x10;
+      c.name = e.code;
+      c.entry = &e;
+      if (e.behaviour == "refuse") {
+        c.op = Op::kRefuse;
+        const ctl::ParamValue* applies = literal(c, "applies");
+        if (applies && applies->kind == PK::kText && applies->text == "rotary_machines" && !rotaryMachine) continue;
+      } else if (e.behaviour == "unset") {
+        c.op = Op::kUnset;
+      } else {
+        for (const OpInfo& info : kOps)
+          if (info.behaviour == e.behaviour) {
+            c.op = info.op;
+            c.mSlot = info.mSlot;
+          }
+      }
+      (e.letter == 'G' ? p.g : p.m)[x10] = std::move(c);
+    }
+  }
+
+  // Lexical rules. A rule with one implemented value must have it; "unset" (or a value this
+  // interpreter does not implement) makes every program cannot verify.
+  std::vector<std::string> missing;
+  auto text = [&](const char* key) -> std::string {
+    const ctl::Resolved* r = lexicalValue(d, key);
+    if (!r || r->value.kind != PK::kText) {
+      missing.push_back(key);
+      return "";
+    }
+    return r->value.text;
+  };
+  auto require = [&](const char* key, std::string_view value) {
+    const ctl::Resolved* r = lexicalValue(d, key);
+    if (!r || r->value.kind != PK::kText || r->value.text != value) missing.push_back(key);
+  };
+  if (const ctl::Resolved* r = lexicalValue(d, "comments"); r && r->value.kind == PK::kTextList) {
+    for (const std::string& form : r->value.list) {
+      if (form == "parentheses") p.lex.parentheses = true;
+      if (form == "semicolon_to_end") p.lex.semicolon = true;
+    }
+  } else {
+    missing.push_back("comments");
+  }
+  require("program_delimiter", "percent_line");
+  p.lex.percentLine = true;
+  require("block_delete", "leading_slash");
+  p.lex.leadingSlash = true;
+  p.lex.letters = text("letters");
+  const std::string rotaryLetters = text("rotary_letters");
+  if (rotaryLetters == "machine_rotary_axes") p.lex.letters += rotaryAxes;
+  p.lex.lengthLetters = text("length_letters");
+  require("length_word_without_decimal", "refuse");
+  require("rotary_word_without_decimal", "refuse");
+  if (const ctl::Resolved* r = lexicalValue(d, "m_codes_per_block"); r && r->value.kind == PK::kNumber && r->value.number == 1)
+    p.lex.mCodesPerBlock = 1;
+  else
+    missing.push_back("m_codes_per_block");  // more than one M code per block is not modelled
+  require("m_code_timing", "after_motion");
+  require("group_conflict", "refuse");
+  if (const ctl::Resolved* r = lexicalValue(d, "group_conflict_exceptions"); r && r->value.kind == PK::kTextList) {
+    for (const std::string& pair : r->value.list) {
+      const std::size_t space = pair.find(' ');
+      const auto first = ctl::parseCode(pair.substr(0, space));
+      const auto second = space == std::string::npos ? std::nullopt : ctl::parseCode(pair.substr(space + 1));
+      if (first && second && first->letter == 'G' && second->letter == 'G')
+        p.lex.groupExceptions.emplace_back(first->x10, second->x10);
+      else
+        missing.push_back("group_conflict_exceptions");
+    }
+  } else {
+    missing.push_back("group_conflict_exceptions");
+  }
+  if (const ctl::Resolved* r = lexicalValue(d, "serial_output_keyword"); r && r->value.kind == PK::kText) {
+    p.lex.serialKeyword = r->value.text;
+    require("serial_output_form", "plain_text_only");
+  }
+  require("feed_word_without_decimal", "warn_once");
+  if (const ctl::Resolved* r = lexicalValue(d, "feed_word_without_decimal_label"); r && r->value.kind == PK::kText)
+    p.lex.feedLabel = r->value.text;
+
+  // Power-up modes: each a code of the dialect with the expected behaviour.
+  std::vector<std::string> powerUpMissing;
+  auto powerUpCode = [&](const char* key) -> const Code* {
+    auto it = d.powerUp.find(key);
+    const Code* c = nullptr;
+    if (it != d.powerUp.end() && it->second.value.kind == PK::kText)
+      if (auto code = ctl::parseCode(it->second.value.text)) c = p.find(code->letter, code->x10 / 10.0);
+    if (!c) powerUpMissing.push_back(key);
+    return c;
+  };
+  if (const Code* c = powerUpCode("motion")) {
+    if (c->op == Op::kRapid || c->op == Op::kLinear) p.powerUpMotion = c;
+    else powerUpMissing.push_back("motion");
+  }
+  if (const Code* c = powerUpCode("plane")) {
+    if (c->op == Op::kPlaneXY) p.powerUpPlane = Plane::kXY;
+    else if (c->op == Op::kPlaneXZ) p.powerUpPlane = Plane::kXZ;
+    else if (c->op == Op::kPlaneYZ) p.powerUpPlane = Plane::kYZ;
+    else powerUpMissing.push_back("plane");
+  }
+  if (const Code* c = powerUpCode("distance")) {
+    if (c->op == Op::kAbsolute || c->op == Op::kIncremental) p.powerUpIncremental = c->op == Op::kIncremental;
+    else powerUpMissing.push_back("distance");
+  }
+  if (const Code* c = powerUpCode("feed_mode"); c && c->op != Op::kFeedPerMinute) powerUpMissing.push_back("feed_mode");
+  if (const Code* c = powerUpCode("cycle_return")) {
+    if (c->op == Op::kReturnInitial || c->op == Op::kReturnR) p.powerUpReturnInitial = c->op == Op::kReturnInitial;
+    else powerUpMissing.push_back("cycle_return");
+  }
+  if (const Code* c = powerUpCode("comp"); c && c->op != Op::kCompCancel) powerUpMissing.push_back("comp");
+  if (const Code* c = powerUpCode("length"); c && c->op != Op::kLengthCancel) powerUpMissing.push_back("length");
+  if (auto it = d.powerUp.find("work_offset"); it != d.powerUp.end() && it->second.value.kind == PK::kText)
+    p.powerUpWorkOffset = it->second.value.text;
+  else
+    powerUpMissing.push_back("work_offset");
+  // Units: a setting on the Haas profile, still InterpOptions::controlInInch (card C4). A literal
+  // value must agree with it.
+  if (auto it = d.powerUp.find("units"); it != d.powerUp.end() && it->second.setting.empty() &&
+                                          it->second.value.kind == PK::kText &&
+                                          it->second.value.text != (controlInInch ? "inch" : "mm"))
+    powerUpMissing.push_back("units");
+
+  auto join = [](const std::vector<std::string>& v) {
+    std::string s;
+    for (const std::string& k : v) s += (s.empty() ? "" : ", ") + k;
+    return s;
+  };
+  if (!powerUpMissing.empty())
+    p.notReady = "power-up modes not set in controller profile '" + d.id + "': " + join(powerUpMissing) +
+                 " (cannot verify)";
+  else if (!missing.empty())
+    p.notReady = "lexical rules not set in controller profile '" + d.id + "': " + join(missing) + " (cannot verify)";
+  return p;
+}
+
+// True if `s` holds the G code with value code x10 / 10 as a word (G65, G065, G65.0; not G650 or
+// G6.5).
+bool hasGWord(const std::string& s, int x10) {
   for (std::size_t i = 0; i < s.size(); ++i) {
     if (std::toupper(static_cast<unsigned char>(s[i])) != 'G') continue;
     std::size_t j = i + 1;
@@ -140,18 +498,19 @@ bool hasGWord(const std::string& s, int code) {
       while (e < s.size() && std::isdigit(static_cast<unsigned char>(s[e]))) ++e;
     }
     if (std::from_chars(s.data() + j, s.data() + e, v).ec != std::errc()) continue;
-    if (std::fabs(v - code) < 1e-9) return true;
+    if (std::fabs(v * 10.0 - x10) < 1e-6) return true;
   }
   return false;
 }
 
-// Why a block with a word the interpreter cannot read is refused, for the codes that bring such
-// words (G47 engraving E/I/J, G65 arguments, macro variables). `bad` is the unreadable character.
-Error unreadableWord(const std::string& s, char bad, int line, RefusalKind* kind) {
+// Why a block with a word the interpreter cannot read is refused. A code the dialect refuses often
+// brings such words (G47 engraving E/I/J, G65 arguments on the Haas): the block is refused for the
+// first such code, in code order, with the profile's reason. Else macro variables, else the word.
+// `bad` is the unreadable character.
+Error unreadableWord(const std::string& s, char bad, int line, const Prepared& d, RefusalKind* kind) {
   *kind = K::kUnsupportedCode;
-  if (hasGWord(s, 47)) return lineError(line, "G47 engraving is not modelled (cannot verify)");
-  if (hasGWord(s, 65))
-    return lineError(line, "G65 macro call (probing, tool measuring or a shop macro) is not modelled (cannot verify)");
+  for (const auto& [x10, c] : d.g)
+    if (c.op == Op::kRefuse && hasGWord(s, x10)) return lineError(line, literalText(c, "reason"));
   *kind = K::kUnsupportedWord;
   if (bad == '#' || bad == '[' || bad == ']')
     return lineError(line, "macro variables and expressions (#, [ ]) are not modelled: a #3006 stop message, "
@@ -160,51 +519,54 @@ Error unreadableWord(const std::string& s, char bad, int line, RefusalKind* kind
 }
 
 // Strip comments and parse words. Returns an empty Block for blank / comment-only lines.
-Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt, bool* skipped, RefusalKind* kind) {
+Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt, const Prepared& d, bool* skipped,
+                        RefusalKind* kind) {
   *skipped = false;
   *kind = K::kSyntax;
+  const Lexical& lex = d.lex;
   std::string s;
   int paren = 0;
   for (char c : raw) {
-    if (c == '(') { ++paren; continue; }
-    if (c == ')') { if (paren == 0) return lineError(line, "unbalanced ')'"); --paren; continue; }
+    if (lex.parentheses && c == '(') { ++paren; continue; }
+    if (lex.parentheses && c == ')') { if (paren == 0) return lineError(line, "unbalanced ')'"); --paren; continue; }
     if (paren) continue;
-    if (c == ';') break;
+    if (lex.semicolon && c == ';') break;
     s += c;
   }
   if (paren) return lineError(line, "unterminated comment");
   std::size_t i = 0;
   while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
-  if (i < s.size() && s[i] == '%') return Block{};
-  if (i < s.size() && s[i] == '/') {
+  if (lex.percentLine && i < s.size() && s[i] == '%') return Block{};
+  if (lex.leadingSlash && i < s.size() && s[i] == '/') {
     if (opt.blockDelete) { *skipped = true; return Block{}; }
     ++i;
   }
   Block b;
-  // DPRNT[text]: serial output, no motion (findDprnt). Only an N word may come before it.
-  if (auto dp = findDprnt(std::string_view(s).substr(i))) {
+  // Serial output (DPRNT[text] on the Haas): no motion (findSerialOutput). Only an N word may come
+  // before it.
+  if (auto dp = findSerialOutput(std::string_view(s).substr(i), lex.serialKeyword)) {
     if (!dp->plainText) {
       *kind = K::kCannotVerify;
-      return lineError(line, "DPRNT with macro variables or an unusual form is not modelled (cannot verify)");
+      return lineError(line, lex.serialKeyword + " with macro variables or an unusual form is not modelled (cannot verify)");
     }
     b.dprnt = dp->text;
     s.resize(i + dp->start);
   }
-  // A/B/C are read only for the rotary axes the machine has (InterpOptions::rotaryAxes, V5 M1);
-  // on a 3-axis machine they stay "unsupported word" as before.
-  std::string kLetters = "GMNOTSFHDLXYZIJKRQP";
-  for (const auto& [addr, axis] : opt.rotaryAxes) kLetters += addr;
+  // The letters of the dialect; rotary addresses only for the rotary axes the machine has
+  // (InterpOptions::rotaryAxes, V5 M1; lexical rotary_letters): on a 3-axis machine A/B/C stay
+  // "unsupported word" as before.
+  const std::string& letters = lex.letters;
   while (i < s.size()) {
     const char ch = static_cast<char>(std::toupper(static_cast<unsigned char>(s[i])));
     if (std::isspace(static_cast<unsigned char>(ch))) { ++i; continue; }
-    if (kLetters.find(ch) == std::string::npos) return unreadableWord(s, s[i], line, kind);
+    if (letters.find(ch) == std::string::npos) return unreadableWord(s, s[i], line, d, kind);
     ++i;
     while (i < s.size() && s[i] == ' ') ++i;
     std::size_t j = i;
     if (j < s.size() && (s[j] == '+' || s[j] == '-')) ++j;
     while (j < s.size() && (std::isdigit(static_cast<unsigned char>(s[j])) || s[j] == '.')) ++j;
     if (j == i) {
-      if (j < s.size() && (s[j] == '#' || s[j] == '[')) return unreadableWord(s, s[j], line, kind);  // F#101
+      if (j < s.size() && (s[j] == '#' || s[j] == '[')) return unreadableWord(s, s[j], line, d, kind);  // F#101
       return lineError(line, std::string("letter '") + ch + "' without a number");
     }
     std::string num(s.substr(i, j - i));
@@ -219,9 +581,10 @@ Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt
       return lineError(line, "bad number '" + num + "'");
     // Review finding 1: a Haas reads a length word written without a decimal point in the least
     // input increment (X1 = 0.0001 in, or 0.001 mm), not in whole units. Refused rather than
-    // guessed; zero means zero either way. Integer words that are not lengths (G M N O T S H D L
-    // P) are unaffected; F has its own warning below.
-    if (!hasDecimal && v != 0.0 && std::string_view("XYZIJKRQ").find(ch) != std::string_view::npos) {
+    // guessed (lexical length_word_without_decimal "refuse", the only rule modelled); zero means
+    // zero either way. Integer words that are not lengths (G M N O T S H D L P) are unaffected; F
+    // has its own warning below.
+    if (!hasDecimal && v != 0.0 && lex.lengthLetters.find(ch) != std::string::npos) {
       *kind = K::kCannotVerify;
       return lineError(line, std::string(1, ch) + std::string(s.substr(i, j - i)) +
                                  ": number without a decimal point; a Haas reads it in the least increment "
@@ -229,8 +592,9 @@ Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt
                                  "cannot verify)");
     }
     // The same Fanuc rule for a rotary word: without a decimal point it is read in the least
-    // increment (0.001 deg), not in whole degrees. Refused rather than guessed.
-    if (!hasDecimal && v != 0.0 && (ch == 'A' || ch == 'B' || ch == 'C')) {
+    // increment (0.001 deg), not in whole degrees. Refused rather than guessed (lexical
+    // rotary_word_without_decimal "refuse").
+    if (!hasDecimal && v != 0.0 && opt.rotaryAxes.count(std::string(1, ch))) {
       *kind = K::kCannotVerify;
       return lineError(line, std::string(1, ch) + std::string(s.substr(i, j - i)) +
                                  ": rotary word without a decimal point; the control reads it in the least increment "
@@ -247,7 +611,7 @@ Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt
   }
   if (b.dprnt && (!b.g.empty() || !b.m.empty() || b.words.size() != b.words.count('N'))) {
     *kind = K::kCannotVerify;
-    return lineError(line, "DPRNT in a block with other words (cannot verify)");
+    return lineError(line, lex.serialKeyword + " in a block with other words (cannot verify)");
   }
   *kind = K::kNone;
   return b;
@@ -264,7 +628,16 @@ bool isInteger(double v) { return std::fabs(v - std::round(v)) < 1e-9 && std::fa
 
 class Machine {
  public:
-  explicit Machine(const InterpOptions& o) : opt_(o), scale_(o.controlInInch ? 25.4 : 1.0) {
+  // Power-up state from the dialect (`d` ready: Prepared::notReady empty).
+  Machine(const InterpOptions& o, const Prepared& d)
+      : opt_(o),
+        d_(d),
+        plane_(d.powerUpPlane),
+        scale_(o.controlInInch ? 25.4 : 1.0),
+        incremental_(d.powerUpIncremental),
+        motion_(d.powerUpMotion),
+        returnToInitial_(d.powerUpReturnInitial),
+        wcs_(d.powerUpWorkOffset) {
     for (const auto& [addr, axis] : o.rotaryAxes) rot_[addr] = kNaN;
     for (const auto& [addr, rad] : o.rotaryStart) rot_[addr] = radToDeg(rad);  // validated in run()
     rotBefore_ = rot_;
@@ -297,47 +670,27 @@ class Machine {
 
  private:
   // ------------------------------------------------------------------ helpers
-  static bool isCycle(int g) {
-    return g == 73 || g == 74 || g == 76 || g == 77 || g == 81 || g == 82 || g == 83 || g == 84 || g == 85 ||
-           g == 86 || g == 89;
-  }
-  // Modal group of a G code given x10 (0: non-modal, or a code with no group conflict to check).
-  // 1 motion (G00-G03, canned cycles, G80), 2 plane, 3 G90/G91, 6 units, 7 cutter comp,
-  // 8 tool length, 10 canned-cycle return, 12 work offset (G54-G59, G110-G129, G154).
-  static int modalGroup(int gi) {
-    switch (gi) {
-      case 0: case 10: case 20: case 30: case 730: case 740: case 760: case 770: case 810: case 820: case 830:
-      case 840: case 850: case 860: case 870: case 880: case 890: case 800:
-        return 1;
-      case 170: case 180: case 190: return 2;
-      case 900: case 910: return 3;
-      case 200: case 210: return 6;
-      case 400: case 410: case 420: return 7;
-      case 430: case 440: case 490: return 8;
-      case 980: case 990: return 10;
-      case 540: case 550: case 560: case 570: case 580: case 590: case 1540: return 12;
-      default: return gi >= 1100 && gi <= 1290 && gi % 10 == 0 ? 12 : 0;
+  static bool isCycle(const Code* c) { return c && c->cycle(); }
+  static bool isOp(const Code* c, Op op) { return c && c->op == op; }
+  // The block's code that has no implementation in this slot (G or M), or whose meaning the
+  // profile leaves unset or refuses: why it is refused.
+  Error codeRefusal(const Code& c, char letter, double value) const {
+    switch (c.op) {
+      case Op::kRefuse:
+        return err(K::kUnsupportedCode, literalText(c, "reason"));
+      case Op::kUnset:
+        return err(K::kUnsupportedCode, c.name + ": controller profile '" + d_.id +
+                                            "' lists it, but its meaning is not confirmed (behaviour unset; cannot verify)");
+      default:
+        return err(K::kUnsupportedCode, std::string("unsupported ") + letter + " code " + letter + fmt(value) +
+                                            " (behaviour '" + c.entry->behaviour +
+                                            "' is not modelled for this code; cannot verify)");
     }
   }
-  // Codes of the rotary-machine control modes RFC 0010 leaves to M2/M3, on a machine with rotary
-  // axes: why they are refused and the machine-file option they would need. nullptr: not one of
-  // them. (A 3-axis machine keeps the plain "unsupported G code" message.)
-  static const char* fiveAxisCodeRefusal(int gi) {
-    switch (gi) {
-      case 2540: case 2550:
-        return "dynamic work offset is not modelled yet; it needs machine file "
-               "controller_profile.dynamic_work_offset (RFC 0010 M2; cannot verify)";
-      case 930:
-        return "inverse time feed is not modelled yet; it needs machine file controller_profile.inverse_time "
-               "(RFC 0010 M2; cannot verify)";
-      case 2340: case 434: case 435:
-        return "tool centre point control is not modelled yet; it needs machine file controller_profile.tcpc "
-               "(RFC 0010 M3; cannot verify)";
-      case 682: case 531:
-        return "tilted work plane is not modelled yet; it needs a tilted-plane machine file option "
-               "(RFC 0010 M2; cannot verify)";
-      default: return nullptr;
-    }
+  // A literal parameter the profile leaves "unset" that the behaviour needs.
+  Error unsetParameter(const Code& c, const char* name) const {
+    return err(K::kCannotVerify, c.name + ": parameter '" + std::string(name) + "' is unset in controller profile '" +
+                                     d_.id + "' (cannot verify)");
   }
   bool hasRotaryWord(const Block& b) const { return !rotaryWordsOf(b).empty(); }
   std::string rotaryWordsOf(const Block& b) const {
@@ -346,8 +699,14 @@ class Machine {
       if (b.get(addr[0])) r += addr;
     return r;
   }
-  static bool cycleUsesQ(int g) { return g == 73 || g == 83 || g == 76 || g == 77; }
-  static bool cycleUsesP(int g) { return g == 73 || g == 82 || g == 83 || g == 76 || g == 89; }
+  // "P1, P2 or P3" for a short range of word values, "P0..P999" for a long one.
+  static std::string wordValues(char word, long long lo, long long hi) {
+    const std::string w(1, word);
+    if (hi - lo > 3) return w + std::to_string(lo) + ".." + w + std::to_string(hi);
+    std::string s;
+    for (long long n = lo; n <= hi; ++n) s += (n == lo ? "" : n == hi ? " or " : ", ") + w + std::to_string(n);
+    return s;
+  }
   static std::string fmt(double v) {
     char buf[32];
     std::snprintf(buf, sizeof buf, "%g", v);
@@ -388,132 +747,132 @@ class Machine {
     if (b.dprnt) {
       // ASSUMPTION (machinist question 8): DPRNT only sends its text out of the RS-232 port; it
       // neither waits for a listener nor stops the program.
-      note("DPRNT[" + *b.dprnt + "] accepted: serial output only, no motion");
+      note(d_.lex.serialKeyword + "[" + *b.dprnt + "] accepted: serial output only, no motion");
       return Status::Ok();
     }
     const Plane planeBefore = plane_;
     const double scaleBefore = scale_;
 
-    // 1. G codes. Modal ones take effect now (before the block's motion); group-00 codes are
-    // flagged and run below.
-    std::optional<int> motionG;
-    bool home = false, dwell = false, g40 = false, g43 = false, g49 = false, g53 = false, g10 = false, g52 = false,
-         g92 = false, g154 = false, g103 = false, g187 = false;
-    int pocket = 0, pattern = 0, nonModal = 0;
-    int compRequest = 0;  // +1 G41, -1 G42
+    // 1. G codes, by behaviour. Modal ones take effect now (before the block's motion); the
+    // non-modal ones are flagged and run below. The variable names say the Haas code of each
+    // behaviour, for reading only.
+    const Code* motionG = nullptr;
+    bool home = false, dwell = false, g40 = false, g43 = false, g49 = false, g53 = false, g52 = false, g92 = false;
+    const Code* g10 = nullptr;      // offset.program_set
+    const Code* g154 = nullptr;     // wcs.select_indexed
+    const Code* g103 = nullptr;     // lookahead.limit
+    const Code* g187 = nullptr;     // smoothing.note
+    const Code* pocket = nullptr;   // pocket.circular
+    const Code* pattern = nullptr;  // pattern.*
+    int nonModal = 0;
+    int compRequest = 0;  // +1 comp.left (G41), -1 comp.right (G42)
     std::string wcsRequest;
-    std::map<int, int> groupCode;  // modal group -> the code (x10) the block gave for it
+    std::map<std::string, const Code*> groupCode;  // modal group -> the code the block gave for it
     for (double g : b.g) {
       const int gi = static_cast<int>(std::lround(g * 10));  // G code x10 (G43.4 -> 434)
       if (std::fabs(g * 10 - gi) > 1e-6) return err(K::kUnsupportedCode, "unsupported G code G" + fmt(g));
+      const Code* c = d_.find('G', g);
       // Two different codes of one modal group in a block (review finding 3): a Fanuc-style
       // control takes the last one or alarms, and which is not documented for the classic Haas;
-      // refused instead of silently taking the last. Exception: "G80 G00" / "G80 G01" (cancel,
-      // then the new motion mode; posts write it, and either reading gives the same result).
-      if (const int grp = modalGroup(gi); grp != 0) {
-        const auto [it, fresh] = groupCode.emplace(grp, gi);
-        if (!fresh && it->second != gi) {
-          const bool cancelThenMove = grp == 1 && it->second == 800 && (gi == 0 || gi == 10);
-          if (!cancelThenMove)
-            return err(K::kCannotVerify, "G" + fmt(it->second / 10.0) + " and G" + fmt(g) +
+      // refused instead of silently taking the last. Exceptions: the profile's
+      // group_conflict_exceptions (on the Haas "G80 G00" / "G80 G01": cancel, then the new motion
+      // mode; posts write it, and either reading gives the same result).
+      if (c && !c->entry->group.empty()) {
+        const auto [it, fresh] = groupCode.emplace(c->entry->group, c);
+        if (!fresh && it->second->x10 != gi) {
+          const std::pair<int, int> order{it->second->x10, gi};
+          const auto& ex = d_.lex.groupExceptions;
+          if (std::find(ex.begin(), ex.end(), order) == ex.end())
+            return err(K::kCannotVerify, "G" + fmt(it->second->x10 / 10.0) + " and G" + fmt(g) +
                                              " are in the same modal group in one block (cannot verify)");
-          it->second = gi;
+          it->second = c;
         }
       }
-      switch (gi) {
-        case 0: case 10: case 20: case 30: motionG = gi / 10; break;
-        case 730: case 740: case 760: case 770: case 810: case 820: case 830: case 840: case 850: case 860:
-        case 890:
-          motionG = gi / 10;
+      if (!c) return err(K::kUnsupportedCode, "unsupported G code G" + fmt(g));
+      if (c->mSlot) return codeRefusal(*c, 'G', g);
+      switch (c->op) {
+        case Op::kRapid: case Op::kLinear: case Op::kArc: case Op::kCycleCancel:
+        case Op::kDrill: case Op::kDrillDwell: case Op::kPeckChipBreak: case Op::kPeckFullRetract: case Op::kTapRigid:
+        case Op::kFineBore: case Op::kBackBore: case Op::kReam: case Op::kBoreStop: case Op::kBoreDwell:
+          motionG = c;
           break;
-        case 470:
-          return err(K::kUnsupportedCode, "G47 engraving is not modelled (cannot verify)");
-        case 650:
-          return err(K::kUnsupportedCode, "G65 macro call (probing, tool measuring or a shop macro) is not modelled "
-                                          "(cannot verify)");
-        case 870: case 880:
-          return err(K::kUnsupportedCode, "unsupported G code G" + fmt(g) +
-                                               " (bore and manual retract: the operator jogs the tool out; cannot verify)");
-        case 800: motionG = 80; break;
-        case 40: dwell = true; ++nonModal; break;
-        case 100: g10 = true; ++nonModal; break;
-        case 120: case 130: pocket = gi / 10; ++nonModal; break;
-        case 170: plane_ = Plane::kXY; break;
-        case 180: plane_ = Plane::kXZ; break;
-        case 190: plane_ = Plane::kYZ; break;
-        case 200:
+        case Op::kDwell: dwell = true; break;
+        case Op::kProgramSet: g10 = c; break;
+        case Op::kPocket: pocket = c; break;
+        case Op::kPlaneXY: plane_ = Plane::kXY; break;
+        case Op::kPlaneXZ: plane_ = Plane::kXZ; break;
+        case Op::kPlaneYZ: plane_ = Plane::kYZ; break;
+        case Op::kUnitsInch:
           if (!opt_.controlInInch && !opt_.allowInchPrograms)
             return err(K::kUnitsMismatch, "G20 (inch) on a control set up in mm: offsets and settings would be read in "
                                           "different units (cannot verify)");
           scale_ = 25.4;
           break;
-        case 210:
+        case Op::kUnitsMm:
           if (opt_.controlInInch)
             return err(K::kUnitsMismatch, "G21 (mm) on a control set up in inch (Setting 9): offsets and settings would be "
                                           "read in different units (cannot verify)");
           scale_ = 1.0;
           break;
-        case 280: home = true; ++nonModal; break;
-        case 400: g40 = true; break;                        // cutter comp off
-        case 410: compRequest = 1; break;
-        case 420: compRequest = -1; break;
-        case 430: g43 = true; break;
-        case 440:
-          return err(K::kUnsupportedCode, "unsupported G code G44 (negative tool length compensation; cannot verify)");
-        case 490: g49 = true; break;
-        case 500: case 510:
-          return err(K::kUnsupportedCode, "unsupported G code G" + fmt(g) + " (scaling is not modelled; cannot verify)");
-        case 520: g52 = true; ++nonModal; break;
-        case 530: g53 = true; ++nonModal; break;
-        case 540: case 550: case 560: case 570: case 580: case 590:
-          wcsRequest = "G" + std::to_string(gi / 10);
+        case Op::kHome: home = true; break;
+        case Op::kCompCancel: g40 = true; break;  // cutter comp off
+        case Op::kCompLeft: compRequest = 1; break;
+        case Op::kCompRight: compRequest = -1; break;
+        case Op::kLengthPositive: g43 = true; break;
+        case Op::kLengthCancel: g49 = true; break;
+        case Op::kLocalShift: g52 = true; break;
+        case Op::kMachineCoords: g53 = true; break;
+        case Op::kWcsSelect:
+          wcsRequest = literalText(*c, "register");
+          if (wcsRequest.empty()) return unsetParameter(*c, "register");
           break;
-        case 600:
-          return err(K::kUnsupportedCode, "unsupported G code G60 (unidirectional positioning, Setting 35, is not "
-                                          "modelled; cannot verify)");
-        case 680: case 690:
-          return err(K::kUnsupportedCode, "unsupported G code G" + fmt(g) + " (rotation is not modelled; cannot verify)");
-        case 700: case 710: case 720: pattern = gi / 10; ++nonModal; break;
-        case 900: incremental_ = false; break;
-        case 910: incremental_ = true; break;
-        case 920: g92 = true; ++nonModal; break;
-        case 940: break;                                    // feed per minute
-        case 980: returnToInitial_ = true; break;
-        case 990: returnToInitial_ = false; break;
-        case 1030: g103 = true; break;
-        case 1540: g154 = true; break;
-        case 1870: g187 = true; break;
-        default:
-          if (gi >= 1100 && gi <= 1290 && gi % 10 == 0) {  // G110-G129 = G154 P1-P20 [WB p.43]
-            wcsRequest = "G154 P" + std::to_string(gi / 10 - 109);
-            break;
-          }
-          if (!opt_.rotaryAxes.empty())
-            if (const char* why = fiveAxisCodeRefusal(gi)) return err(K::kUnsupportedCode, "unsupported G code G" + fmt(g) + " (" + why + ")");
-          return err(K::kUnsupportedCode, "unsupported G code G" + fmt(g));
+        case Op::kWcsAlias:  // G110-G129 = G154 P1-P20 on the Haas [WB p.43]
+          wcsRequest = c->entry->aliasRegister;
+          if (wcsRequest.empty()) return unsetParameter(*c, "register");
+          break;
+        case Op::kBoltCircle: case Op::kBoltArc: case Op::kBoltLine: pattern = c; break;
+        case Op::kAbsolute: incremental_ = false; break;
+        case Op::kIncremental: incremental_ = true; break;
+        case Op::kCoordinateSet: g92 = true; break;
+        case Op::kFeedPerMinute: break;
+        case Op::kReturnInitial: returnToInitial_ = true; break;
+        case Op::kReturnR: returnToInitial_ = false; break;
+        case Op::kLookahead: g103 = c; break;
+        case Op::kWcsIndexed: g154 = c; break;
+        case Op::kSmoothing: g187 = c; break;
+        default: return codeRefusal(*c, 'G', g);  // refuse, unset, or not implemented
       }
+      if (c->entry->nonModal) ++nonModal;
     }
     if (g43 && g49) return err(K::kCannotVerify, "G43 and G49 in the same block (cannot verify)");
     if (nonModal > 1)
       return err(K::kCannotVerify, "more than one of G04/G10/G12/G13/G28/G52/G53/G70/G71/G72/G92 in a block (cannot verify)");
     if ((dwell || g10 || g52 || g92 || pocket) && motionG)
       return err(K::kCannotVerify, "a motion G code in the same block as G04/G10/G12/G13/G52/G92 (cannot verify)");
-    if (pattern && motionG && !isCycle(*motionG))
-      return err(K::kCannotVerify, "G" + std::to_string(pattern) + " with G" + std::to_string(*motionG) +
+    if (pattern && motionG && !isCycle(motionG))
+      return err(K::kCannotVerify, pattern->name + " with " + motionG->name +
                                        " in the same block (a pattern needs a canned cycle; cannot verify)");
-    if (g53 && motionG && *motionG != 0)
+    if (g53 && motionG && motionG->op != Op::kRapid)
       return err(K::kCannotVerify, "G53 is modelled only as a rapid (G00) move (cannot verify)");
 
-    // G154 P (work offsets 7-105, software 12.02 and later).
+    // wcs.select_indexed (G154 P: work offsets 7-105, Haas software 12.02 and later).
     if (g154) {
       if (!opt_.g154SelectsWorkOffset)
         return err(K::kNeedsMachineSetting, "G154: before Haas software 12.02 G154 is a five-axis tapping cycle, not a "
                                             "work offset; set g154SelectsWorkOffset once the software version is known "
                                             "(cannot verify)");
-      auto p = w(b, 'P');
-      if (!p || !isInteger(*p) || *p < 1 || *p > 99) return err(K::kControlAlarm, "G154 needs P1..P99");
+      const ctl::ParamValue* range = literalRange(*g154, "range");
+      const std::string word = literalText(*g154, "word");
+      const std::string names = literalText(*g154, "register");
+      if (!range) return unsetParameter(*g154, "range");
+      if (word.size() != 1) return unsetParameter(*g154, "word");
+      if (names.empty()) return unsetParameter(*g154, "register");
+      auto p = w(b, word[0]);
+      if (!p || !isInteger(*p) || *p < range->lo || *p > range->hi)
+        return err(K::kControlAlarm, g154->name + " needs " + word + std::to_string(range->lo) + ".." + word +
+                                         std::to_string(range->hi));
       if (!wcsRequest.empty()) return err(K::kCannotVerify, "two work offset codes in one block (cannot verify)");
-      wcsRequest = "G154 P" + std::to_string(std::lround(*p));
+      wcsRequest = registerName(names, std::lround(*p));
     }
 
     // Comp interactions (checked before any state changes that comp forbids).
@@ -552,9 +911,9 @@ class Machine {
     }
     if (g43 || g49) lengthUnknownAfterG28_ = lengthUnknownAfterG53_ = false;  // the block sets the tool length state again
 
-    if (auto d = b.get('D')) {
-      if (!isInteger(*d) || *d < 0) return err(K::kControlAlarm, "D must be a non-negative integer");
-      const int dv = static_cast<int>(std::lround(*d));
+    if (auto dw = b.get('D')) {
+      if (!isInteger(*dw) || *dw < 0) return err(K::kControlAlarm, "D must be a non-negative integer");
+      const int dv = static_cast<int>(std::lround(*dw));
       if (comp_.active() && dv != compD_)
         return err(K::kCutterComp, "D changed while cutter compensation is active (cannot verify)");
       dRegister_ = dv;
@@ -565,9 +924,11 @@ class Machine {
       feed_ = *f * scale_;
       if (!b.decimal.count('F') && !warnedIntegerF_) {
         warnedIntegerF_ = true;
+        // lexical feed_word_without_decimal "warn_once", with the profile's label for what decides it.
+        const std::string who = d_.lex.feedLabel.empty() ? "the control's settings decide" : d_.lex.feedLabel + " decides";
         out.warnings.push_back(detail::locatedError(program_, line_, "F" + fmt(*f) +
                                    " has no decimal point: read as F" + fmt(*f) +
-                                   ". (Haas Setting 77 decides how the control reads it; confirm)").message);
+                                   ". (" + who + " how the control reads it; confirm)").message);
       }
     }
     if (auto s = b.get('S')) rpm_ = *s;
@@ -576,63 +937,78 @@ class Machine {
       selectedTool_ = static_cast<int>(std::lround(*t));
     }
 
-    // 3. M code: validated now, its effect applied after the block's motion [WB p.19-20].
-    if (b.m.size() > 1) return err(K::kControlAlarm, "more than one M code in a block (the control allows one)");
-    int mcode = -1;
+    // 3. M code, by behaviour: validated now, its effect applied after the block's motion
+    // [WB p.19-20] (lexical m_code_timing "after_motion", m_codes_per_block 1).
+    if (b.m.size() > d_.lex.mCodesPerBlock) return err(K::kControlAlarm, "more than one M code in a block (the control allows one)");
+    const Code* mcode = nullptr;
     if (!b.m.empty()) {
       const double m = b.m.front();
       if (!isInteger(m)) return err(K::kUnsupportedCode, "unsupported M code M" + fmt(m));
-      mcode = static_cast<int>(std::lround(m));
-      switch (mcode) {
-        case 0: case 1: case 3: case 4: case 5: case 8: case 9: case 19: case 88: case 89: break;
-        case 2: case 30:
+      const Code* c = d_.find('M', m);
+      if (!c) return err(K::kUnsupportedCode, "unsupported M code M" + fmt(m));
+      if (!c->mSlot) return codeRefusal(*c, 'M', m);
+      switch (c->op) {
+        case Op::kStop: case Op::kOptionalStop: case Op::kSpindleCw: case Op::kSpindleCcw: case Op::kSpindleStop:
+        case Op::kSpindleOrient: case Op::kFloodOn: case Op::kFloodOff: case Op::kThroughSpindleOn:
+        case Op::kThroughSpindleOff:
+          break;
+        case Op::kEnd:
           if (comp_.active()) return err(K::kCutterComp, "program end with cutter compensation active (G40 missing)");
           break;
-        case 6:
+        case Op::kToolChange:
+          // hsim rule (RFC 0011 section 4, class c), whatever alone_in_block says: the order of a tool
+          // change and a motion in one block is not modelled.
           if (comp_.active()) return err(K::kCutterComp, "tool change with cutter compensation active");
           if (b.get('X') || b.get('Y') || b.get('Z') || hasRotaryWord(b) || motionG || nonModal)
             return err(K::kCannotVerify, "M06 in a block with motion (cannot verify the order)");
           blockToolChange_ = true;
           break;
-        case 97: case 98: {
-          auto p = w(b, 'P');
-          if (!p || !isInteger(*p) || *p <= 0)
-            return err(K::kControlAlarm, "M" + std::to_string(mcode) + " needs P<positive integer>");
-          const double l = w(b, 'L').value_or(1.0);
-          if (!isInteger(l) || l < 1) return err(K::kControlAlarm, "L must be a positive integer");
-          const bool cycleBlock = (motionG && isCycle(*motionG)) ||
-                                  (isCycle(motion_) && (b.get('X') || b.get('Y') || b.get('Z')));
+        case Op::kCallLocal: case Op::kCallProgram: {
+          const std::string pw = literalText(*c, "label_word"), lw = literalText(*c, "repeat_word");
+          if (pw.size() != 1) return unsetParameter(*c, "label_word");
+          if (lw.size() != 1) return unsetParameter(*c, "repeat_word");
+          auto p = w(b, pw[0]);
+          if (!p || !isInteger(*p) || *p <= 0) return err(K::kControlAlarm, c->name + " needs " + pw + "<positive integer>");
+          const double l = w(b, lw[0]).value_or(1.0);
+          if (!isInteger(l) || l < 1) return err(K::kControlAlarm, lw + " must be a positive integer");
+          const bool cycleBlock = isCycle(motionG) || (isCycle(motion_) && (b.get('X') || b.get('Y') || b.get('Z')));
           if (dwell || g10 || g154 || g103 || g187 || pattern || pocket || cycleBlock)
             return err(K::kCannotVerify, "P word used by both a call and a dwell/cycle in the same block");
-          flow.kind = mcode == 97 ? Flow::Kind::kCallLocal : Flow::Kind::kCallExternal;
+          flow.kind = c->op == Op::kCallLocal ? Flow::Kind::kCallLocal : Flow::Kind::kCallExternal;
           flow.target = static_cast<int>(std::lround(*p));
           flow.repeat = static_cast<int>(std::lround(l));
           break;
         }
-        case 99:
+        case Op::kReturn:
           if (b.get('P')) return err(K::kCannotVerify, "M99 P (return to a label) is not supported (cannot verify)");
           flow.kind = Flow::Kind::kReturn;
           break;
-        default: return err(K::kUnsupportedCode, "unsupported M code M" + fmt(m));
+        default: return codeRefusal(*c, 'M', m);  // refuse, unset, or not implemented
       }
+      mcode = c;
     }
 
     // 4. Look-ahead and smoothing: accepted, they do not change the programmed path.
     if (g103) {
-      if (auto p = w(b, 'P'); p && (!isInteger(*p) || *p < 0 || *p > 15))
-        return err(K::kControlAlarm, "G103 needs P0..P15");
-      note("G103 (block look-ahead limit) accepted: it changes look-ahead only, not the programmed path");
+      const ctl::ParamValue* range = literalRange(*g103, "p_range");
+      if (!range) return unsetParameter(*g103, "p_range");
+      if (auto p = w(b, 'P'); p && (!isInteger(*p) || *p < range->lo || *p > range->hi))
+        return err(K::kControlAlarm, g103->name + " needs P" + std::to_string(range->lo) + "..P" + std::to_string(range->hi));
+      note(g103->name + " (block look-ahead limit) accepted: it changes look-ahead only, not the programmed path");
     }
     if (g187) {
+      const ctl::ParamValue* range = literalRange(*g187, "p_range");
+      if (!range) return unsetParameter(*g187, "p_range");
       auto p = w(b, 'P');
-      if (!p || !isInteger(*p) || *p < 1 || *p > 3)
-        return err(K::kCannotVerify, "G187 is modelled only with P1, P2 or P3 (cannot verify)");
+      if (!p || !isInteger(*p) || *p < range->lo || *p > range->hi)
+        return err(K::kCannotVerify, g187->name + " is modelled only with " + wordValues('P', range->lo, range->hi) +
+                                         " (cannot verify)");
       if (b.get('X') || b.get('Y') || b.get('Z') || hasRotaryWord(b) || motionG || nonModal)
-        return err(K::kCannotVerify, "G187 in a block with motion (cannot verify)");
-      note("G187 P" + fmt(*p) + " (smoothness) accepted: corner rounding (Setting 85) is not modelled");
+        return err(K::kCannotVerify, g187->name + " in a block with motion (cannot verify)");
+      note(g187->name + " P" + fmt(*p) + " (smoothness) accepted: corner rounding (Setting 85) is not modelled");
     }
 
-    // 5. Motion and the group-00 codes.
+    // 5. Motion and the non-modal codes.
     if (auto st = motionPart(b, motionG, home, dwell, g40, g53, g10, g52, g92, pocket, pattern, compRequest); !st.ok())
       return st;
     // A G43/G49 block that moved nothing: its tool length state is reported as an event (a block
@@ -646,12 +1022,12 @@ class Machine {
     }
 
     // 6. The M code's effect, after the motion.
-    applyM(b, mcode, out);
+    if (mcode) applyM(*mcode, out);
     return Status::Ok();
   }
 
-  Status motionPart(const Block& b, std::optional<int> motionG, bool home, bool dwell, bool g40, bool g53, bool g10,
-                    bool g52, bool g92, int pocket, int pattern, int compRequest) {
+  Status motionPart(const Block& b, const Code* motionG, bool home, bool dwell, bool g40, bool g53, const Code* g10,
+                    bool g52, bool g92, const Code* pocket, const Code* pattern, int compRequest) {
     // Rotary words (V5 M1) are joint positions on plain G0/G1 blocks only.
     if (!blockRotWords_.empty()) {
       const std::string words = "rotary word " + std::string(1, blockRotWords_[0]);
@@ -662,39 +1038,40 @@ class Machine {
                                          ": rotary words are modelled only on G0/G1 (cannot verify)");
       if (comp_.active() || compRequest)
         return err(K::kCannotVerify, words + " with cutter compensation (G41/G42): not modelled (cannot verify)");
-      const int mode = motionG ? *motionG : motion_;
-      if (mode == 2 || mode == 3)
-        return err(K::kCannotVerify, words + " in a G" + std::to_string(mode) +
+      const Code* mode = motionG ? motionG : motion_;
+      if (isOp(mode, Op::kArc))
+        return err(K::kCannotVerify, words + " in a " + mode->name +
                                          " arc block (a rotary helix): not modelled (cannot verify)");
       if (isCycle(mode))
-        return err(K::kCannotVerify, words + " in a canned cycle block (G" + std::to_string(mode) +
+        return err(K::kCannotVerify, words + " in a canned cycle block (" + mode->name +
                                          "): not modelled (cannot verify)");
-      if (mode != 0 && mode != 1)
+      if (!isOp(mode, Op::kRapid) && !isOp(mode, Op::kLinear))
         return err(K::kCannotVerify, words + " with no G0/G1 motion mode active (cannot verify)");
     }
     if (dwell) return doDwell(b);
-    if (g10) return doG10(b);
+    if (g10) return doG10(b, *g10);
     if (g52) return doG52(b);
     if (g92) return doG92(b);
 
     // Motion modal state. G00/G01 (and any other group-01 code) cancel a canned cycle [WB p.17].
     bool definingCycle = false;
     if (motionG) {
-      if (*motionG == 80) {
-        motion_ = 80;
+      if (motionG->op == Op::kCycleCancel) {
+        motion_ = motionG;
         clearCycle();
       } else {
-        if (isCycle(*motionG)) {
+        if (isCycle(motionG)) {
           if (!isCycle(motion_)) clearCycle();  // a new cycle starts fresh
           definingCycle = true;
         } else {
           clearCycle();
         }
-        motion_ = *motionG;
+        motion_ = motionG;
       }
     }
     const bool hasAxis = b.get('X') || b.get('Y') || b.get('Z');
     const bool xyWords = b.get('X') || b.get('Y');
+    const bool straight = isOp(motion_, Op::kRapid) || isOp(motion_, Op::kLinear);
 
     if (g53) return doG53(b);
     if (lengthUnknownAfterG53_ && (home || pocket || pattern || b.get('Z') || (isCycle(motion_) && (hasAxis || definingCycle))))
@@ -710,16 +1087,16 @@ class Machine {
       return err(K::kNeedsMachineSetting, "Z move after G28 with G43 active: whether G28 cancels the tool length offset "
                                           "is not set (machine file g28_cancels_length_offset); program G43 H or G49 "
                                           "again first (cannot verify)");
-    if (pocket) return doPocket(b, pocket);
-    if (pattern) return doPattern(b, pattern, definingCycle);
+    if (pocket) return doPocket(b, *pocket);
+    if (pattern) return doPattern(b, *pattern, definingCycle);
 
     if (compRequest) {
-      if (!hasAxis || !xyWords || (motion_ != 0 && motion_ != 1))
+      if (!hasAxis || !xyWords || !straight)
         return err(K::kCutterComp, "G41/G42 must be on a G0/G1 block with an XY move (start-up; not on an arc)");
       if (auto st = armComp(compRequest); !st.ok()) return st;
     }
     if (g40 && comp_.active()) {
-      if (!xyWords || (motion_ != 0 && motion_ != 1))
+      if (!xyWords || !straight)
         return err(K::kCutterComp, "G40 must be on a G0/G1 block with an XY move (lead-out; not on an arc)");
       compCancelling_ = true;
     }
@@ -732,25 +1109,29 @@ class Machine {
       return doCycle(b);
     }
     if (!hasAxis && blockRotWords_.empty()) {
-      if (motionG && (*motionG == 2 || *motionG == 3) && (b.get('I') || b.get('J') || b.get('K')))
+      if (isOp(motionG, Op::kArc) && (b.get('I') || b.get('J') || b.get('K')))
         return err(K::kArcGeometry, "arc without end point");
       return Status::Ok();
     }
-    if (motion_ == 80) return err(K::kCannotVerify, "axis words with G80 active and no motion mode");
+    if (isOp(motion_, Op::kCycleCancel)) return err(K::kCannotVerify, "axis words with G80 active and no motion mode");
     Vec3 target = targetOf(b);
-    if (motion_ == 0 || motion_ == 1) {
+    if (straight) {
       std::map<std::string, double> rotTarget = rot_;
       if (!blockRotWords_.empty())
         if (auto st = rotaryTargets(b, rotTarget); !st.ok()) return st;
-      if (motion_ == 1 && feed_ <= 0.0) return err(K::kControlAlarm, "G1 without feed rate");
+      if (isOp(motion_, Op::kLinear) && feed_ <= 0.0) return err(K::kControlAlarm, "G1 without feed rate");
       if (auto st = checkRotaryMove(pos_, target, rotTarget); !st.ok()) return st;
       const Vec3 from = pos_;
       pos_ = target;
       rot_ = rotTarget;
-      if (motion_ == 0) return emitMove(MotionKind::kRapid, from, target);
+      if (isOp(motion_, Op::kRapid)) return emitMove(MotionKind::kRapid, from, target);
       return emitMove(MotionKind::kLinear, from, target, feed_);
     }
-    if (motion_ == 2 || motion_ == 3) return doArc(b, target, motion_ == 3);
+    if (isOp(motion_, Op::kArc)) {
+      const std::string direction = literalText(*motion_, "direction");
+      if (direction != "cw" && direction != "ccw") return unsetParameter(*motion_, "direction");
+      return doArc(b, target, direction == "ccw");
+    }
     return err(K::kCannotVerify, "no motion mode");
   }
 
@@ -768,7 +1149,8 @@ class Machine {
     e.text = text;
     addEvent(std::move(e));
   }
-  void allStop() {  // M00 / M01 / M06: spindle stopped, coolant off [WB p.19]
+  // stops_spindle_and_coolant (M00 / M01 / M06 on the Haas): spindle stopped, coolant off [WB p.19].
+  void allStop() {
     spindleOn_ = false;
     spindleDir_ = 0;
     oriented_ = false;
@@ -777,27 +1159,27 @@ class Machine {
     tsc_ = false;
   }
 
-  void applyM(const Block& b, int mcode, InterpResult& out) {
-    (void)b;
+  void applyM(const Code& c, InterpResult& out) {
     InterpEvent e;
-    switch (mcode) {
-      case 0:
-        allStop();
+    const bool stops = literalBool(c, "stops_spindle_and_coolant");
+    switch (c.op) {
+      case Op::kStop:
+        if (stops) allStop();
         e.kind = EventKind::kProgramStop;
         addEvent(e);
         break;
-      case 1:
+      case Op::kOptionalStop:
         e.kind = EventKind::kOptionalStop;
         e.switchKnown = opt_.optionalStop != OptionalStopSwitch::kUnset;
         e.stops = opt_.optionalStop != OptionalStopSwitch::kOff;
         // With the switch on, M01 acts as M00 [WB p.19]. With the switch unknown, take the worst
         // case for the checks that follow: spindle stopped until the program restarts it.
-        if (e.stops) allStop();
+        if (e.stops && stops) allStop();
         addEvent(e);
         break;
-      case 2: case 30: out.reachedEnd = true; break;
-      case 3: case 4: {
-        const int dir = mcode == 3 ? 1 : -1;
+      case Op::kEnd: out.reachedEnd = true; break;
+      case Op::kSpindleCw: case Op::kSpindleCcw: {
+        const int dir = c.op == Op::kSpindleCw ? 1 : -1;
         if (spindleOn_ && spindleDir_ == -dir) spindleReversed(dir, 0);  // M03 <-> M04 while running
         spindleOn_ = true;
         spindleDir_ = dir;
@@ -805,31 +1187,33 @@ class Machine {
         break;
       }
       // ASSUMPTION: after M05 the spindle angle is not known (an M19 orientation is not kept).
-      case 5: spindleOn_ = false; spindleDir_ = 0; oriented_ = false; break;
-      case 6:
+      case Op::kSpindleStop: spindleOn_ = false; spindleDir_ = 0; oriented_ = false; break;
+      case Op::kToolChange:
         tool_ = selectedTool_;
-        allStop();  // M06 stops the spindle and the coolant [WB p.19]
+        if (stops) allStop();  // M06 stops the spindle and the coolant [WB p.19]
         e.kind = EventKind::kToolChange;
         e.tool = tool_;
         addEvent(e);
         break;
-      case 8: case 9: case 88: case 89:
-        if (mcode == 8) flood_ = true;
-        if (mcode == 9) flood_ = false;  // ASSUMPTION: M09 does not stop through-spindle coolant (M89 does)
-        if (mcode == 88) tsc_ = true;
-        if (mcode == 89) tsc_ = false;
+      case Op::kFloodOn: case Op::kFloodOff: case Op::kThroughSpindleOn: case Op::kThroughSpindleOff:
+        if (c.op == Op::kFloodOn) flood_ = true;
+        if (c.op == Op::kThroughSpindleOn) tsc_ = true;
+        // off_stops: the coolants an off code stops. ASSUMPTION on the Haas: M09 does not stop
+        // through-spindle coolant (M89 does).
+        if (literalListHas(c, "off_stops", "flood")) flood_ = false;
+        if (literalListHas(c, "off_stops", "through_spindle")) tsc_ = false;
         e.kind = EventKind::kCoolant;
-        e.text = "M" + std::string(mcode < 10 ? "0" : "") + std::to_string(mcode);
+        e.text = literalText(c, "event_text");
         addEvent(e);
         break;
-      case 19:
+      case Op::kSpindleOrient:
         spindleOn_ = false;  // oriented spindle: stopped
         spindleDir_ = 0;
         oriented_ = true;
         e.kind = EventKind::kSpindleOrient;
         addEvent(e);
         break;
-      default: break;  // M97/M98/M99: program flow, handled by the caller
+      default: break;  // call.*: program flow, handled by the caller
     }
   }
 
@@ -1022,7 +1406,7 @@ class Machine {
     if (turning.empty()) return Status::Ok();
     const int linear = (moves(from.x, to.x, blockX_) ? 1 : 0) + (moves(from.y, to.y, blockY_) ? 1 : 0) +
                        (moves(from.z, to.z, blockZ_) ? 1 : 0);
-    if (motion_ == 0) {
+    if (isOp(motion_, Op::kRapid)) {
       if (opt_.rapidPath == RapidPath::kUnset && linear + turning.size() >= 2)
         return err(K::kNeedsMachineSetting, "rapid turns rotary axis " + std::string(1, turning[0]) +
                                                 " together with other axes: the control's rapid path is not set "
@@ -1169,7 +1553,7 @@ class Machine {
     // whatever the active motion code is (unlike G28, listed as "Rapid traverse"), and every G53
     // example has G00 active. So G53 under G01/G02/G03 stays refused until the operator's manual
     // or the control confirms how it moves.
-    if (motion_ != 0) return err(K::kCannotVerify, "G53 is modelled only as a rapid (G00) move (cannot verify)");
+    if (!isOp(motion_, Op::kRapid)) return err(K::kCannotVerify, "G53 is modelled only as a rapid (G00) move (cannot verify)");
     if (incremental_) return err(K::kCannotVerify, "G53 in G91 (cannot verify)");
     // The workbook says to cancel the tool length offset with G49 in the G53 block [WB p.48]; with
     // G43 still active the control's behaviour is not documented.
@@ -1213,7 +1597,7 @@ class Machine {
     out_->offsetChanges.push_back(std::move(c));
   }
 
-  Status doG10(const Block& b) {
+  Status doG10(const Block& b, const Code& code) {
     if (auto st = offsetsAllowed("G10"); !st.ok()) return st;
     auto l = w(b, 'L');
     auto p = w(b, 'P');
@@ -1225,12 +1609,22 @@ class Machine {
     c.incremental = incremental_;
     const bool axes = b.get('X') || b.get('Y') || b.get('Z');
     if (li == 2 || li == 20) {
-      if (li == 2 && (pi < 1 || pi > 6))
-        return err(K::kCannotVerify, "G10 L2 is modelled for P1..P6 (G54..G59) only (cannot verify)");
-      if (li == 20 && (pi < 1 || pi > 99)) return err(K::kControlAlarm, "G10 L20 needs P1..P99");
+      // L2 P1..Pn: the work offsets l2_registers; L20 P: the indexed bank l20_register over l20_range.
+      const ctl::ParamValue* l2 = literal(code, "l2_registers");
+      const ctl::ParamValue* l20 = literalRange(code, "l20_range");
+      const std::string bank = literalText(code, "l20_register");
+      if (!l2 || l2->kind != PK::kTextList || l2->list.empty()) return unsetParameter(code, "l2_registers");
+      if (!l20) return unsetParameter(code, "l20_range");
+      if (bank.empty()) return unsetParameter(code, "l20_register");
+      const int l2Count = static_cast<int>(l2->list.size());
+      if (li == 2 && (pi < 1 || pi > l2Count))
+        return err(K::kCannotVerify, "G10 L2 is modelled for P1..P" + std::to_string(l2Count) + " (" + l2->list.front() +
+                                         ".." + l2->list.back() + ") only (cannot verify)");
+      if (li == 20 && (pi < l20->lo || pi > l20->hi))
+        return err(K::kControlAlarm, "G10 L20 needs P" + std::to_string(l20->lo) + "..P" + std::to_string(l20->hi));
       if (!axes) return err(K::kControlAlarm, "G10 L" + std::to_string(li) + " without X, Y or Z");
       c.kind = OffsetChangeKind::kWorkOffset;
-      c.target = li == 2 ? "G" + std::to_string(53 + pi) : "G154 P" + std::to_string(pi);
+      c.target = li == 2 ? l2->list[static_cast<std::size_t>(pi - 1)] : registerName(bank, pi);
       if (auto x = b.get('X')) c.xyz.x = len(*x);
       if (auto y = b.get('Y')) c.xyz.y = len(*y);
       if (auto z = b.get('Z')) c.xyz.z = len(*z);
@@ -1423,16 +1817,19 @@ class Machine {
     }
     if (auto z = w(b, 'Z')) cycleZ_ = len(*z);
     if (auto r = w(b, 'R')) cycleR_ = len(*r);
-    const int g = motion_;
-    const auto q = cycleUsesQ(g) ? w(b, 'Q') : std::nullopt;
-    if (cycleUsesP(g)) {
+    // The active cycle (motion_ is a cycle here); the words it reads are the catalogue's.
+    const Code& g = *motion_;
+    const bool peck = g.op == Op::kPeckChipBreak || g.op == Op::kPeckFullRetract;
+    const bool boringShift = g.op == Op::kFineBore || g.op == Op::kBackBore;
+    const auto q = g.reads('Q') ? w(b, 'Q') : std::nullopt;
+    if (g.reads('P')) {
       if (auto p = w(b, 'P')) {
         if (*p < 0) return err(K::kControlAlarm, "dwell P must not be negative");
         cycleP_ = *p;
         cyclePDecimal_ = b.decimal.count('P') > 0;
       }
     }
-    if (g == 73 || g == 83) {
+    if (peck) {
       const auto i = w(b, 'I'), j = w(b, 'J'), k = w(b, 'K');
       if (q && (i || j || k)) return err(K::kCannotVerify, "Q together with I/J/K in a peck cycle (cannot verify)");
       if (i || j || k) {
@@ -1452,7 +1849,7 @@ class Machine {
         return err(K::kControlAlarm, "peck cycle needs Q > 0");
       }
     }
-    if (g == 76 || g == 77) {
+    if (boringShift) {
       const auto i = w(b, 'I'), j = w(b, 'J');
       if (q && (i || j)) return err(K::kCannotVerify, "boring shift given both as Q and as I/J (cannot verify)");
       if (i || j) {
@@ -1464,12 +1861,12 @@ class Machine {
         cycleQ_ = len(*q);
       }
       if (!shiftIJ_) {
-        if (!(cycleQ_ > 0.0)) return err(K::kControlAlarm, "G" + std::to_string(g) + " needs a shift: Q > 0 or I/J");
+        if (!(cycleQ_ > 0.0)) return err(K::kControlAlarm, g.name + " needs a shift: Q > 0 or I/J");
         if (opt_.boringShift == BoringShift::kUnset)
-          return err(K::kNeedsMachineSetting, "G" + std::to_string(g) + " Q shifts in the Setting 27 direction, which the "
+          return err(K::kNeedsMachineSetting, g.name + " Q shifts in the Setting 27 direction, which the "
                                               "machine profile does not give (cannot verify)");
       } else if (shiftI_ == 0.0 && shiftJ_ == 0.0) {
-        return err(K::kControlAlarm, "G" + std::to_string(g) + " shift I/J is zero");
+        return err(K::kControlAlarm, g.name + " shift I/J is zero");
       }
     }
     int count = 1;
@@ -1482,7 +1879,7 @@ class Machine {
     }
     if (!known(cycleZ_) || !known(cycleR_)) return err(K::kControlAlarm, "canned cycle needs Z and R");
     if (feed_ <= 0.0) return err(K::kControlAlarm, "canned cycle without feed rate");
-    if (g == 77) {
+    if (g.op == Op::kBackBore) {
       // Back bore: R is the bottom (rapid in below the part), Z is above it (bore up) [WB p.94].
       if (cycleZ_ <= cycleR_) return err(K::kControlAlarm, "G77: Z must be above R (back bore)");
       if (!returnToInitial_)
@@ -1494,15 +1891,17 @@ class Machine {
     return count;
   }
 
-  // Setting 28 ("Can cycle act w/o X/Y") is taken as ON: a cycle-defining block with no X and no
-  // Y drills one hole at the current XY [WB p.71]. ON is the shop control's value, read from its
-  // settings page photos (docs/hsim/shop-haas-settings.md); with it OFF that block would drill
-  // nothing. Not an InterpOptions value: a control set OFF needs one before hsim can check it.
+  // A cycle-defining block with no X and no Y: the cycle's block_without_xy parameter. "drills"
+  // (the only value modelled): one hole at the current XY [WB p.71], as Haas Setting 28 ON, the
+  // shop control's value, read from its settings page photos (docs/hsim/shop-haas-settings.md).
+  // "unset": refused. With Setting 28 OFF that block would drill nothing (not modelled).
   Status doCycle(const Block& b) {
-    cycleCode_ = motion_;
+    cycleCode_ = motion_->number();
     patternCode_ = 0;
     auto count = loadCycleWords(b, true);
     if (!count.ok()) return count.error();
+    if (count.value() != 0 && !b.get('X') && !b.get('Y') && literalText(*motion_, "block_without_xy") != "drills")
+      return unsetParameter(*motion_, "block_without_xy");
     Vec3 xy = pos_;
     if (auto x = b.get('X')) xy.x = len(*x);
     if (auto y = b.get('Y')) xy.y = len(*y);
@@ -1520,18 +1919,20 @@ class Machine {
   // level; the cycle; the retract).
   Status runCycleAt(Vec2 hole) {
     if (!known(pos_.z)) return err(K::kUnknownPosition, "canned cycle from an unknown Z");
-    const int g = motion_;
+    const Op op = motion_->op;
+    const int g = motion_->number();  // the cycle's code number for InterpEvent::cycleCode
+    const bool backBore = op == Op::kBackBore;
     // Tool below R at the start of a hole (review finding 2): the control either moves XY at the
     // current Z and then rapids up to R, or raises Z first; the order is not documented, and
     // `clear` below would draw one diagonal rapid that is neither. G77 is exempt: its R is the
     // bottom of the part and the tool rapids in at its current level.
-    if (g != 77 && pos_.z < cycleR_ - kEps)
+    if (!backBore && pos_.z < cycleR_ - kEps)
       return err(K::kCannotVerify, "canned cycle started with the tool at Z" + fmt(pos_.z / scale_) +
                                        ", below the R plane R" + fmt(cycleR_ / scale_) +
                                        ": the order of the XY move and the rise to R is not documented "
                                        "(cannot verify)");
     const double retractZ = returnToInitial_ ? initialZ_ : cycleR_;
-    const double clear = g == 77 ? pos_.z : std::max(pos_.z, cycleR_);
+    const double clear = backBore ? pos_.z : std::max(pos_.z, cycleR_);
     auto at = [&](double z) { return Vec3{hole.x, hole.y, z}; };
 
     Vec3 p = pos_;
@@ -1559,24 +1960,27 @@ class Machine {
     auto shifted = [&](double z) { return Vec3{hole.x + shift.x, hole.y + shift.y, z}; };
 
     rapid(at(clear));  // move over the hole at the current (or R, if lower) level
-    switch (g) {
-      case 81:
+    switch (op) {
+      case Op::kDrill:
         rapid(at(cycleR_)); feed(at(cycleZ_)); rapid(at(retractZ));
         break;
-      case 82:
+      case Op::kDrillDwell:
         rapid(at(cycleR_)); feed(at(cycleZ_)); dwellAtBottom(); rapid(at(retractZ));
         break;
-      case 85:
+      case Op::kReam:
         rapid(at(cycleR_)); feed(at(cycleZ_)); feed(at(cycleR_)); rapid(at(retractZ));
         break;
-      case 89:
+      case Op::kBoreDwell:
         rapid(at(cycleR_)); feed(at(cycleZ_)); dwellAtBottom(); feed(at(cycleR_)); rapid(at(retractZ));
         break;
-      case 84: case 74: {
-        // The tapping cycle starts the spindle itself [WB p.92]: forward in (M03 for G84, M04 for
-        // G74), reversed out. ASSUMPTION: the spindle runs forward again after the cycle.
-        // Each reversal while the spindle runs is reported as an event (cycle time, V8).
-        const int fwd = g == 84 ? 1 : -1;
+      case Op::kTapRigid: {
+        // The tapping cycle starts the spindle itself [WB p.92]: forward in (M03 for a right-hand
+        // tap, G84; M04 for a left-hand one, G74), reversed out. ASSUMPTION: the spindle runs
+        // forward again after the cycle. Each reversal while the spindle runs is reported as an
+        // event (cycle time, V8).
+        const std::string hand = literalText(*motion_, "hand");
+        if (hand != "right" && hand != "left") return unsetParameter(*motion_, "hand");
+        const int fwd = hand == "right" ? 1 : -1;
         if (spindleOn_ && spindleDir_ == -fwd) spindleReversed(fwd, g);
         spindleOn_ = true;
         spindleDir_ = fwd;
@@ -1591,12 +1995,12 @@ class Machine {
         rapid(at(retractZ));
         break;
       }
-      case 86:
+      case Op::kBoreStop:
         // Bore in, spindle stop, rapid out; ASSUMPTION: the spindle restarts at the retract level.
         rapid(at(cycleR_)); feed(at(cycleZ_));
         spindleStop(false); rapid(at(retractZ)); spindleRestore();
         break;
-      case 76:
+      case Op::kFineBore:
         // Bore in, dwell, orient (spindle stopped), shift, rapid out, shift back, spindle on.
         // ASSUMPTION: the shift moves are rapids; the spindle restarts after the shift back.
         rapid(at(cycleR_)); feed(at(cycleZ_)); dwellAtBottom();
@@ -1604,7 +2008,7 @@ class Machine {
         rapid(shifted(cycleZ_)); rapid(shifted(retractZ)); rapid(at(retractZ));
         spindleRestore();
         break;
-      case 77:
+      case Op::kBackBore:
         // Stop, shift, rapid in (to R, below the part), shift back, spindle on, bore up to Z, stop,
         // shift, rapid out, shift back [WB p.94]. ASSUMPTION: the tool goes over the hole before the
         // first shift, the shift moves are rapids, and the spindle restarts after the last shift back.
@@ -1616,34 +2020,36 @@ class Machine {
         rapid(shifted(cycleZ_)); rapid(shifted(initialZ_)); rapid(at(initialZ_));
         spindleRestore();
         break;
-      case 83: case 73: {
+      case Op::kPeckFullRetract: case Op::kPeckChipBreak: {
+        const bool full = op == Op::kPeckFullRetract;
         rapid(at(cycleR_));
         double depth = cycleR_;
         int n = 0;
         while (depth > cycleZ_ + kEps) {
           const double step = peckIJK_ ? std::max(peckI_ - n * peckJ_, peckK_) : cycleQ_;
           const double next = std::max(depth - step, cycleZ_);
-          if (g == 83 && n > 0) rapid(at(depth + opt_.peckClearance));  // Setting 22 above the last peck
+          if (full && n > 0) rapid(at(depth + opt_.peckClearance));  // Setting 22 above the last peck
           feed(at(next));
           depth = next;
           ++n;
           if (depth > cycleZ_ + kEps)
-            rapid(at(g == 83 ? cycleR_ + opt_.peckRetractAboveR : depth + opt_.chipBreakRetract));
+            rapid(at(full ? cycleR_ + opt_.peckRetractAboveR : depth + opt_.chipBreakRetract));
           if (n > 100000) return err(K::kRunawayProgram, "peck cycle with more than 100000 pecks");
         }
         dwellAtBottom();
         rapid(at(retractZ));
         break;
       }
-      default: return err(K::kUnsupportedCode, "unsupported cycle");
+      default: return err(K::kUnsupportedCode, "unsupported cycle");  // not a cycle behaviour
     }
     pos_ = p;
     return Status::Ok();
   }
 
   // ------------------------------------------------------------------ G70 / G71 / G72
-  Status doPattern(const Block& b, int code, bool definingCycle) {
-    const std::string name = "G" + std::to_string(code);
+  Status doPattern(const Block& b, const Code& code, bool definingCycle) {
+    const std::string& name = code.name;
+    const Op op = code.op;
     if (!isCycle(motion_)) return err(K::kControlAlarm, name + " needs an active canned cycle");
     if (incremental_) return err(K::kCannotVerify, name + " in G91 (cannot verify)");
     // The workbook allows the pattern centre / start in the G70 block, but not whether the tool
@@ -1651,8 +2057,8 @@ class Machine {
     if (b.get('X') || b.get('Y'))
       return err(K::kCannotVerify, name + " with X/Y: whether the control moves to that point first is not "
                                           "documented (position in the block before; cannot verify)");
-    cycleCode_ = motion_;
-    patternCode_ = code;
+    cycleCode_ = motion_->number();
+    patternCode_ = code.number();
     // The cycle words (Z, R, ...) may be in the pattern block, with or without the cycle code; a
     // cycle in the same block does not drill at the start position [WB p.96-98].
     auto loaded = loadCycleWords(b, false);
@@ -1660,21 +2066,21 @@ class Machine {
     (void)definingCycle;
     if (!known(pos_.x) || !known(pos_.y)) return err(K::kUnknownPosition, name + " from an unknown position");
     const auto i = w(b, 'I'), j = w(b, 'J'), l = w(b, 'L');
-    const auto k = code == 71 ? w(b, 'K') : std::nullopt;
+    const auto k = op == Op::kBoltArc ? w(b, 'K') : std::nullopt;
     if (!i || !j || !l) return err(K::kCannotVerify, name + " needs I, J and L (cannot verify)");
-    if (code == 71 && !k) return err(K::kCannotVerify, "G71 needs K (angular spacing; cannot verify)");
+    if (op == Op::kBoltArc && !k) return err(K::kCannotVerify, name + " needs K (angular spacing; cannot verify)");
     if (!isInteger(*l) || *l < 1) return err(K::kControlAlarm, name + " L must be a positive integer");
     const int count = static_cast<int>(std::lround(*l));
     if (count > 10000) return err(K::kCannotVerify, name + " with more than 10000 holes (cannot verify)");
     const Vec2 c{pos_.x, pos_.y};
     const double start = degToRad(*j);  // from 3 o'clock, CCW positive [WB p.95]
     std::vector<Vec2> holes;
-    if (code == 70 || code == 71) {
+    if (op == Op::kBoltCircle || op == Op::kBoltArc) {
       if (!(*i > 0.0))
         return err(K::kCannotVerify, name + " with I <= 0 (the radius; a negative I is not documented; cannot verify)");
       const double r = len(*i);
-      const double step = code == 70 ? 2 * kPi / count : degToRad(*k);
-      if (code == 71 && *k == 0.0) return err(K::kControlAlarm, "G71 K (angular spacing) is zero");
+      const double step = op == Op::kBoltCircle ? 2 * kPi / count : degToRad(*k);
+      if (op == Op::kBoltArc && *k == 0.0) return err(K::kControlAlarm, name + " K (angular spacing) is zero");
       for (int n = 0; n < count; ++n) {
         const double a = start + n * step;
         holes.push_back({c.x + r * std::cos(a), c.y + r * std::sin(a)});
@@ -1683,7 +2089,7 @@ class Machine {
       if (opt_.boltLineFirstHole == BoltLineFirstHole::kUnset)
         return err(K::kNeedsMachineSetting, "G72: whether the first hole is at the start point is not documented; set "
                                             "boltLineFirstHole once the machinist confirms it (cannot verify)");
-      if (*i == 0.0) return err(K::kControlAlarm, "G72 I (spacing) is zero");
+      if (*i == 0.0) return err(K::kControlAlarm, name + " I (spacing) is zero");
       const double s = len(*i);
       const int first = opt_.boltLineFirstHole == BoltLineFirstHole::kAtStartPoint ? 0 : 1;
       for (int n = 0; n < count; ++n) {
@@ -1699,9 +2105,11 @@ class Machine {
   }
 
   // ------------------------------------------------------------------ G12 / G13
-  Status doPocket(const Block& b, int code) {
-    const std::string name = "G" + std::to_string(code);
-    const bool ccw = code == 13;
+  Status doPocket(const Block& b, const Code& code) {
+    const std::string& name = code.name;
+    const std::string direction = literalText(code, "direction");
+    if (direction != "cw" && direction != "ccw") return unsetParameter(code, "direction");
+    const bool ccw = direction == "ccw";
     if (opt_.circularPocketPath == CircularPocketPath::kUnset)
       return err(K::kNeedsMachineSetting, name + " circular pocket: the exact tool path (lead-in) is not documented; "
                                                  "set circularPocketPath once the machinist confirms it (cannot verify)");
@@ -1740,7 +2148,7 @@ class Machine {
       if (loops > 10000) return err(K::kCannotVerify, name + " with more than 10000 loops (cannot verify)");
     }
     if (feed_ <= 0.0) return err(K::kControlAlarm, name + " without feed rate");
-    cycleCode_ = code;
+    cycleCode_ = code.number();
     patternCode_ = 0;
     // Path (CircularPocketPath::kAssumedSemicircleLeadIn), ASSUMPTION for the machinist to confirm
     // on the control's graphics: per loop, Z (absolute, or the G91 increment) at F at the centre C;
@@ -1779,10 +2187,11 @@ class Machine {
   mutable std::set<char> used_;
   mutable RefusalKind failKind_ = RefusalKind::kNone;
   Vec3 pos_{kNaN, kNaN, kNaN};
-  Plane plane_ = Plane::kXY;
+  const Prepared& d_;
+  Plane plane_;
   double scale_;  // 25.4 while the program is in inch
-  bool incremental_ = false;
-  int motion_ = 0;
+  bool incremental_;
+  const Code* motion_;               // the active motion mode (power-up: the dialect's)
   double feed_ = 0.0;
   double rpm_ = 0.0;
   bool spindleOn_ = false;
@@ -1794,8 +2203,8 @@ class Machine {
   int hRegister_ = -1;
   bool lengthUnknownAfterG28_ = false;  // G28 with G43 active and g28LengthOffset unset
   bool lengthUnknownAfterG53_ = false;  // G53 Z with G43 active (g53IgnoresLengthOffset)
-  bool returnToInitial_ = true;
-  std::string wcs_ = "G54";
+  bool returnToInitial_;
+  std::string wcs_;
   Vec3 g52_{}, g92_{};
   std::set<int> dChanged_, hChanged_;
   bool warnedIntegerF_ = false;
@@ -1826,6 +2235,17 @@ class Machine {
   detail::CutterComp comp_;
 };
 
+// The 1-based line of the first line with anything but white space on it (1 for an empty text):
+// where a dialect that cannot run any program refuses it.
+int firstBlockLine(std::string_view text) {
+  int line = 1;
+  for (char c : text) {
+    if (c == '\n') ++line;
+    else if (!std::isspace(static_cast<unsigned char>(c))) return line;
+  }
+  return 1;
+}
+
 // One program text, parsed up front (a parse error anywhere in it is an error, as before).
 struct ParsedProgram {
   std::string name;
@@ -1834,7 +2254,7 @@ struct ParsedProgram {
 };
 
 Result<ParsedProgram> parseProgram(std::string_view text, std::string name, const InterpOptions& options,
-                                   RefusalKind* kind) {
+                                   const Prepared& dialect, RefusalKind* kind) {
   ParsedProgram prog;
   prog.name = std::move(name);
   int line = 0;
@@ -1846,7 +2266,7 @@ Result<ParsedProgram> parseProgram(std::string_view text, std::string name, cons
     if (!raw.empty() && raw.back() == '\r') raw.remove_suffix(1);
     ++line;
     bool skipped = false;
-    auto block = parseLine(raw, line, options, &skipped, kind);
+    auto block = parseLine(raw, line, options, dialect, &skipped, kind);
     if (!block.ok()) return detail::locatedError(prog.name, line, block.error().message.substr(block.error().message.find(": ") + 2));
     if (auto n = block.value().get('N'); n && isInteger(*n))
       prog.labels[std::llround(*n)].push_back(prog.lines.size());
@@ -1870,9 +2290,26 @@ Result<InterpResult> run(std::string_view program, const InterpOptions& options,
       return Error{ErrorCode::kInvalidArgument,
                    "InterpOptions::rotaryStart: '" + addr + "' is not a rotary axis of the machine or its value is not finite"};
     }
-  Machine machine(options);
+  // The dialect (RFC 0011): the caller's, or the Haas classic profile hsim.machine/3 files mean.
+  std::shared_ptr<const controller::Dialect> source = options.dialect;
+  if (!source) {
+    auto fallback = detail::defaultDialect();
+    if (!fallback.ok()) {
+      kind = K::kCannotVerify;
+      return fallback.error();
+    }
+    source = fallback.value();
+  }
+  std::string rotaryAddresses;
+  for (const auto& [addr, axis] : options.rotaryAxes) rotaryAddresses += addr;
+  const Prepared dialect = prepare(*source, rotaryAddresses, options.controlInInch);
+  if (!dialect.notReady.empty()) {
+    kind = K::kCannotVerify;
+    return detail::locatedError(options.mainProgramName, firstBlockLine(program), dialect.notReady);
+  }
+  Machine machine(options, dialect);
 
-  auto mainProg = parseProgram(program, options.mainProgramName, options, &kind);
+  auto mainProg = parseProgram(program, options.mainProgramName, options, dialect, &kind);
   if (!mainProg.ok()) return mainProg.error();
   std::map<int, ParsedProgram> externals;  // parsed on first call
 
@@ -1948,7 +2385,7 @@ Result<InterpResult> run(std::string_view program, const InterpOptions& options,
               return fail(K::kSubprogramNotFound, detail::locatedError(cur->name, line, "M98: program O" + std::to_string(flow.target) +
                                                                                             " was not supplied with the job"));
             RefusalKind parseKind = K::kNone;
-            auto parsed = parseProgram(text->second, "O" + std::to_string(flow.target), options, &parseKind);
+            auto parsed = parseProgram(text->second, "O" + std::to_string(flow.target), options, dialect, &parseKind);
             if (!parsed.ok()) return fail(parseKind, parsed.error());
             // The O header, if present, must name the program it was supplied as.
             for (const auto& [l, blk] : parsed.value().lines) {
