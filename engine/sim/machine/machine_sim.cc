@@ -79,6 +79,7 @@ struct StockSeg {
   Vec3 a, b;            // tool tip, setup frame
   bool rapid = false;
   long long motion = 0;
+  stock::HeightMapStock::Deviation dev;  // real tip within this of the segment (arc chords)
 };
 
 struct V2Finding {
@@ -98,12 +99,15 @@ class StockTracker {
     return Status::Ok();
   }
 
+  // `dev`: how far the real tool tip can be from each segment (arc chords: arcChords()'s
+  // stockDev; zero for straight moves). The height map cuts only what every such position cuts
+  // and checks what any of them could hit (HeightMapStock::removeWithin).
   void add(long long motion, int tool, const ToolAssembly& assembly, const std::vector<std::pair<Vec3, Vec3>>& segs,
-           bool rapid) {
+           bool rapid, stock::HeightMapStock::Deviation dev = {}) {
     for (const auto& [a, b] : segs) {
       if (runs_.empty() || runs_.back().tool != tool || distance(runs_.back().segs.back().b, a) > 1e-9)
         runs_.push_back(Run{tool, assembly, {}});
-      runs_.back().segs.push_back({a, b, rapid, motion});
+      runs_.back().segs.push_back({a, b, rapid, motion, dev});
     }
     lastAdded_ = std::max(lastAdded_, motion);
   }
@@ -119,9 +123,12 @@ class StockTracker {
     for (const Run& r : runs_) {
       Toolpath tp;
       tp.start = r.segs.front().a;
-      for (const auto& s : r.segs)
+      std::vector<stock::HeightMapStock::Deviation> dev;
+      for (const auto& s : r.segs) {
         tp.moves.push_back(LinearMove{s.b, 0.0, s.rapid ? MoveType::kRapid : MoveType::kCutting});
-      auto res = stock_->remove(current_, tp, r.assembly);
+        dev.push_back(s.dev);
+      }
+      auto res = stock_->removeWithin(current_, tp, r.assembly, dev);
       if (!res.ok()) return res.error();
       for (const auto& is : res.value().issues)
         if (is.moveIndex < r.segs.size()) findings.push_back({is.kind, r.segs[is.moveIndex].motion});
@@ -135,7 +142,8 @@ class StockTracker {
   // Removes the tool's sweep along `segs` from the committed stock now, without findings and
   // without advancing committedThrough() (the motion is committed again later; removal is
   // idempotent). Used for the part of the current motion already cut. Requires !pending().
-  Status removeNow(const ToolAssembly& assembly, const std::vector<std::pair<Vec3, Vec3>>& segs) {
+  Status removeNow(const ToolAssembly& assembly, const std::vector<std::pair<Vec3, Vec3>>& segs,
+                   stock::HeightMapStock::Deviation dev = {}) {
     if (pending()) return makeError(ErrorCode::kInternal, "stock: removeNow with pending motions");
     if (segs.empty()) return Status::Ok();
     Toolpath tp;
@@ -146,7 +154,8 @@ class StockTracker {
       tp.moves.push_back(LinearMove{b, 0.0, MoveType::kCutting});
       at = b;
     }
-    auto res = stock_->remove(current_, tp, assembly);
+    auto res = stock_->removeWithin(current_, tp, assembly,
+                                    std::vector<stock::HeightMapStock::Deviation>(tp.moves.size(), dev));
     if (!res.ok()) return res.error();
     return advance(res.value().snapshot);
   }
@@ -283,6 +292,7 @@ Box3 transformBox(const Box3& b, const Frame& f) {
 struct Seg {
   Q a, b;
   double extra = 0.0;           // added clearance (arc chord bound)
+  stock::HeightMapStock::Deviation stockDev;  // for the height map's cut (arcChords stockDev)
 };
 
 struct Finding {
@@ -1668,7 +1678,7 @@ class Simulator {
     return inverse(p[static_cast<std::size_t>(wp_)]).toParent(tip) - setupOrigin_;
   }
 
-  void addStock(long long motion, const std::vector<Q>& path, bool rapid) {
+  void addStock(long long motion, const std::vector<Q>& path, bool rapid, stock::HeightMapStock::Deviation dev = {}) {
     if (!toolOk_ || path.size() < 2) return;
     // A boring bar with its spindle stopped cuts nothing: a contact is reported as such, and
     // leaving the material in place is conservative for later motions. V2's round-tool check
@@ -1676,7 +1686,7 @@ class Simulator {
     if (boringMode_ != BoringMode::kRevolved) return;
     std::vector<std::pair<Vec3, Vec3>> segs;
     for (std::size_t k = 0; k + 1 < path.size(); ++k) segs.push_back({tipInSetup(path[k]), tipInSetup(path[k + 1])});
-    stock_->add(motion, tool_, assembly_, segs, rapid);
+    stock_->add(motion, tool_, assembly_, segs, rapid, dev);
     ++sinceCommit_;
   }
 
@@ -1863,7 +1873,7 @@ class Simulator {
   }
 
   std::vector<Seg> rapidSegments(const Q& a, const Q& b) const {
-    std::vector<Seg> segs{{a, b, 0.0}};
+    std::vector<Seg> segs{{a, b, 0.0, {}}};
     // Dog-leg: every axis at its own rapid rate, all starting together.
     std::array<double, 3> t{};
     bool ok = true;
@@ -1892,7 +1902,7 @@ class Simulator {
         p[k] = a[k] + (d < 0 ? -s : s);
       }
       if (T == times.back()) p = b;
-      segs.push_back({prev, p, 0.0});
+      segs.push_back({prev, p, 0.0, {}});
       prev = p;
     }
     return segs;
@@ -1903,8 +1913,19 @@ class Simulator {
   // 90 deg strictly inside the sweep, where a plane axis reaches its extreme: the chords lie
   // inside the arc, so travel is checked there too (an arc can bulge up to the chord deviation
   // past its chord vertices).
+  //
+  // `stockDev` (optional): a bound on the distance, at the same parameter, between a point of a
+  // chord and the arc's point, for the height map's cut (StockTracker::add). For review: with
+  // P(a) = r(a) (cos a, sin a) in the plane, r linear in the angle, the chord from P(ak) to
+  // P(ak + D) (D = sweep / n) and S(t) = P(ak + t D), the error E = S - chord vanishes at t = 0
+  // and 1, so |E(t)| <= t (1 - t) / 2 * max |S''| <= max |S''| / 8 (Green's function of
+  // -d^2/dt^2, nonnegative, integral t (1 - t) / 2). S'' = D^2 P'' and
+  // |P''| = |2 r' u' + r u''| <= 2 |r1 - r0| / |sweep| + max(r0, r1) (|u'| = |u''| = 1, r'' = 0).
+  // The helical axis is linear in the parameter on both. Vertices are rounded (cos, sin: errors
+  // of order 1e-13 mm): + 1e-9 mm. The machine's linear axes only translate (3-axis path), so the
+  // bound holds for the tool tip in the setup frame too.
   bool arcChords(const Motion& m, Vec3 offset, std::vector<Q>& pts, double& extra, std::string& why,
-                 std::vector<Q>* extremes = nullptr) const {
+                 std::vector<Q>* extremes = nullptr, double* stockDev = nullptr) const {
     auto split = [&](Vec3 p, double& u, double& v, double& w) {
       switch (m.plane) {
         case Plane::kXY: u = p.x; v = p.y; w = p.z; break;
@@ -1946,6 +1967,10 @@ class Simulator {
       return false;
     }
     extra = e + std::fabs(r0 - r1);
+    if (stockDev) {
+      const double D = std::fabs(sweep) / n;
+      *stockDev = D * D * (R + 2.0 * std::fabs(r1 - r0) / std::fabs(sweep)) / 8.0 + 1e-9;
+    }
     // Uncommanded helical axis stays where the machine is (handled by caller via `fixedW`).
     for (int k = 0; k <= n; ++k) {
       const double s = static_cast<double>(k) / n;
@@ -2126,6 +2151,7 @@ class Simulator {
     std::vector<std::vector<Q>> extraPaths;   // other paths the control may take (swept too)
     bool rapid = m.kind == MotionKind::kRapid || m.kind == MotionKind::kHome;
     double extra = 0.0;
+    stock::HeightMapStock::Deviation stockDev;  // arcs: chord bound for the height map (arcChords)
     PathKind kind = m.kind == MotionKind::kArc ? PathKind::kArc : m.kind == MotionKind::kLinear ? PathKind::kFeed
                                                                                                  : PathKind::kRapid;
     if (m.machineCoords) {
@@ -2187,7 +2213,12 @@ class Simulator {
         if (!consistent(wax, m, off, why)) return fail(why);
       std::vector<Q> pts;
       const bool helixKnown = cmd[wax] || consistent(wax, m, off, why);
-      if (!arcChords(m, off, pts, extra, why, &arcExtremes)) return fail(why);
+      double chordDev = 0.0;
+      if (!arcChords(m, off, pts, extra, why, &arcExtremes, &chordDev)) return fail(why);
+      // In the XY plane the chord's Z is exact (linear on both); in XZ / YZ the deviation is in
+      // a plane that contains Z, so it counts both across and up or down. The chord vertices
+      // are on the arc (endsOnPath).
+      stockDev = {chordDev, m.plane == Plane::kXY ? 0.0 : chordDev, true};
       if (!helixKnown) {
         // Uncommanded helical axis that the interpreter has elsewhere: it stays on the machine.
         if (!known(q_[wax])) return fail(std::string(kAxisName[wax]) + " machine position unknown on an arc");
@@ -2244,12 +2275,12 @@ class Simulator {
       if (rapid) {
         for (auto& sg : rapidSegments(path[k], path[k + 1])) segs.push_back(sg);
       } else {
-        segs.push_back({path[k], path[k + 1], extra});
+        segs.push_back({path[k], path[k + 1], extra, stockDev});
       }
     }
     for (const auto& ep : extraPaths)
-      for (std::size_t k = 0; k + 1 < ep.size(); ++k) segs.push_back({ep[k], ep[k + 1], 0.0});
-    if (path.size() == 1) segs.push_back({q_, q_, extra});
+      for (std::size_t k = 0; k + 1 < ep.size(); ++k) segs.push_back({ep[k], ep[k + 1], 0.0, {}});
+    if (path.size() == 1) segs.push_back({q_, q_, extra, stockDev});
     // Positioning feed: the path stays the programmed straight line (or arc), segs above, but
     // for the stock it is a rapid: flutes entering stock are kRapidIntoStock, no own-cut
     // re-check of the shank/holder, and V2 sees it as a rapid (its second check reports a
@@ -2263,7 +2294,7 @@ class Simulator {
     }
     sweepAll(segs, rapid || positioning, m, mi, note);
     recordPath(mi, kind, m.program, m.line, path, segs, false, extraPaths);
-    addStock(mi, path, rapid || positioning);
+    addStock(mi, path, rapid || positioning, stockDev);
     q_ = path.back();
     ++res_.simulatedMotions;
     if (sinceCommit_ >= opt_.stockCommitMotions) {
@@ -2563,13 +2594,13 @@ class Simulator {
         if (rapid) {
           for (auto& sg : rapidSegments(path[k], path[k + 1])) segs.push_back(sg);
         } else {
-          segs.push_back({path[k], path[k + 1], extra});
+          segs.push_back({path[k], path[k + 1], extra, {}});
         }
         rm.cutLegs.push_back({joints(path[k], from), joints(path[k + 1], from)});
       }
       for (const auto& ep : extraPaths)
-        for (std::size_t k = 0; k + 1 < ep.size(); ++k) segs.push_back({ep[k], ep[k + 1], 0.0});
-      if (path.size() == 1) segs.push_back({q_, q_, extra});
+        for (std::size_t k = 0; k + 1 < ep.size(); ++k) segs.push_back({ep[k], ep[k + 1], 0.0, {}});
+      if (path.size() == 1) segs.push_back({q_, q_, extra, {}});
       for (const auto& sg : segs) rm.legs.push_back({joints(sg.a, from), joints(sg.b, from)});
       rm.extraClearance = extra;
     }
@@ -3022,7 +3053,10 @@ class Simulator {
     std::map<std::size_t, Finding> first;  // body -> first contact (else first near miss)
     for (std::size_t k = 0; k < pieces.size(); ++k) {
       if (k > 0) {
-        if (auto st = stock_->removeNow(assembly_, {{tipInSetup(pieces[k - 1].a), tipInSetup(pieces[k - 1].b)}});
+        // A piece of a chord: its ends are not on the arc, so not endsOnPath.
+        stock::HeightMapStock::Deviation dev = pieces[k - 1].stockDev;
+        dev.endsOnPath = false;
+        if (auto st = stock_->removeNow(assembly_, {{tipInSetup(pieces[k - 1].a), tipInSetup(pieces[k - 1].b)}}, dev);
             !st.ok()) {
           stockBroken("height map: " + st.error().message);
           return;
