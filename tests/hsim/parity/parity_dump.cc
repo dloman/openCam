@@ -307,28 +307,14 @@ std::string hsimApi(ReadFile read) {
   return o;
 }
 
-// Every setting the interpreter has, known (values chosen to reach as many code paths as possible;
-// not any machine's).
-sim::InterpOptions everySettingKnown(ReadFile read) {
-  sim::InterpOptions o;
-  o.dOffsetMeasure = sim::DOffsetMeasure::kDiameter;
-  o.compStartup = sim::CompStartup::kTypeA;
+// The corpus job: D table, G54 and G52 at program start, the corpus subprogram. Job data, not a
+// machine's: it is the same for every machine file and goes into the options after the machine
+// file's settings.
+void addCorpusJob(sim::InterpOptions& o, ReadFile read) {
   for (int d = 1; d <= 20; ++d) o.dOffsets[d] = 10.0;
-  o.boringShift = sim::BoringShift::kXPlus;
-  o.coordinateSystem = sim::CoordinateSystemStyle::kHaas;
-  o.dwellPUnits = sim::DwellPUnits::kDecimalSecondsIntegerMilliseconds;
-  o.optionalStop = sim::OptionalStopSwitch::kOn;
-  o.circularPocketPath = sim::CircularPocketPath::kAssumedSemicircleLeadIn;
-  o.boltLineFirstHole = sim::BoltLineFirstHole::kAtStartPoint;
-  o.allowOffsetChanges = true;
-  o.g154SelectsWorkOffset = true;
-  o.allowMachineCoordinateMoves = true;
-  o.g53IgnoresLengthOffset = true;
-  o.g28LengthOffset = sim::G28LengthOffset::kCancels;
   o.homeWorkOffsets["G54"] = Vec3{-300.0, -200.0, -400.0};
   o.homeG52AtStart = Vec3{0.0, 0.0, 0.0};
   o.subprograms[1000] = read("fixtures/gcode/haas_corpus/O01000.nc");
-  return o;
 }
 
 // One block alone through the interpreter: "accepted" (ok, or refused by anything but the generic
@@ -352,26 +338,50 @@ std::string fmtCode(int x10) {
   return std::to_string(x10 / 10) + (x10 % 10 ? "." + std::to_string(x10 % 10) : "");
 }
 
+// Everything machine-dependent comes from a machine file (founder, 2026-12-30: goldens that depend
+// on the machine are per machine file). Per fixture machine file and block delete position, the
+// options are buildSimulationInputs' (as the pipeline makes them) plus the corpus job.
 std::string interpOnly(ReadFile read) {
   std::string o;
-  const sim::InterpOptions defaults;
-  const sim::InterpOptions known = everySettingKnown(read);
-  for (const std::string& p : kCorpus) {
-    o += Line("== corpus").t(p).t("default options").str();
-    dumpInterp(o, read(p), defaults);
-    o += Line("== corpus").t(p).t("every setting known").str();
-    dumpInterp(o, read(p), known);
-  }
-  sim::InterpOptions rotary;
-  rotary.rotaryAxes["A"] = sim::RotaryAxisOptions{};
-  o += "== probe: G0-G999.9, M0-M999 and letters alone in a block; generic refusals not listed\n";
-  for (const auto& [label, options] : {std::pair<std::string, const sim::InterpOptions*>{"3-axis", &defaults},
-                                       std::pair<std::string, const sim::InterpOptions*>{"rotary A", &rotary}}) {
-    for (int g = 0; g < 10000; ++g) probe(o, label, "G" + fmtCode(g), *options, "unsupported G code G" + fmtCode(g));
-    for (int m = 0; m < 1000; ++m)
-      probe(o, label, "M" + std::to_string(m), *options, "unsupported M code M" + std::to_string(m));
-    for (char c = 'A'; c <= 'Z'; ++c)
-      probe(o, label, std::string(1, c) + "0.", *options, std::string("unsupported word '") + c + "'");
+  for (const std::string& path : kMachineFiles) {
+    auto machine = su::parseMachineFile(read(path));
+    if (!machine.ok()) {
+      o += Line("== machine").t(path).str();
+      o += Line("machine error").m(machine.error().message).str();
+      continue;
+    }
+    const su::Setup setup{std::move(machine).value(), su::JobFile{}};
+    const bool split = setup.machine.profile.blockDeleteEither;
+    const std::vector<su::BlockDeleteRun> runs =
+        split ? std::vector<su::BlockDeleteRun>{su::BlockDeleteRun::kOn, su::BlockDeleteRun::kOff}
+              : std::vector<su::BlockDeleteRun>{su::BlockDeleteRun::kBoth};
+    for (su::BlockDeleteRun run : runs) {
+      o += Line("== machine").t(path).k("blockDelete").t(split ? su::blockDeleteRunName(run) : "fixed").str();
+      auto inputs = su::buildSimulationInputs(split ? su::withBlockDelete(setup, run) : setup, {});
+      if (!inputs.ok()) {
+        o += Line("inputs error").m(inputs.error().message).str();
+        continue;
+      }
+      sim::InterpOptions options = inputs.value().options;
+      addCorpusJob(options, read);
+      for (const std::string& p : kCorpus) {
+        o += Line("== corpus").t(p).str();
+        dumpInterp(o, read(p), options);
+      }
+      // A rotary axis cannot come from an hsim.machine/3 file (RFC 0010 /4): an A axis is added to
+      // the file's options for the rotary probe.
+      sim::InterpOptions rotary = options;
+      rotary.rotaryAxes["A"] = sim::RotaryAxisOptions{};
+      o += "== probe: G0-G999.9, M0-M999 and letters alone in a block; generic refusals not listed\n";
+      for (const auto& [label, opts] : {std::pair<std::string, const sim::InterpOptions*>{"3-axis", &options},
+                                        std::pair<std::string, const sim::InterpOptions*>{"rotary A", &rotary}}) {
+        for (int g = 0; g < 10000; ++g) probe(o, label, "G" + fmtCode(g), *opts, "unsupported G code G" + fmtCode(g));
+        for (int m = 0; m < 1000; ++m)
+          probe(o, label, "M" + std::to_string(m), *opts, "unsupported M code M" + std::to_string(m));
+        for (char c = 'A'; c <= 'Z'; ++c)
+          probe(o, label, std::string(1, c) + "0.", *opts, std::string("unsupported word '") + c + "'");
+      }
+    }
   }
   return o;
 }

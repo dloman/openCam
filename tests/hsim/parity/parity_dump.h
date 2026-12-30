@@ -17,10 +17,12 @@
 //   hsim_api.txt       hsim_run JSON (laid out one member per line) and the blob's arrays (name, type,
 //                      length, FNV-1a hash of the bytes) for the fixture programs and setups, and
 //                      hsim_validate_setup for every fixture machine file with every job file
-//   interp.txt         the interpreter alone: the haas_corpus programs with default options and with
-//                      every setting known, and a probe of every G code G0-G999.9, M code M0-M999 and
-//                      letter A-Z alone in a block (3-axis and with an A axis), listing every outcome
-//                      that is not the generic "unsupported" refusal
+//   interp.txt         the interpreter alone, per fixture machine file and block delete position
+//                      (options from buildSimulationInputs, plus a fixed corpus job: D table, G54,
+//                      the corpus subprogram): the haas_corpus programs, and a probe of every G code
+//                      G0-G999.9, M code M0-M999 and letter A-Z alone in a block (3-axis and with an
+//                      A axis added), listing every outcome that is not the generic "unsupported"
+//                      refusal
 // Doubles are %a (exact bits). No timing, no paths of the build machine, no hash of anything
 // unordered: the dump is a pure function of the checked-in files and the code.
 //
