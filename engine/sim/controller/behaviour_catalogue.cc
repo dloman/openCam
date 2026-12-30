@@ -166,8 +166,11 @@ std::vector<BehaviourSpec> makeCatalogue() {
                 {enumP("first_hole", {"at_start_point", "one_spacing_from_start"}, true)},
                 "bolt holes along a line with the active cycle (G72)"));
   c.push_back(B("pocket.circular", "", true, "IKQDL",
-                {enumP("direction", {"cw", "ccw"}, false, false), enumP("path", {"semicircle_lead_in"}, true)},
-                "circular pocket, I-only form (G12 cw, G13 ccw)"));
+                {enumP("direction", {"cw", "ccw"}, false, false), enumP("path", {"semicircle_lead_in"}, true),
+                 // How the D word's register is measured; absent = unset (D other than D0 refused).
+                 optional(enumP("d_measure", {"radius", "diameter"}, true))},
+                "circular pocket, I-only form (G12 cw, G13 ccw); D<n> other than D0 reduces the radius by the "
+                "tool radius"));
   // Program flow and subprograms.
   c.push_back(B("program.stop", "", false, "", {stops()}, "program stop (M0)"));
   c.push_back(B("program.optional_stop", "", false, "", {enumP("switch", {"off", "on"}, true), stops()},

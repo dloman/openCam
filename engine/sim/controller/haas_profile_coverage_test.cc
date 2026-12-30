@@ -15,6 +15,7 @@
 // - every ordered pair of listed G codes in one block: "same modal group" refusal <=> same compiled
 //   group and not a listed exception; "more than one of G04/..." <=> both non-modal;
 // - the power-up state: a lone "X0." block is a rapid in the power-up work offset, absolute.
+// The interpreter runs the profile compiled with the interpreter tests' settings (test_dialect.h).
 #include <cstdio>
 #include <set>
 #include <string>
@@ -22,6 +23,7 @@
 #include "engine/sim/controller/controller_test_data.h"
 #include "engine/sim/controller/dialect.h"
 #include "engine/sim/interp/gcode_interpreter.h"
+#include "engine/sim/interp/test_dialect.h"
 #include "engine/testing/cam_test.h"
 
 using namespace cam;
@@ -93,8 +95,8 @@ void checkCode(char letter, int x10, const sim::InterpOptions& options, bool rot
 
 CAM_TEST(HaasProfileCoverage, EveryCodeMatchesTheInterpreter) {
   CAM_ASSERT(!haas().gCodes.empty());
-  sim::InterpOptions threeAxis;
-  sim::InterpOptions rotary;
+  sim::InterpOptions threeAxis = sim::testdialect::haasTestOptions();
+  sim::InterpOptions rotary = sim::testdialect::haasTestOptions();
   rotary.rotaryAxes["A"] = sim::RotaryAxisOptions{};
   int listed = 0;
   for (const auto* options : {&threeAxis, &rotary}) {
@@ -112,10 +114,10 @@ CAM_TEST(HaasProfileCoverage, EveryCodeMatchesTheInterpreter) {
 
 CAM_TEST(HaasProfileCoverage, LettersMatchTheInterpreter) {
   const std::string letters = haas().lexical.at("letters").value.text;
-  sim::InterpOptions rotary;
+  sim::InterpOptions rotary = sim::testdialect::haasTestOptions();
   rotary.rotaryAxes["A"] = sim::RotaryAxisOptions{};
   for (char c = 'A'; c <= 'Z'; ++c) {
-    const Outcome o = run(std::string(1, c) + "0.", {});
+    const Outcome o = run(std::string(1, c) + "0.", sim::testdialect::haasTestOptions());
     const bool unread = !o.ok && o.kind == sim::RefusalKind::kUnsupportedWord;
     const bool listed = letters.find(c) != std::string::npos;
     if (unread == listed) fail(std::string("letter ") + c + ": interpreter " + (unread ? "refuses" : "reads") +
@@ -124,19 +126,19 @@ CAM_TEST(HaasProfileCoverage, LettersMatchTheInterpreter) {
   // A rotary axis address is read only on a machine that has it.
   CAM_EXPECT(haas().lexical.at("rotary_letters").value.text == "machine_rotary_axes");
   CAM_EXPECT(run("A0.", rotary).kind != sim::RefusalKind::kUnsupportedWord);
-  CAM_EXPECT(run("A0.", {}).kind == sim::RefusalKind::kUnsupportedWord);
+  CAM_EXPECT(run("A0.", sim::testdialect::haasTestOptions()).kind == sim::RefusalKind::kUnsupportedWord);
   // Length words without a decimal point are refused; F without one is a warning.
   CAM_EXPECT(haas().lexical.at("length_letters").value.text == "XYZIJKRQ");
-  CAM_EXPECT(run("X1", {}).kind == sim::RefusalKind::kCannotVerify);
-  CAM_EXPECT(run("X1.", {}).ok);
+  CAM_EXPECT(run("X1", sim::testdialect::haasTestOptions()).kind == sim::RefusalKind::kCannotVerify);
+  CAM_EXPECT(run("X1.", sim::testdialect::haasTestOptions()).ok);
   CAM_EXPECT(run("A1", rotary).kind == sim::RefusalKind::kCannotVerify);
   // One M code per block.
   CAM_EXPECT(haas().lexical.at("m_codes_per_block").value.number == 1);
-  CAM_EXPECT(run("M8 M9", {}).kind == sim::RefusalKind::kControlAlarm);
+  CAM_EXPECT(run("M8 M9", sim::testdialect::haasTestOptions()).kind == sim::RefusalKind::kControlAlarm);
 }
 
 CAM_TEST(HaasProfileCoverage, ModalGroupsAndNonModalCodesMatchTheInterpreter) {
-  sim::InterpOptions options;
+  sim::InterpOptions options = sim::testdialect::haasTestOptions();
   options.allowInchPrograms = true;  // G20 alone would refuse before a second code is read
   std::set<std::pair<std::string, std::string>> exceptions;
   for (const std::string& pair : haas().lexical.at("group_conflict_exceptions").value.list)
@@ -167,7 +169,7 @@ CAM_TEST(HaasProfileCoverage, ModalGroupsAndNonModalCodesMatchTheInterpreter) {
 
 CAM_TEST(HaasProfileCoverage, PowerUpMatchesTheInterpreter) {
   sim::InterpFailure failure;
-  auto r = sim::interpret("X0.\n", {}, &failure);
+  auto r = sim::interpret("X0.\n", sim::testdialect::haasTestOptions(), &failure);
   CAM_ASSERT(r.ok());
   CAM_ASSERT(r.value().motions.size() == 1);
   const sim::Motion& m = r.value().motions[0];
@@ -178,12 +180,11 @@ CAM_TEST(HaasProfileCoverage, PowerUpMatchesTheInterpreter) {
   CAM_EXPECT(haas().powerUpBehaviours.at("comp") == "comp.cancel" && !m.cutterComp);
   // G98 at power-up: a G99 block changes it, so a G98 block alone must change nothing observable;
   // the plane: an arc without a plane code is in XY.
-  auto arc = sim::interpret("G0 X0. Y0. Z0.\nG2 X10. Y0. I5. J0. F100.\n", {}, &failure);
+  auto arc = sim::interpret("G0 X0. Y0. Z0.\nG2 X10. Y0. I5. J0. F100.\n", sim::testdialect::haasTestOptions(), &failure);
   CAM_ASSERT(arc.ok());
   CAM_EXPECT(haas().powerUpBehaviours.at("plane") == "plane.xy" && arc.value().motions.back().plane == Plane::kXY);
   // Power-up units come from the setting (inch for the shop's control): G21 is then a mismatch.
-  sim::InterpOptions inch;
-  inch.controlInInch = true;
+  const sim::InterpOptions inch = sim::testdialect::haasTestOptions({{"power_up_units", sim::testdialect::setting("inch")}});
   CAM_EXPECT(haas().powerUp.at("units").setting == "power_up_units");
   CAM_EXPECT(run("G21", inch).kind == sim::RefusalKind::kUnitsMismatch);
 }

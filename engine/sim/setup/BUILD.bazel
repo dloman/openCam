@@ -13,13 +13,17 @@ cc_library(
         "json_text.cc",
         "json_text.h",
         "prerun_check.cc",
+        "v3_dialect.cc",
     ],
     hdrs = [
         "hsim_setup.h",
         "prerun_check.h",
+        "v3_dialect.h",
     ],
     deps = [
+        "//engine/sim/controller",
         "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/interp:haas_profile",
         "//engine/tools:json_doc",
         "//engine/tools:tool_library",
         "//engine/types",
@@ -37,7 +41,9 @@ cc_test(
     data = ["//fixtures/hsim:files"],
     deps = [
         ":setup",
+        "//engine/sim/controller",
         "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/interp:haas_profile",
         "//engine/testing",
         "//engine/types",
     ],

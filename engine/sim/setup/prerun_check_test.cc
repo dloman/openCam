@@ -3,12 +3,16 @@
 // Pre-run validation (tasks/V7.md), the program scan it uses, and the simulation inputs built
 // from a setup.
 #include <cmath>
+#include <cstdio>
 #include <numbers>
 #include <string>
 #include <vector>
 
+#include "engine/sim/controller/dialect.h"
 #include "engine/sim/interp/gcode_interpreter.h"
+#include "engine/sim/interp/haas_profile.h"
 #include "engine/sim/setup/prerun_check.h"
+#include "engine/sim/setup/v3_dialect.h"
 #include "engine/sim/setup/setup_test_data.h"
 #include "engine/testing/cam_test.h"
 #include "engine/testing/data_file.h"
@@ -18,6 +22,27 @@ using namespace cam::sim::setup;
 using testdata::viseBasicSetup;
 
 namespace {
+
+// A setting value of the options' dialect as text: "unset", "true", "false", "%g", or the text.
+// "<none>" without a dialect, "<missing>" for a setting the profile does not declare.
+std::string settingOf(const sim::InterpOptions& o, const char* name) {
+  if (!o.dialect) return "<none>";
+  auto it = o.dialect->settings.find(name);
+  if (it == o.dialect->settings.end()) return "<missing>";
+  const sim::controller::SettingValue& v = it->second.value;
+  using K = sim::controller::SettingValue::Kind;
+  switch (v.kind) {
+    case K::kUnset: return "unset";
+    case K::kBool: return v.boolean ? "true" : "false";
+    case K::kNumber: {
+      char buf[40];
+      std::snprintf(buf, sizeof buf, "%g", v.number);
+      return buf;
+    }
+    case K::kText: return v.text;
+  }
+  return "?";
+}
 
 // The program of tests/hsim/clean/c01 (outside contour, T1 with H1) plus a second tool.
 const char* kClean = R"(%
@@ -464,9 +489,12 @@ CAM_TEST(PrerunCheck, CapabilityCyclesSubsetOfDialect) {
 // The dialect's cycle list is the interpreter's canned-cycle set: each listed cycle is accepted
 // as a G code (it may still fail for its words), and cycles not listed are "unsupported G code".
 CAM_TEST(PrerunCheck, DialectCyclesMatchTheInterpreter) {
-  auto accepted = [](const std::string& code) {
+  auto inputs = buildSimulationInputs(viseBasicSetup(), {});
+  CAM_ASSERT(inputs.ok());
+  const sim::InterpOptions options = inputs.value().options;
+  auto accepted = [&](const std::string& code) {
     const std::string prog = "G21 G90 G54 G17\nG00 X0 Y0 Z10.\nG98 " + code + " X1. Y1. Z-1. R2. Q1. P0.1 F100.\nG80\nM30\n";
-    auto r = sim::interpret(prog, sim::InterpOptions{});
+    auto r = sim::interpret(prog, options);
     return r.ok() || r.error().message.find("unsupported G code " + code) == std::string::npos;
   };
   for (const std::string& c : implementedDialects()[0].cycles)
@@ -484,7 +512,7 @@ CAM_TEST(SimulationInputs, G72FirstHoleFromTheProfile) {
   CAM_ASSERT(s.machine.profile.g72FirstHole == sim::BoltLineFirstHole::kUnset);
   auto unset = buildSimulationInputs(s, {});
   CAM_ASSERT(unset.ok());
-  CAM_EXPECT(unset.value().options.boltLineFirstHole == sim::BoltLineFirstHole::kUnset);
+  CAM_EXPECT(settingOf(unset.value().options, "g72_first_hole") == "unset");
   auto refused = sim::interpret(prog, unset.value().options);
   CAM_EXPECT(!refused.ok() && refused.error().message.find("G72") != std::string::npos);
   double firstX[2] = {0, 0};
@@ -493,7 +521,8 @@ CAM_TEST(SimulationInputs, G72FirstHoleFromTheProfile) {
     s.machine.profile.g72FirstHole = v;
     auto in = buildSimulationInputs(s, {});
     CAM_ASSERT(in.ok());
-    CAM_EXPECT(in.value().options.boltLineFirstHole == v);
+    CAM_EXPECT(settingOf(in.value().options, "g72_first_hole") ==
+               (v == sim::BoltLineFirstHole::kAtStartPoint ? "at_start_point" : "one_spacing_from_start"));
     auto r = sim::interpret(prog, in.value().options);
     if (!r.ok()) testing::reportFailure(__FILE__, __LINE__, "G72 refused: " + r.error().message);
     CAM_ASSERT(r.ok());
@@ -565,10 +594,17 @@ CAM_TEST(SimulationInputs, BuiltFromTheSetup) {
   if (!r.ok()) testing::reportFailure(__FILE__, __LINE__, r.error().message);
   CAM_ASSERT(r.ok());
   const sim::InterpOptions& o = r.value().options;
-  CAM_EXPECT(o.peckClearance == 1.0 && o.chipBreakRetract == 0.5 && o.arcRadiusTolerance == 0.002);
-  CAM_EXPECT(o.blockDelete && o.maxSubprogramNesting == 4 && o.compMaxNonPlaneBlocks == 1);
-  CAM_EXPECT(o.dOffsetMeasure == sim::DOffsetMeasure::kDiameter);
-  CAM_EXPECT(o.compStartup == sim::CompStartup::kTypeA);
+  // The Haas classic profile compiled with the machine file's controller_profile values.
+  CAM_ASSERT(o.dialect != nullptr);
+  CAM_EXPECT(o.dialect->id == "haas-classic-mill-9x");
+  CAM_EXPECT(settingOf(o, "g83_clearance") == "1" && settingOf(o, "g73_retract") == "0.5" &&
+             settingOf(o, "arc_radius_tolerance") == "0.002");
+  CAM_EXPECT(settingOf(o, "block_delete") == "true" && settingOf(o, "max_subprogram_nesting") == "4" &&
+             settingOf(o, "comp_max_non_plane_blocks") == "1");
+  CAM_EXPECT(sim::blockDeleteSwitch(o) == true);
+  CAM_EXPECT(settingOf(o, "d_offset_measure") == "diameter");
+  CAM_EXPECT(settingOf(o, "comp_startup") == "type_a" && settingOf(o, "comp_style") == "fanuc");
+  CAM_EXPECT(settingOf(o, "power_up_units") == "mm");
   CAM_EXPECT_NEAR(o.dOffsets.at(1), 9.98, 1e-12);
   CAM_EXPECT(o.dOffsets.at(11) == 3.0 && o.dOffsets.size() == 5);
   CAM_EXPECT(o.subprograms.at(1000).find("M99") != std::string::npos);
@@ -609,7 +645,8 @@ CAM_TEST(SimulationInputs, BlockDeleteEitherNeedsAPosition) {
     CAM_EXPECT(!one.machine.profile.blockDeleteEither);
     auto r = buildSimulationInputs(one, {});
     CAM_ASSERT(r.ok());
-    CAM_EXPECT(r.value().options.blockDelete == (run != BlockDeleteRun::kOff));
+    CAM_EXPECT(settingOf(r.value().options, "block_delete") == (run != BlockDeleteRun::kOff ? "true" : "false"));
+    CAM_EXPECT(sim::blockDeleteSwitch(r.value().options) == (run != BlockDeleteRun::kOff));
   }
 }
 
@@ -619,16 +656,19 @@ CAM_TEST(SimulationInputs, InchControlAndProfileValues) {
   inch.machine.profile.g83RetractAboveR = 0.12954;
   auto i = buildSimulationInputs(inch, {});
   CAM_ASSERT(i.ok());
-  CAM_EXPECT(i.value().options.controlInInch);
+  CAM_EXPECT(settingOf(i.value().options, "power_up_units") == "inch");
   CAM_EXPECT(!i.value().options.allowInchPrograms);
-  CAM_EXPECT_NEAR(i.value().options.peckRetractAboveR, 0.12954, 1e-12);
+  CAM_EXPECT(settingOf(i.value().options, "g83_retract_above_r") == "0.12954");
 
   // Comp geometry is Fanuc-style only: any other Setting 58 leaves G41/G42 refused.
   Setup yasnac = viseBasicSetup();
   yasnac.machine.profile.compStyle = CompStyle::kYasnac;
   auto y = buildSimulationInputs(yasnac, {});
   CAM_ASSERT(y.ok());
-  CAM_EXPECT(y.value().options.compStartup == sim::CompStartup::kUnset);
+  CAM_EXPECT(settingOf(y.value().options, "comp_style") == "yasnac");
+  auto comp = sim::interpret("T1 M06\nG0 G90 G54 X0. Y-5. Z0.\nG41 D1 G1 X0. Y0. F100.\nG40 G0 X0. Y-5.\nM30\n",
+                             y.value().options);
+  CAM_EXPECT(!comp.ok() && comp.error().message.find("Fanuc-style compensation (Setting 58)") != std::string::npos);
 }
 
 // Version 3 profile keys reach the interpreter options; G53 and offset changes are enabled
@@ -638,11 +678,11 @@ CAM_TEST(SimulationInputs, ProfileSettingsReachTheInterpreter) {
   auto r = buildSimulationInputs(s, {});
   CAM_ASSERT(r.ok());
   const sim::InterpOptions& o = r.value().options;
-  CAM_EXPECT(o.boringShift == sim::BoringShift::kXMinus);
-  CAM_EXPECT(o.coordinateSystem == sim::CoordinateSystemStyle::kHaas);
-  CAM_EXPECT(o.g154SelectsWorkOffset);
-  CAM_EXPECT(o.optionalStop == sim::OptionalStopSwitch::kOn);
-  CAM_EXPECT(o.dwellPUnits == sim::DwellPUnits::kDecimalSecondsIntegerMilliseconds);
+  CAM_EXPECT(settingOf(o, "g76_g77_shift") == "x_minus");
+  CAM_EXPECT(settingOf(o, "coordinate_system") == "persistent_through_reset");  // "haas" in the /3 file
+  CAM_EXPECT(settingOf(o, "g154_selects_work_offset") == "true");
+  CAM_EXPECT(settingOf(o, "optional_stop") == "on");
+  CAM_EXPECT(settingOf(o, "dwell_p_without_decimal") == "milliseconds");
   CAM_EXPECT(o.allowMachineCoordinateMoves && o.allowOffsetChanges);
   s.machine.profile.g76G77Shift = sim::BoringShift::kUnset;
   s.machine.profile.coordinateSystem = sim::CoordinateSystemStyle::kFanuc;
@@ -651,17 +691,17 @@ CAM_TEST(SimulationInputs, ProfileSettingsReachTheInterpreter) {
   s.machine.profile.dwellPWithoutDecimal = DwellPWithoutDecimal::kSeconds;
   auto u = buildSimulationInputs(s, {});
   CAM_ASSERT(u.ok());
-  CAM_EXPECT(u.value().options.boringShift == sim::BoringShift::kUnset);
-  CAM_EXPECT(u.value().options.coordinateSystem == sim::CoordinateSystemStyle::kFanuc);
-  CAM_EXPECT(!u.value().options.g154SelectsWorkOffset);
-  CAM_EXPECT(u.value().options.optionalStop == sim::OptionalStopSwitch::kOff);
-  CAM_EXPECT(u.value().options.dwellPUnits == sim::DwellPUnits::kSeconds);
+  CAM_EXPECT(settingOf(u.value().options, "g76_g77_shift") == "unset");
+  CAM_EXPECT(settingOf(u.value().options, "coordinate_system") == "fanuc");
+  CAM_EXPECT(settingOf(u.value().options, "g154_selects_work_offset") == "unset");
+  CAM_EXPECT(settingOf(u.value().options, "optional_stop") == "off");
+  CAM_EXPECT(settingOf(u.value().options, "dwell_p_without_decimal") == "seconds");
   s.machine.profile.g154SelectsWorkOffset = YesNoSetting::kNo;
   s.machine.profile.dwellPWithoutDecimal = DwellPWithoutDecimal::kUnset;
   auto n = buildSimulationInputs(s, {});
   CAM_ASSERT(n.ok());
-  CAM_EXPECT(!n.value().options.g154SelectsWorkOffset);
-  CAM_EXPECT(n.value().options.dwellPUnits == sim::DwellPUnits::kUnset);
+  CAM_EXPECT(settingOf(n.value().options, "g154_selects_work_offset") == "false");
+  CAM_EXPECT(settingOf(n.value().options, "dwell_p_without_decimal") == "unset");
   // G76 with Setting 27 unset is refused by the interpreter; X- is accepted.
   const char* bore = "T1 M06\nG0 G90 G54 X10. Y10. S500 M03\nG43 H01 Z25.\nG76 Z-5. R2. Q1. F50.\nG80\nM30\n";
   CAM_EXPECT(!sim::interpret(bore, u.value().options).ok());
@@ -816,8 +856,8 @@ CAM_TEST(SimulationInputs, MachineHomeAndPocketPath) {
   auto r = buildSimulationInputs(s, {});
   CAM_ASSERT(r.ok());
   const sim::InterpOptions& o = r.value().options;
-  CAM_EXPECT(o.g28LengthOffset == sim::G28LengthOffset::kCancels);
-  CAM_EXPECT(o.circularPocketPath == sim::CircularPocketPath::kAssumedSemicircleLeadIn);
+  CAM_EXPECT(settingOf(o, "g28_cancels_length_offset") == "true");
+  CAM_EXPECT(settingOf(o, "circular_pocket_path") == "semicircle_lead_in");
   CAM_ASSERT(o.homeWorkOffsets.count("G54") == 1);
   CAM_EXPECT(o.homeWorkOffsets.at("G54") == (Vec3{-350, -200, -400}));
   CAM_ASSERT(o.homeG52AtStart.has_value());
@@ -828,29 +868,62 @@ CAM_TEST(SimulationInputs, MachineHomeAndPocketPath) {
   s.job.g52AtStart.reset();
   auto u = buildSimulationInputs(s, {});
   CAM_ASSERT(u.ok());
-  CAM_EXPECT(u.value().options.g28LengthOffset == sim::G28LengthOffset::kKeeps);
-  CAM_EXPECT(u.value().options.circularPocketPath == sim::CircularPocketPath::kUnset);
+  CAM_EXPECT(settingOf(u.value().options, "g28_cancels_length_offset") == "false");
+  CAM_EXPECT(settingOf(u.value().options, "circular_pocket_path") == "unset");
   CAM_EXPECT(!u.value().options.homeG52AtStart.has_value());
   s.machine.profile.g28CancelsLengthOffset = YesNoSetting::kUnset;
   auto n = buildSimulationInputs(s, {});
   CAM_ASSERT(n.ok());
-  CAM_EXPECT(n.value().options.g28LengthOffset == sim::G28LengthOffset::kUnset);
+  CAM_EXPECT(settingOf(n.value().options, "g28_cancels_length_offset") == "unset");
 }
 
-// The machine-file key reaches the interpreter only as "true".
+// RFC 0011 card C4: a /3 file's controller_profile is the Haas classic profile's settings, one for
+// one; every declared setting gets a value and nothing else; values the profile refuses are errors
+// naming the key.
+CAM_TEST(V3Dialect, EverySettingOfTheHaasProfileIsMapped) {
+  Setup s = viseBasicSetup();
+  auto v = v3SettingValues(s.machine);
+  CAM_ASSERT(v.ok());
+  const auto& profile = sim::haasClassicProfile();
+  CAM_ASSERT(profile.ok());
+  CAM_EXPECT(v.value().size() == profile.value().settings.size());
+  for (const auto& decl : profile.value().settings)
+    if (!v.value().count(decl.name)) testing::reportFailure(__FILE__, __LINE__, "not mapped: " + decl.name);
+  // Shop rule H must match T is the profile's Setting 15 alarm.
+  s.machine.shopRules.hMustMatchT = true;
+  auto d = v3Dialect(s.machine);
+  CAM_ASSERT(d.ok());
+  CAM_ASSERT(d.value()->alarms.size() == 1);
+  CAM_EXPECT(d.value()->alarms[0].rule == "h_must_match_t" && d.value()->alarms[0].state.boolean);
+  // "either" is not one setting value.
+  s.machine.profile.blockDeleteEither = true;
+  auto either = v3Dialect(s.machine);
+  CAM_ASSERT(!either.ok());
+  CAM_EXPECT(either.error().message.find("controller_profile.block_delete") != std::string::npos);
+  // A value outside the profile's range: the error names the key, and buildSimulationInputs fails.
+  s.machine.profile.blockDeleteEither = false;
+  s.machine.profile.g73Retract = 60.0;
+  auto range = v3Dialect(s.machine);
+  CAM_ASSERT(!range.ok());
+  CAM_EXPECT(range.error().message.find("controller_profile.g73_retract: 60 must be <= 50") != std::string::npos);
+  CAM_EXPECT(!buildSimulationInputs(Setup{s.machine, viseBasicSetup().job}, {}).ok());
+}
+
+// The machine-file key reaches the dialect as unset / false / true (the interpreter accepts G53 Z
+// with G43 only for true).
 CAM_TEST(SimulationInputs, G53IgnoresLengthOffset) {
   Setup s = viseBasicSetup();
   auto unset = buildSimulationInputs(s, {});
   CAM_ASSERT(unset.ok());
-  CAM_EXPECT(!unset.value().options.g53IgnoresLengthOffset);
+  CAM_EXPECT(settingOf(unset.value().options, "g53_ignores_length_offset") == "unset");
   s.machine.profile.g53IgnoresLengthOffset = YesNoSetting::kNo;
   auto no = buildSimulationInputs(s, {});
   CAM_ASSERT(no.ok());
-  CAM_EXPECT(!no.value().options.g53IgnoresLengthOffset);
+  CAM_EXPECT(settingOf(no.value().options, "g53_ignores_length_offset") == "false");
   s.machine.profile.g53IgnoresLengthOffset = YesNoSetting::kYes;
   auto yes = buildSimulationInputs(s, {});
   CAM_ASSERT(yes.ok());
-  CAM_EXPECT(yes.value().options.g53IgnoresLengthOffset);
+  CAM_EXPECT(settingOf(yes.value().options, "g53_ignores_length_offset") == "true");
 }
 
 // DPRNT[text] lines (the shop's Fusion post) are read as no words; the words before one are read.

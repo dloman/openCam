@@ -298,7 +298,7 @@ since V4 models the boring bar's one-sided insert (2026-12-22); it was a false
   control (questions 4-6 in `docs/hsim/shop-haas-settings.md`).
 - V7 (`engine/sim/setup`): done 2026-12-22: machine-file keys `circular_pocket_path` (F27, C09),
   `tool_change_xy` (F14) and `g28_cancels_length_offset` (F14); `dwell_p_without_decimal` is
-  passed to `InterpOptions::dwellPUnits`. A `table_setter` reference with `setter_top_z`
+  passed to the Haas profile setting `dwell_p_without_decimal`. A `table_setter` reference with `setter_top_z`
   exactly 0 is almost surely forgotten (F23): a dedicated message would help the operator.
 - `tools/dev/smoke_build.sh` does not build this test yet (not owned here). It needs
   `tests/hsim/{fault_set,hsim_json,fault_set_test}.cc` with the interp, setup, machine, FCL

@@ -42,6 +42,7 @@ inline SettingValues shopHaasSettings() {
       {"tool_change_xy", V::of(std::string("stay"))},
       {"circular_pocket_path", V::unset()},
       {"g53_ignores_length_offset", V::unset()},
+      {"g72_first_hole", V::unset()},
       {"h_must_match_t", V::of(true)},
   };
 }

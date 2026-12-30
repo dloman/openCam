@@ -29,6 +29,7 @@ cc_test(
         "//engine/ports:cldata",
         "//engine/ports:post_runtime",
         "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/interp:test_dialect",
         "//engine/testing",
         "//engine/types",
         "@rules_cc//cc/runfiles",

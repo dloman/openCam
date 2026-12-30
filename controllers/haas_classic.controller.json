@@ -71,6 +71,7 @@
     "tool_change_xy": {"type": "enum", "values": ["stay", "tool_change_position"], "unset": true},
     "circular_pocket_path": {"type": "enum", "values": ["semicircle_lead_in"], "unset": true, "note": "the G12/G13 lead-in is not documented; semicircle_lead_in is an assumption to confirm against the control's graphics"},
     "g53_ignores_length_offset": {"type": "bool", "unset": true},
+    "g72_first_hole": {"type": "enum", "values": ["at_start_point", "one_spacing_from_start"], "unset": true, "note": "the manual does not say where G72's first hole is; the machinist confirms it in graphics mode"},
     "h_must_match_t": {"type": "bool", "label": "Setting 15", "note": "H & T code agreement; hsim.machine/3 has it as shop_rules.h_must_match_t", "alarm": {"rule": "h_must_match_t"}}
   },
   "codes": {
@@ -80,8 +81,8 @@
     "G3": {"behaviour": "motion.arc", "direction": "ccw", "tolerance": {"setting": "arc_radius_tolerance"}},
     "G4": {"behaviour": "dwell", "p_without_decimal": {"setting": "dwell_p_without_decimal"}},
     "G10": {"behaviour": "offset.program_set", "l2_registers": ["G54", "G55", "G56", "G57", "G58", "G59"], "l20_register": "G154 P{n}", "l20_range": [1, 99]},
-    "G12": {"behaviour": "pocket.circular", "direction": "cw", "path": {"setting": "circular_pocket_path"}},
-    "G13": {"behaviour": "pocket.circular", "direction": "ccw", "path": {"setting": "circular_pocket_path"}},
+    "G12": {"behaviour": "pocket.circular", "direction": "cw", "path": {"setting": "circular_pocket_path"}, "d_measure": {"setting": "d_offset_measure"}},
+    "G13": {"behaviour": "pocket.circular", "direction": "ccw", "path": {"setting": "circular_pocket_path"}, "d_measure": {"setting": "d_offset_measure"}},
     "G17": {"behaviour": "plane.xy"},
     "G18": {"behaviour": "plane.xz"},
     "G19": {"behaviour": "plane.yz"},
@@ -115,7 +116,7 @@
     "G69": {"behaviour": "refuse", "reason": "unsupported G code G69 (rotation is not modelled; cannot verify)"},
     "G70": {"behaviour": "pattern.bolt_circle"},
     "G71": {"behaviour": "pattern.bolt_arc"},
-    "G72": {"behaviour": "pattern.bolt_line", "first_hole": "unset", "note": "where the first hole is has no machine-file setting yet, so G72 is refused (cannot verify) until one is added"},
+    "G72": {"behaviour": "pattern.bolt_line", "first_hole": {"setting": "g72_first_hole"}},
     "G73": {"behaviour": "cycle.peck_chip_break", "block_without_xy": "drills", "retract": {"setting": "g73_retract"}, "p_without_decimal": {"setting": "dwell_p_without_decimal"}},
     "G74": {"behaviour": "cycle.tap_rigid", "block_without_xy": "drills", "hand": "left"},
     "G76": {"behaviour": "cycle.fine_bore", "block_without_xy": "drills", "shift_direction": {"setting": "g76_g77_shift"}, "p_without_decimal": {"setting": "dwell_p_without_decimal"}},

@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "engine/sim/setup/json_text.h"
+#include "engine/sim/setup/v3_dialect.h"
 
 namespace cam::sim::setup {
 namespace {
@@ -573,39 +574,12 @@ Result<SimulationInputs> buildSimulationInputs(const Setup& setup, const std::ma
                      "(choose a position per run with withBlockDelete)");
   SimulationInputs in;
   InterpOptions& o = in.options;
-  // Every value in the setup files is in mm; on an inch control (Setting 9) the program starts in
-  // inch and the interpreter scales its words.
-  o.controlInInch = p.powerUpUnits == Units::kInch;
-  o.peckClearance = p.g83Clearance;
-  o.peckRetractAboveR = p.g83RetractAboveR;
-  o.chipBreakRetract = p.g73Retract;
-  o.arcRadiusTolerance = p.arcRadiusTolerance;
-  o.blockDelete = p.blockDelete;
-  o.maxSubprogramNesting = p.maxSubprogramNesting;
-  o.dOffsetMeasure = p.dOffsetMeasure;
-  // The comp geometry is Fanuc-style; any other style leaves G41/G42 refused.
-  o.compStartup = p.compStyle == CompStyle::kFanuc ? p.compStartup : CompStartup::kUnset;
-  o.compMaxNonPlaneBlocks = p.compMaxNonPlaneBlocks;
-  switch (p.dwellPWithoutDecimal) {
-    case DwellPWithoutDecimal::kUnset: o.dwellPUnits = DwellPUnits::kUnset; break;
-    case DwellPWithoutDecimal::kMilliseconds: o.dwellPUnits = DwellPUnits::kDecimalSecondsIntegerMilliseconds; break;
-    case DwellPWithoutDecimal::kSeconds: o.dwellPUnits = DwellPUnits::kSeconds; break;
-  }
-  o.boringShift = p.g76G77Shift;                                         // Setting 27
-  o.coordinateSystem = p.coordinateSystem;                               // Setting 33
-  o.g154SelectsWorkOffset = p.g154SelectsWorkOffset == YesNoSetting::kYes;
-  switch (p.optionalStop) {
-    case OnOffSetting::kUnset: o.optionalStop = OptionalStopSwitch::kUnset; break;
-    case OnOffSetting::kOff: o.optionalStop = OptionalStopSwitch::kOff; break;
-    case OnOffSetting::kOn: o.optionalStop = OptionalStopSwitch::kOn; break;
-  }
-  o.circularPocketPath = p.circularPocketPath;                          // G12/G13 lead-in
-  o.boltLineFirstHole = p.g72FirstHole;                                  // G72 first hole
-  switch (p.g28CancelsLengthOffset) {
-    case YesNoSetting::kUnset: o.g28LengthOffset = G28LengthOffset::kUnset; break;
-    case YesNoSetting::kNo: o.g28LengthOffset = G28LengthOffset::kKeeps; break;
-    case YesNoSetting::kYes: o.g28LengthOffset = G28LengthOffset::kCancels; break;
-  }
+  // The controller: the Haas classic profile with the file's controller_profile values (v3_dialect.h).
+  // Every setting the interpreter reads (units, cycle clearances, comp, dwell units, G28 / G53 tool
+  // length, block delete switch of this run...) comes from it; values in the files are in mm.
+  auto dialect = v3Dialect(setup.machine);
+  if (!dialect.ok()) return dialect.error();
+  o.dialect = dialect.value();
   // Machine home in program coordinates after G28 (so G91 words after G28 can be placed): the
   // job's work offsets, G52 at start (unset: home stays unknown) and H values (geometry + wear).
   for (const WorkOffset& w : setup.job.workOffsets) o.homeWorkOffsets[w.code] = w.value;
@@ -613,7 +587,6 @@ Result<SimulationInputs> buildSimulationInputs(const Setup& setup, const std::ma
   for (const auto& [n, r] : setup.job.lengthOffsets) o.homeLengthOffsets[n] = r.total();
   // V4 places G53 moves (machine coordinates) and applies G10 / G52 / G92 offset changes.
   o.allowMachineCoordinateMoves = true;
-  o.g53IgnoresLengthOffset = p.g53IgnoresLengthOffset == YesNoSetting::kYes;
   o.allowOffsetChanges = true;
   for (const auto& [n, r] : setup.job.diameterOffsets) o.dOffsets[n] = r.total();
 

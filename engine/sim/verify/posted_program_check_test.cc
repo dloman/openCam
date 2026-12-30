@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The cam contributors
 #include "engine/fixtures/fixtures.h"
+#include "engine/sim/interp/test_dialect.h"
 #include "engine/sim/verify/posted_program_check.h"
 #include "engine/stock/heightmap/heightmap_stock.h"
 #include "engine/testing/cam_test.h"
@@ -21,7 +22,7 @@ CAM_TEST(PostedProgramCheck, FixtureContourIsCleanAndCuts) {
   stock::HeightMapStock s(0.5);
   auto base = s.createBox(Box3{{-20, -20, -20}, {120, 80, 0}});
   CAM_ASSERT(base.ok());
-  auto r = checkPostedProgram(::cam::testing::readDataFile("fixtures/gcode/haas_simple_contour.nc"), s, base.value(), fixtureTools);
+  auto r = checkPostedProgram(::cam::testing::readDataFile("fixtures/gcode/haas_simple_contour.nc"), s, base.value(), fixtureTools, ::cam::sim::testdialect::haasTestOptions());
   CAM_ASSERT(r.ok());
   CAM_EXPECT(r.value().issues.empty());
   CAM_EXPECT(r.value().simulatedMotions > 10);
@@ -34,7 +35,7 @@ CAM_TEST(PostedProgramCheck, FixtureDrillIsCleanAndReachesDepth) {
   stock::HeightMapStock s(0.5);
   auto base = s.createBox(Box3{{0, 0, -20}, {100, 60, 0}});
   CAM_ASSERT(base.ok());
-  auto r = checkPostedProgram(::cam::testing::readDataFile("fixtures/gcode/haas_peck_drill.nc"), s, base.value(), fixtureTools);
+  auto r = checkPostedProgram(::cam::testing::readDataFile("fixtures/gcode/haas_peck_drill.nc"), s, base.value(), fixtureTools, ::cam::sim::testdialect::haasTestOptions());
   CAM_ASSERT(r.ok());
   CAM_EXPECT(r.value().issues.empty());
   for (Vec2 p : {Vec2{15.25, 15.25}, Vec2{85.25, 45.25}}) {
@@ -51,7 +52,7 @@ CAM_TEST(PostedProgramCheck, InjectedRapidIntoStockIsFoundOnItsLine) {
   stock::HeightMapStock s(0.5);
   auto base = s.createBox(Box3{{0, 0, -20}, {100, 60, 0}});
   CAM_ASSERT(base.ok());
-  auto r = checkPostedProgram(prog, s, base.value(), fixtureTools);
+  auto r = checkPostedProgram(prog, s, base.value(), fixtureTools, ::cam::sim::testdialect::haasTestOptions());
   CAM_ASSERT(r.ok());
   CAM_ASSERT(r.value().issues.size() == 1);
   CAM_EXPECT(r.value().issues[0].kind == ProgramIssue::Kind::kRapidIntoStock);
@@ -63,7 +64,7 @@ CAM_TEST(PostedProgramCheck, UnknownToolIsReported) {
   stock::HeightMapStock s(0.5);
   auto base = s.createBox(Box3{{0, 0, -20}, {100, 60, 0}});
   CAM_ASSERT(base.ok());
-  auto r = checkPostedProgram(prog, s, base.value(), fixtureTools);
+  auto r = checkPostedProgram(prog, s, base.value(), fixtureTools, ::cam::sim::testdialect::haasTestOptions());
   CAM_ASSERT(r.ok());
   CAM_ASSERT(!r.value().issues.empty());
   CAM_EXPECT(r.value().issues[0].kind == ProgramIssue::Kind::kUnknownTool);
@@ -73,6 +74,6 @@ CAM_TEST(PostedProgramCheck, InterpreterErrorsPropagate) {
   stock::HeightMapStock s(0.5);
   auto base = s.createBox(Box3{{0, 0, -20}, {100, 60, 0}});
   CAM_ASSERT(base.ok());
-  auto r = checkPostedProgram("G187\n", s, base.value(), fixtureTools);
+  auto r = checkPostedProgram("G187\n", s, base.value(), fixtureTools, ::cam::sim::testdialect::haasTestOptions());
   CAM_EXPECT(!r.ok());
 }

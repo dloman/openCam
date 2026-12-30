@@ -12,10 +12,12 @@
 #include <string>
 
 #include "engine/sim/interp/gcode_interpreter.h"
+#include "engine/sim/interp/test_dialect.h"
 #include "engine/testing/cam_test.h"
 
 using namespace cam;
 using namespace cam::sim;
+using namespace cam::sim::testdialect;
 
 namespace {
 
@@ -25,7 +27,7 @@ bool contains(const std::string& s, const std::string& part) { return s.find(par
 
 // A table-table B/C machine like the K1: B limited, C continuous, everything set.
 InterpOptions bc(RotaryWrap cWrap = RotaryWrap::kShortestPath) {
-  InterpOptions opt;
+  InterpOptions opt = haasTestOptions();
   opt.rotaryAxes["B"] = {RotaryInterpolation::kJointLinear, RotaryWrap::kNotContinuous};
   opt.rotaryAxes["C"] = {RotaryInterpolation::kJointLinear, cWrap};
   opt.rapidPath = RapidPath::kSynchronized;
@@ -52,7 +54,7 @@ const char* kHead = "G90 G54 G0 X0. Y0. Z50.\nB0.\nC0.\n";  // lines 1-3: every 
 CAM_TEST(Rotary, ThreeAxisMachineStillRefusesRotaryWords) {
   for (const char* w : {"A", "B", "C"}) {
     InterpFailure f;
-    auto r = interpret(std::string("G0 ") + w + "1.\n", {}, &f);
+    auto r = interpret(std::string("G0 ") + w + "1.\n", haasTestOptions(), &f);
     CAM_ASSERT(!r.ok());
     CAM_EXPECT(f.kind == RefusalKind::kUnsupportedWord);
     CAM_EXPECT(f.message == std::string("line 1: unsupported word '") + w + "'");
@@ -60,7 +62,7 @@ CAM_TEST(Rotary, ThreeAxisMachineStillRefusesRotaryWords) {
 }
 
 CAM_TEST(Rotary, ThreeAxisMotionsHaveNoRotaryValues) {
-  auto r = interpret("G0 X1. Y2. Z3.\nG1 X4. F100.\nM30\n");
+  auto r = interpret("G0 X1. Y2. Z3.\nG1 X4. F100.\nM30\n", haasTestOptions());
   CAM_ASSERT(r.ok());
   for (const Motion& m : r.value().motions) {
     CAM_EXPECT(m.rotaryFrom.empty());
@@ -70,8 +72,8 @@ CAM_TEST(Rotary, ThreeAxisMotionsHaveNoRotaryValues) {
 }
 
 CAM_TEST(Rotary, ThreeAxisKeepsPlainMessagesForFiveAxisCodes) {
-  expectRefused("G254\n", {}, RefusalKind::kUnsupportedCode, "line 1: unsupported G code G254", 1);
-  auto r = interpret("G254\n");
+  expectRefused("G254\n", haasTestOptions(), RefusalKind::kUnsupportedCode, "line 1: unsupported G code G254", 1);
+  auto r = interpret("G254\n", haasTestOptions());
   CAM_EXPECT(r.error().message == "line 1: unsupported G code G254");
 }
 
@@ -235,7 +237,7 @@ CAM_TEST(Rotary, AddressTheMachineDoesNotHave) {
 }
 
 CAM_TEST(Rotary, BadRotaryAxesKey) {
-  InterpOptions opt;
+  InterpOptions opt = haasTestOptions();
   opt.rotaryAxes["D"] = {};
   InterpFailure f;
   auto r = interpret("M30\n", opt, &f);
@@ -267,8 +269,9 @@ CAM_TEST(Rotary, RotaryWordsOutsidePlainG0G1) {
   expectRefused(h + "G187 P1 B10.\n", bc(), RefusalKind::kCannotVerify, "G187 in a block with motion", 4);
   // Cutter compensation: rotary word on the start-up block and while comp is active.
   InterpOptions comp = bc();
-  comp.dOffsetMeasure = DOffsetMeasure::kDiameter;
-  comp.compStartup = CompStartup::kTypeA;
+  comp.dialect = haasTestDialect({{"d_offset_measure", setting("diameter")},
+                                  {"comp_startup", setting("type_a")},
+                                  {"comp_style", setting("fanuc")}});
   comp.dOffsets = {{1, 10.0}};
   expectRefused(h + "G41 D1 G1 X10. B5. F100.\n", comp, RefusalKind::kCannotVerify, "cutter compensation", 4);
   expectRefused(h + "G41 D1 G1 X10. F100.\nY10. C5.\n", comp, RefusalKind::kCannotVerify, "cutter compensation", 5);

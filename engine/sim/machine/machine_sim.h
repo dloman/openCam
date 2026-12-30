@@ -89,7 +89,7 @@
 //     axis word: every axis to joint value 0, swept straight, dog-leg, and Z first (the order
 //     the control moves the axes in is not confirmed). With the machine file's
 //     g28_cancels_length_offset true, G43 is cancelled after the G28 block's moves (the same
-//     rule as the interpreter's InterpOptions::g28LengthOffset, so the safety net below holds);
+//     rule as the interpreter's dialect (G28 cancels_length_offset), so the safety net below holds);
 //     the interpreter then knows machine home in program coordinates (from the job's work
 //     offsets), and G91 words after G28 are placed.
 //   - G43 H / G49 in a block that also has a G91 Z word: the interpreter keeps its program Z

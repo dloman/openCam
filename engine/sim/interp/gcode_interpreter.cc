@@ -10,8 +10,8 @@
 //   - Only one M code per block; M codes run after everything else in the block [WB p.19-20].
 //   - M00 stops the spindle and turns off the coolant [WB p.19]; M01 acts as M00 when OPT STOP is
 //     on [WB p.19]. M06 stops the spindle and turns off the coolant [WB p.19].
-//   - G04 P: no fraction part = milliseconds, with a fraction = seconds [WB p.46] (still an option
-//     here, InterpOptions::dwellPUnits, because the shop's software may differ).
+//   - G04 P: no fraction part = milliseconds, with a fraction = seconds [WB p.46] (still a setting,
+//     dwell p_without_decimal, because the shop's software may differ).
 //   - G28 without axis words sends all axes straight to machine zero; G28 ignores the tool length
 //     offset [WB p.47]. G28 G91 Z0 goes straight home [WB p.47].
 //   - G53 is non-modal; cancel the tool length offset (G49) with it [WB p.44, p.48].
@@ -41,11 +41,16 @@
 // the Haas profile's behaviours were written from. Message text is unchanged by C3 (parity gate):
 // codes the message names as fixed text stay as they were until card C8 rewords messages; codes and
 // ranges the code used to compute come from the dialect.
+//
+// RFC 0011 card C4: every setting value comes from the dialect too, read from the parameter of the
+// code that needs it (param() below; G83's reapproach_clearance, G41's d_measure...). There is no
+// built-in dialect and no default value. Messages name a setting by the profile's label ("Setting
+// 40"), which reproduces the earlier text exactly for the Haas profile; a message that named no
+// Haas setting keeps its text until card C8.
 #include "engine/sim/interp/gcode_interpreter.h"
 
 #include "engine/sim/controller/dialect.h"
 #include "engine/sim/interp/cutter_comp.h"
-#include "engine/sim/interp/default_dialect.h"
 
 #include <algorithm>
 #include <cctype>
@@ -257,8 +262,40 @@ struct Code {
   bool reads(char word) const { return entry->words.find(word) != std::string::npos; }
 };
 
-// A literal parameter of a code; nullptr when it is absent or refers to a machine setting (setting
-// values are still InterpOptions fields until card C4).
+// A parameter of a code as compiled: a literal, or the value of the machine setting it refers to
+// (Resolved::setting, ::label). nullptr when the profile does not give it.
+const ctl::Resolved* param(const Code& c, const char* name) {
+  auto it = c.entry->params.find(name);
+  return it == c.entry->params.end() ? nullptr : &it->second;
+}
+// Its text (an enum value), "" when absent, unset or not text.
+std::string paramText(const Code& c, const char* name) {
+  const ctl::Resolved* r = param(c, name);
+  return r && r->value.kind == PK::kText ? r->value.text : std::string();
+}
+// Its number (a length or integer), nullopt when absent, unset or not a number.
+std::optional<double> paramNumber(const Code& c, const char* name) {
+  const ctl::Resolved* r = param(c, name);
+  if (!r || r->value.kind != PK::kNumber) return std::nullopt;
+  return r->value.number;
+}
+// Its boolean, nullopt when absent, unset or not a boolean.
+std::optional<bool> paramBool(const Code& c, const char* name) {
+  const ctl::Resolved* r = param(c, name);
+  if (!r || r->value.kind != PK::kBool) return std::nullopt;
+  return r->value.boolean;
+}
+// How a message names the setting behind a parameter: the profile's label ("Setting 40"), "" when
+// the setting has none or the value is a literal.
+std::string settingLabel(const Code& c, const char* name) {
+  const ctl::Resolved* r = param(c, name);
+  return r ? r->label : std::string();
+}
+// " (<label>)" or "" (messages: "the start-up type (Setting 43)").
+std::string labelInParens(const std::string& label) { return label.empty() ? std::string() : " (" + label + ")"; }
+
+// A literal parameter of a code; nullptr when it is absent or refers to a machine setting. For
+// parameters the catalogue does not allow to come from a setting.
 const ctl::ParamValue* literal(const Code& c, const char* name) {
   auto it = c.entry->params.find(name);
   if (it == c.entry->params.end() || !it->second.setting.empty()) return nullptr;
@@ -298,6 +335,9 @@ struct Lexical {
   std::size_t mCodesPerBlock = 1;
   std::vector<std::pair<int, int>> groupExceptions;  // G codes x10: the second may follow the first in one block
   std::string feedLabel;                         // what decides how an F without a decimal point is read
+  // block_delete_switch: true on (a '/' line is skipped), false off; nullopt when "either" or unset
+  // (a '/' line is refused).
+  std::optional<bool> blockDeleteOn;
 };
 
 // The dialect, prepared for one run. Not copyable: powerUpMotion points into `g` (a move keeps
@@ -317,6 +357,8 @@ struct Prepared {
   bool powerUpIncremental = false;
   bool powerUpReturnInitial = true;
   std::string powerUpWorkOffset;
+  bool controlInInch = false;                    // power-up units (Haas Setting 9)
+  std::string unitsLabel;                        // that setting's label, "" none
   std::string notReady;                          // why no program can run with it; "" ready
 
   // The entry for a code value as read from a block; nullptr when not listed (or listed as a refusal
@@ -339,7 +381,7 @@ const ctl::Resolved* lexicalValue(const ctl::Dialect& d, const char* key) {
 // Builds the dispatch table and checks that the dialect says everything the interpreter needs
 // before any block runs (power-up modes, lexical rules). `rotaryAxes`: the machine's rotary
 // addresses.
-Prepared prepare(const ctl::Dialect& d, const std::string& rotaryAxes, bool controlInInch) {
+Prepared prepare(const ctl::Dialect& d, const std::string& rotaryAxes) {
   Prepared p;
   p.id = d.id;
   const bool rotaryMachine = !rotaryAxes.empty();
@@ -393,6 +435,8 @@ Prepared prepare(const ctl::Dialect& d, const std::string& rotaryAxes, bool cont
   p.lex.percentLine = true;
   require("block_delete", "leading_slash");
   p.lex.leadingSlash = true;
+  if (const ctl::Resolved* r = lexicalValue(d, "block_delete_switch"); r && r->value.kind == PK::kBool)
+    p.lex.blockDeleteOn = r->value.boolean;
   p.lex.letters = text("letters");
   const std::string rotaryLetters = text("rotary_letters");
   if (rotaryLetters == "machine_rotary_axes") p.lex.letters += rotaryAxes;
@@ -461,12 +505,15 @@ Prepared prepare(const ctl::Dialect& d, const std::string& rotaryAxes, bool cont
     p.powerUpWorkOffset = it->second.value.text;
   else
     powerUpMissing.push_back("work_offset");
-  // Units: a setting on the Haas profile, still InterpOptions::controlInInch (card C4). A literal
-  // value must agree with it.
-  if (auto it = d.powerUp.find("units"); it != d.powerUp.end() && it->second.setting.empty() &&
-                                          it->second.value.kind == PK::kText &&
-                                          it->second.value.text != (controlInInch ? "inch" : "mm"))
+  // Units (on the Haas a setting, Setting 9): mm or inch.
+  if (auto it = d.powerUp.find("units");
+      it != d.powerUp.end() && it->second.value.kind == PK::kText &&
+      (it->second.value.text == "mm" || it->second.value.text == "inch")) {
+    p.controlInInch = it->second.value.text == "inch";
+    p.unitsLabel = it->second.label;
+  } else {
     powerUpMissing.push_back("units");
+  }
 
   auto join = [](const std::vector<std::string>& v) {
     std::string s;
@@ -538,7 +585,11 @@ Result<Block> parseLine(std::string_view raw, int line, const InterpOptions& opt
   while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
   if (lex.percentLine && i < s.size() && s[i] == '%') return Block{};
   if (lex.leadingSlash && i < s.size() && s[i] == '/') {
-    if (opt.blockDelete) { *skipped = true; return Block{}; }
+    if (!lex.blockDeleteOn) {
+      *kind = K::kNeedsMachineSetting;
+      return lineError(line, "block delete line ('/'): the block delete switch position is not set (cannot verify)");
+    }
+    if (*lex.blockDeleteOn) { *skipped = true; return Block{}; }
     ++i;
   }
   Block b;
@@ -622,6 +673,7 @@ struct Flow {
   enum class Kind { kNone, kCallLocal, kCallExternal, kReturn } kind = Kind::kNone;
   int target = 0;   // N label (M97) or program number (M98)
   int repeat = 1;   // L
+  int maxNesting = 0;  // the call code's max_nesting: M97 + M98 levels below the main program
 };
 
 bool isInteger(double v) { return std::fabs(v - std::round(v)) < 1e-9 && std::fabs(v) < 1e9; }
@@ -633,7 +685,7 @@ class Machine {
       : opt_(o),
         d_(d),
         plane_(d.powerUpPlane),
-        scale_(o.controlInInch ? 25.4 : 1.0),
+        scale_(d.controlInInch ? 25.4 : 1.0),
         incremental_(d.powerUpIncremental),
         motion_(d.powerUpMotion),
         returnToInitial_(d.powerUpReturnInitial),
@@ -687,10 +739,32 @@ class Machine {
                                             "' is not modelled for this code; cannot verify)");
     }
   }
-  // A literal parameter the profile leaves "unset" that the behaviour needs.
+  // A parameter the behaviour needs is unset: the profile's literal "unset", or a machine setting
+  // whose value is "unset" (named by its label when it has one).
   Error unsetParameter(const Code& c, const char* name) const {
+    const ctl::Resolved* r = param(c, name);
+    if (r && !r->setting.empty())
+      return err(K::kNeedsMachineSetting, c.name + ": machine setting " + r->setting + labelInParens(r->label) +
+                                              " is unset (cannot verify)");
     return err(K::kCannotVerify, c.name + ": parameter '" + std::string(name) + "' is unset in controller profile '" +
                                      d_.id + "' (cannot verify)");
+  }
+  // Where a setting behind a parameter is set, for messages: "machine file <setting>" (the
+  // machine's controller settings), or the profile when the parameter is a literal "unset".
+  std::string settingSource(const Code& c, const char* name) const {
+    const ctl::Resolved* r = param(c, name);
+    if (r && !r->setting.empty()) return "machine file " + r->setting + labelInParens(r->label);
+    return "unset in controller profile '" + d_.id + "'";
+  }
+  // The G76/G77 shift for Q = `q` in the code's shift_direction (Setting 27 on the Haas); nullopt
+  // when unset.
+  static std::optional<Vec2> shiftOf(const Code& c, double q) {
+    const std::string d = paramText(c, "shift_direction");
+    if (d == "x_plus") return Vec2{q, 0};
+    if (d == "x_minus") return Vec2{-q, 0};
+    if (d == "y_plus") return Vec2{0, q};
+    if (d == "y_minus") return Vec2{0, -q};
+    return std::nullopt;
   }
   bool hasRotaryWord(const Block& b) const { return !rotaryWordsOf(b).empty(); }
   std::string rotaryWordsOf(const Block& b) const {
@@ -757,7 +831,13 @@ class Machine {
     // non-modal ones are flagged and run below. The variable names say the Haas code of each
     // behaviour, for reading only.
     const Code* motionG = nullptr;
-    bool home = false, dwell = false, g40 = false, g43 = false, g49 = false, g53 = false, g52 = false, g92 = false;
+    bool g40 = false, g43 = false, g49 = false;
+    const Code* home = nullptr;     // home.reference_return
+    const Code* dwell = nullptr;    // dwell
+    const Code* g53 = nullptr;      // machine_coords
+    const Code* g52 = nullptr;      // offset.local_shift
+    const Code* g92 = nullptr;      // offset.coordinate_set
+    const Code* compCode = nullptr; // comp.left / comp.right
     const Code* g10 = nullptr;      // offset.program_set
     const Code* g154 = nullptr;     // wcs.select_indexed
     const Code* g103 = nullptr;     // lookahead.limit
@@ -796,32 +876,32 @@ class Machine {
         case Op::kFineBore: case Op::kBackBore: case Op::kReam: case Op::kBoreStop: case Op::kBoreDwell:
           motionG = c;
           break;
-        case Op::kDwell: dwell = true; break;
+        case Op::kDwell: dwell = c; break;
         case Op::kProgramSet: g10 = c; break;
         case Op::kPocket: pocket = c; break;
         case Op::kPlaneXY: plane_ = Plane::kXY; break;
         case Op::kPlaneXZ: plane_ = Plane::kXZ; break;
         case Op::kPlaneYZ: plane_ = Plane::kYZ; break;
         case Op::kUnitsInch:
-          if (!opt_.controlInInch && !opt_.allowInchPrograms)
+          if (!d_.controlInInch && !opt_.allowInchPrograms)
             return err(K::kUnitsMismatch, "G20 (inch) on a control set up in mm: offsets and settings would be read in "
                                           "different units (cannot verify)");
           scale_ = 25.4;
           break;
         case Op::kUnitsMm:
-          if (opt_.controlInInch)
-            return err(K::kUnitsMismatch, "G21 (mm) on a control set up in inch (Setting 9): offsets and settings would be "
-                                          "read in different units (cannot verify)");
+          if (d_.controlInInch)
+            return err(K::kUnitsMismatch, "G21 (mm) on a control set up in inch" + labelInParens(d_.unitsLabel) +
+                                              ": offsets and settings would be read in different units (cannot verify)");
           scale_ = 1.0;
           break;
-        case Op::kHome: home = true; break;
+        case Op::kHome: home = c; break;
         case Op::kCompCancel: g40 = true; break;  // cutter comp off
-        case Op::kCompLeft: compRequest = 1; break;
-        case Op::kCompRight: compRequest = -1; break;
+        case Op::kCompLeft: compRequest = 1; compCode = c; break;
+        case Op::kCompRight: compRequest = -1; compCode = c; break;
         case Op::kLengthPositive: g43 = true; break;
         case Op::kLengthCancel: g49 = true; break;
-        case Op::kLocalShift: g52 = true; break;
-        case Op::kMachineCoords: g53 = true; break;
+        case Op::kLocalShift: g52 = c; break;
+        case Op::kMachineCoords: g53 = c; break;
         case Op::kWcsSelect:
           wcsRequest = literalText(*c, "register");
           if (wcsRequest.empty()) return unsetParameter(*c, "register");
@@ -833,7 +913,7 @@ class Machine {
         case Op::kBoltCircle: case Op::kBoltArc: case Op::kBoltLine: pattern = c; break;
         case Op::kAbsolute: incremental_ = false; break;
         case Op::kIncremental: incremental_ = true; break;
-        case Op::kCoordinateSet: g92 = true; break;
+        case Op::kCoordinateSet: g92 = c; break;
         case Op::kFeedPerMinute: break;
         case Op::kReturnInitial: returnToInitial_ = true; break;
         case Op::kReturnR: returnToInitial_ = false; break;
@@ -857,7 +937,7 @@ class Machine {
 
     // wcs.select_indexed (G154 P: work offsets 7-105, Haas software 12.02 and later).
     if (g154) {
-      if (!opt_.g154SelectsWorkOffset)
+      if (paramBool(*g154, "enabled") != true)
         return err(K::kNeedsMachineSetting, "G154: before Haas software 12.02 G154 is a five-axis tapping cycle, not a "
                                             "work offset; set g154SelectsWorkOffset once the software version is known "
                                             "(cannot verify)");
@@ -974,9 +1054,12 @@ class Machine {
           const bool cycleBlock = isCycle(motionG) || (isCycle(motion_) && (b.get('X') || b.get('Y') || b.get('Z')));
           if (dwell || g10 || g154 || g103 || g187 || pattern || pocket || cycleBlock)
             return err(K::kCannotVerify, "P word used by both a call and a dwell/cycle in the same block");
+          const std::optional<double> nesting = paramNumber(*c, "max_nesting");
+          if (!nesting) return unsetParameter(*c, "max_nesting");
           flow.kind = c->op == Op::kCallLocal ? Flow::Kind::kCallLocal : Flow::Kind::kCallExternal;
           flow.target = static_cast<int>(std::lround(*p));
           flow.repeat = static_cast<int>(std::lround(l));
+          flow.maxNesting = static_cast<int>(std::lround(*nesting));
           break;
         }
         case Op::kReturn:
@@ -1009,7 +1092,8 @@ class Machine {
     }
 
     // 5. Motion and the non-modal codes.
-    if (auto st = motionPart(b, motionG, home, dwell, g40, g53, g10, g52, g92, pocket, pattern, compRequest); !st.ok())
+    if (auto st = motionPart(b, motionG, home, dwell, g40, g53, g10, g52, g92, pocket, pattern, compRequest, compCode);
+        !st.ok())
       return st;
     // A G43/G49 block that moved nothing: its tool length state is reported as an event (a block
     // with motion carries it on its motions).
@@ -1026,8 +1110,9 @@ class Machine {
     return Status::Ok();
   }
 
-  Status motionPart(const Block& b, const Code* motionG, bool home, bool dwell, bool g40, bool g53, const Code* g10,
-                    bool g52, bool g92, const Code* pocket, const Code* pattern, int compRequest) {
+  Status motionPart(const Block& b, const Code* motionG, const Code* home, const Code* dwell, bool g40, const Code* g53,
+                    const Code* g10, const Code* g52, const Code* g92, const Code* pocket, const Code* pattern,
+                    int compRequest, const Code* compCode) {
     // Rotary words (V5 M1) are joint positions on plain G0/G1 blocks only.
     if (!blockRotWords_.empty()) {
       const std::string words = "rotary word " + std::string(1, blockRotWords_[0]);
@@ -1048,10 +1133,10 @@ class Machine {
       if (!isOp(mode, Op::kRapid) && !isOp(mode, Op::kLinear))
         return err(K::kCannotVerify, words + " with no G0/G1 motion mode active (cannot verify)");
     }
-    if (dwell) return doDwell(b);
+    if (dwell) return doDwell(b, *dwell);
     if (g10) return doG10(b, *g10);
-    if (g52) return doG52(b);
-    if (g92) return doG92(b);
+    if (g52) return doG52(b, *g52);
+    if (g92) return doG92(b, *g92);
 
     // Motion modal state. G00/G01 (and any other group-01 code) cancel a canned cycle [WB p.17].
     bool definingCycle = false;
@@ -1073,27 +1158,26 @@ class Machine {
     const bool xyWords = b.get('X') || b.get('Y');
     const bool straight = isOp(motion_, Op::kRapid) || isOp(motion_, Op::kLinear);
 
-    if (g53) return doG53(b);
+    if (g53) return doG53(b, *g53);
     if (lengthUnknownAfterG53_ && (home || pocket || pattern || b.get('Z') || (isCycle(motion_) && (hasAxis || definingCycle))))
       return err(K::kCannotVerify, "Z move after a G53 Z made with G43 active: whether the tool length offset applies "
                                    "again is not documented; program G43 H or G49 again first (cannot verify)");
     if (home) {
       if (comp_.active() || compRequest) return err(K::kCutterComp, "G28 with cutter compensation active");
-      return doHome(b);
+      return doHome(b, *home);
     }
     // G28 with G43 active and g28LengthOffset unset: whether the tool length offset still applies
     // is not known, so nothing that places Z may run until G43 or G49 sets it again.
     if (lengthUnknownAfterG28_ && (pocket || pattern || b.get('Z') || (isCycle(motion_) && (hasAxis || definingCycle))))
       return err(K::kNeedsMachineSetting, "Z move after G28 with G43 active: whether G28 cancels the tool length offset "
-                                          "is not set (machine file g28_cancels_length_offset); program G43 H or G49 "
-                                          "again first (cannot verify)");
+                                          "is not set (" + g28Source_ + "); program G43 H or G49 again first (cannot verify)");
     if (pocket) return doPocket(b, *pocket);
     if (pattern) return doPattern(b, *pattern, definingCycle);
 
     if (compRequest) {
       if (!hasAxis || !xyWords || !straight)
         return err(K::kCutterComp, "G41/G42 must be on a G0/G1 block with an XY move (start-up; not on an arc)");
-      if (auto st = armComp(compRequest); !st.ok()) return st;
+      if (auto st = armComp(compRequest, *compCode); !st.ok()) return st;
     }
     if (g40 && comp_.active()) {
       if (!xyWords || !straight)
@@ -1130,7 +1214,9 @@ class Machine {
     if (isOp(motion_, Op::kArc)) {
       const std::string direction = literalText(*motion_, "direction");
       if (direction != "cw" && direction != "ccw") return unsetParameter(*motion_, "direction");
-      return doArc(b, target, direction == "ccw");
+      const std::optional<double> tolerance = paramNumber(*motion_, "tolerance");
+      if (!tolerance) return unsetParameter(*motion_, "tolerance");
+      return doArc(b, target, direction == "ccw", *tolerance);
     }
     return err(K::kCannotVerify, "no motion mode");
   }
@@ -1170,8 +1256,11 @@ class Machine {
         break;
       case Op::kOptionalStop:
         e.kind = EventKind::kOptionalStop;
-        e.switchKnown = opt_.optionalStop != OptionalStopSwitch::kUnset;
-        e.stops = opt_.optionalStop != OptionalStopSwitch::kOff;
+      {
+        const std::string sw = paramText(c, "switch");  // "on", "off"; "" unset
+        e.switchKnown = sw == "on" || sw == "off";
+        e.stops = sw != "off";
+      }
         // With the switch on, M01 acts as M00 [WB p.19]. With the switch unknown, take the worst
         // case for the checks that follow: spindle stopped until the program restarts it.
         if (e.stops && stops) allStop();
@@ -1226,28 +1315,47 @@ class Machine {
   }
 
   // ------------------------------------------------------------------ cutter comp
-  Status armComp(int side) {
+  // "(Setting 40: radius or diameter)" with the d_measure label; "(radius or diameter)" without.
+  static std::string dMeasureWhat(const Code& c) {
+    const std::string label = settingLabel(c, "d_measure");
+    return "(" + (label.empty() ? std::string() : label + ": ") + "radius or diameter)";
+  }
+  // d_measure: true diameter, false radius, nullopt unset.
+  static std::optional<bool> dIsDiameter(const Code& c) {
+    const std::string m = paramText(c, "d_measure");
+    if (m == "diameter") return true;
+    if (m == "radius") return false;
+    return std::nullopt;
+  }
+
+  Status armComp(int side, const Code& code) {
     if (plane_ != Plane::kXY) return err(K::kCutterComp, "cutter compensation in G18/G19 (cannot verify)");
-    if (opt_.dOffsetMeasure == DOffsetMeasure::kUnset)
+    const std::optional<bool> diameter = dIsDiameter(code);
+    if (!diameter)
       return err(K::kNeedsMachineSetting,
-                 "cutter compensation needs the D-register measure (Setting 40: radius or diameter) in the machine profile");
-    if (opt_.compStartup == CompStartup::kUnset)
-      return err(K::kNeedsMachineSetting, "cutter compensation needs the start-up type (Setting 43) and Fanuc-style "
-                                          "compensation (Setting 58) in the machine profile");
+                 "cutter compensation needs the D-register measure " + dMeasureWhat(code) + " in the machine profile");
+    // The compensation geometry is Fanuc-style (cutter_comp.h): any other style is refused.
+    const std::string startup = paramText(code, "startup");
+    const std::optional<double> maxNonPlane = paramNumber(code, "max_non_plane_blocks");
+    if ((startup != "type_a" && startup != "type_b") || paramText(code, "style") != "fanuc")
+      return err(K::kNeedsMachineSetting, "cutter compensation needs the start-up type" +
+                                              labelInParens(settingLabel(code, "startup")) + " and Fanuc-style compensation" +
+                                              labelInParens(settingLabel(code, "style")) + " in the machine profile");
+    if (!maxNonPlane) return unsetParameter(code, "max_non_plane_blocks");
     if (dRegister_ < 0) return err(K::kCutterComp, "G41/G42 without a D register");
-    auto r = dRadius(dRegister_);
+    auto r = dRadius(dRegister_, *diameter);
     if (!r.ok()) return r.error();
     compSettings_.radius = r.value();
     compSettings_.side = side;
-    compSettings_.style = opt_.compStartup;
-    compSettings_.maxNonPlaneBlocks = opt_.compMaxNonPlaneBlocks;
+    compSettings_.style = startup == "type_a" ? CompStartup::kTypeA : CompStartup::kTypeB;
+    compSettings_.maxNonPlaneBlocks = static_cast<int>(std::lround(*maxNonPlane));
     compD_ = dRegister_;
     compStarting_ = true;
     return Status::Ok();
   }
 
-  // Tool radius from a D register (Setting 40 decides radius or diameter).
-  Result<double> dRadius(int d) const {
+  // Tool radius from a D register (`diameter`: the dialect's d_measure, Setting 40 on the Haas).
+  Result<double> dRadius(int d, bool diameter) const {
     if (dChanged_.count(d))
       return err(K::kCannotVerify, "D" + std::to_string(d) + " was changed by G10 in this program (cannot verify)");
     auto it = opt_.dOffsets.find(d);
@@ -1255,7 +1363,7 @@ class Machine {
       return err(K::kCutterComp, "no value for D" + std::to_string(d) + " in the offset table");
     if (!(it->second >= 0.0))
       return err(K::kCutterComp, "negative or invalid D" + std::to_string(d) + " value (cannot verify)");
-    return opt_.dOffsetMeasure == DOffsetMeasure::kDiameter ? it->second / 2 : it->second;
+    return diameter ? it->second / 2 : it->second;
   }
 
   // ------------------------------------------------------------------ motion output
@@ -1444,32 +1552,32 @@ class Machine {
   }
 
   // ------------------------------------------------------------------ G04
-  void recordDwell(double p, bool decimal, int cycleCode = 0) {
+  // `code`: the dwell or cycle code; its p_without_decimal says how a P without a decimal point is
+  // read ("milliseconds": P1500 = 1.5 s and P1.5 = 1.5 s; "seconds"; unset: seconds unknown).
+  void recordDwell(double p, bool decimal, const Code& code, int cycleCode = 0) {
     InterpEvent e;
     e.kind = EventKind::kDwell;
     e.cycleCode = cycleCode;
     e.dwellP = p;
     e.dwellPHasDecimal = decimal;
-    switch (opt_.dwellPUnits) {
-      case DwellPUnits::kUnset: break;
-      case DwellPUnits::kSeconds: e.dwellSeconds = p; break;
-      case DwellPUnits::kDecimalSecondsIntegerMilliseconds: e.dwellSeconds = decimal ? p : p / 1000.0; break;
-    }
+    const std::string units = paramText(code, "p_without_decimal");
+    if (units == "seconds") e.dwellSeconds = p;
+    else if (units == "milliseconds") e.dwellSeconds = decimal ? p : p / 1000.0;
     addEvent(std::move(e));
   }
 
-  Status doDwell(const Block& b) {
+  Status doDwell(const Block& b, const Code& code) {
     if (b.get('X') || b.get('Y') || b.get('Z'))
       return err(K::kCannotVerify, "G04 with axis words (the dwell time is P; cannot verify)");
     auto p = w(b, 'P');
     if (!p) return err(K::kControlAlarm, "G04 needs P (dwell time)");
     if (*p < 0) return err(K::kControlAlarm, "G04 P must not be negative");
-    recordDwell(*p, b.decimal.count('P') > 0);
+    recordDwell(*p, b.decimal.count('P') > 0, code);
     return Status::Ok();
   }
 
   // ------------------------------------------------------------------ G28 / G53
-  Status doHome(const Block& b) {
+  Status doHome(const Block& b, const Code& code) {
     if (isCycle(motion_)) return err(K::kCannotVerify, "G28 while a canned cycle is active (cannot verify)");
     blockG28_ = true;
     const bool all = !b.get('X') && !b.get('Y') && !b.get('Z');
@@ -1488,15 +1596,20 @@ class Machine {
       via = targetOf(b);
       if (!(via == pos_)) emit(MotionKind::kRapid, pos_, via);
     }
-    // Tool length state after G28 (InterpOptions::g28LengthOffset). The home motion itself keeps
-    // the state it started with; the change applies to the motions after it.
+    // Tool length state after G28 (the dialect's cancels_length_offset). The home motion itself
+    // keeps the state it started with; the change applies to the motions after it.
     const bool hadLength = lengthComp_;
-    if (hadLength && opt_.g28LengthOffset == G28LengthOffset::kUnset) lengthUnknownAfterG28_ = true;
-    const bool cancels = hadLength && opt_.g28LengthOffset == G28LengthOffset::kCancels;
+    const std::optional<bool> g28Cancels = paramBool(code, "cancels_length_offset");
+    if (hadLength && !g28Cancels) {
+      lengthUnknownAfterG28_ = true;
+      g28Source_ = settingSource(code, "cancels_length_offset");
+    }
+    const bool cancels = hadLength && g28Cancels.value_or(false);
     Vec3 to = via;
     if (all || b.get('X')) to.x = homeProgram(0, false);
     if (all || b.get('Y')) to.y = homeProgram(1, false);
-    if (all || b.get('Z')) to.z = homeProgram(2, hadLength && !cancels);
+    // Unset with G43 active: the program Z of machine home is not known.
+    if (all || b.get('Z')) to.z = hadLength && !g28Cancels ? kNaN : homeProgram(2, hadLength && !cancels);
     emit(MotionKind::kHome, via, to);
     pos_ = to;
     if (cancels) {
@@ -1515,11 +1628,11 @@ class Machine {
 
   // Program coordinate (mm) of machine zero on axis a (0 X, 1 Y, 2 Z) in the active work offset,
   // or NaN when the options do not give what is needed (see InterpOptions::homeWorkOffsets).
-  // withLength: G43 stays active after the G28, so H is part of the mapping on Z.
+  // withLength: G43 stays active after the G28 (the dialect says G28 keeps it), so H is part of the
+  // mapping on Z.
   double homeProgram(int a, bool withLength) const {
     auto pick = [a](const Vec3& v) { return a == 0 ? v.x : a == 1 ? v.y : v.z; };
     if (a == 2 && withLength) {
-      if (opt_.g28LengthOffset != G28LengthOffset::kKeeps) return kNaN;  // kUnset: not known
       if (hRegister_ < 0 || hChanged_.count(hRegister_)) return kNaN;
     }
     if (!opt_.homeG52AtStart) return kNaN;
@@ -1542,7 +1655,7 @@ class Machine {
     return 0.0 - (wo + pick(*opt_.homeG52AtStart) + pick(g52_ + g92_)) - h;
   }
 
-  Status doG53(const Block& b) {
+  Status doG53(const Block& b, const Code& code) {
     if (!opt_.allowMachineCoordinateMoves)
       return err(K::kNotEnabled, "G53 machine-coordinate move: the machine simulator does not place machine-coordinate "
                                  "moves yet (cannot verify)");
@@ -1558,10 +1671,10 @@ class Machine {
     // The workbook says to cancel the tool length offset with G49 in the G53 block [WB p.48]; with
     // G43 still active the control's behaviour is not documented.
     if (lengthComp_ && b.get('Z')) {
-      if (!opt_.g53IgnoresLengthOffset)
+      if (paramBool(code, "ignores_length_offset") != true)
         return err(K::kNeedsMachineSetting, "G53 Z with tool length compensation active: whether G53 ignores the tool "
-                                            "length offset is not set (machine file g53_ignores_length_offset; or "
-                                            "program G53 G49 Z..) (cannot verify)");
+                                            "length offset is not set (" + settingSource(code, "ignores_length_offset") +
+                                            "; or program G53 G49 Z..) (cannot verify)");
       // ASSUMPTION (machinist question 9): the G53 move goes to the commanded machine Z with no
       // tool length offset; what H does on the next program Z move is not known (see options).
       lengthUnknownAfterG53_ = true;
@@ -1660,16 +1773,21 @@ class Machine {
     return Status::Ok();
   }
 
-  Status coordinateStyleIsHaas(const char* code) const {
-    if (opt_.coordinateSystem != CoordinateSystemStyle::kHaas)
-      return err(K::kNeedsMachineSetting, std::string(code) + " depends on Setting 33 (coordinate system); only HAAS is "
-                                                              "modelled and the machine profile does not say HAAS (cannot verify)");
+  // offset.local_shift / coordinate_set style: only persistent_through_reset (the Haas setting
+  // value HAAS, Setting 33) is modelled.
+  Status coordinateStyleIsHaas(const char* code, const Code& c) const {
+    if (paramText(c, "style") != "persistent_through_reset") {
+      const std::string label = settingLabel(c, "style");
+      return err(K::kNeedsMachineSetting, std::string(code) + " depends on " +
+                                              (label.empty() ? std::string("the coordinate system setting") : label + " (coordinate system)") +
+                                              "; only HAAS is modelled and the machine profile does not say HAAS (cannot verify)");
+    }
     return Status::Ok();
   }
 
-  Status doG52(const Block& b) {
+  Status doG52(const Block& b, const Code& code) {
     if (auto st = offsetsAllowed("G52"); !st.ok()) return st;
-    if (auto st = coordinateStyleIsHaas("G52"); !st.ok()) return st;
+    if (auto st = coordinateStyleIsHaas("G52", code); !st.ok()) return st;
     if (incremental_) return err(K::kCannotVerify, "G52 in G91 (cannot verify)");
     if (isCycle(motion_)) return err(K::kCannotVerify, "G52 while a canned cycle is active (cannot verify)");
     if (!b.get('X') && !b.get('Y') && !b.get('Z')) return err(K::kControlAlarm, "G52 without X, Y or Z");
@@ -1689,9 +1807,9 @@ class Machine {
     return Status::Ok();
   }
 
-  Status doG92(const Block& b) {
+  Status doG92(const Block& b, const Code& code) {
     if (auto st = offsetsAllowed("G92"); !st.ok()) return st;
-    if (auto st = coordinateStyleIsHaas("G92"); !st.ok()) return st;
+    if (auto st = coordinateStyleIsHaas("G92", code); !st.ok()) return st;
     if (incremental_) return err(K::kCannotVerify, "G92 in G91 (cannot verify)");
     if (isCycle(motion_)) return err(K::kCannotVerify, "G92 while a canned cycle is active (cannot verify)");
     if (!b.get('X') && !b.get('Y') && !b.get('Z')) return err(K::kControlAlarm, "G92 without X, Y or Z");
@@ -1735,7 +1853,8 @@ class Machine {
   }
 
   // ------------------------------------------------------------------ arcs
-  Status doArc(const Block& b, Vec3 target, bool ccw) {
+  // `tolerance`: start / end radius mismatch allowed, mm (motion.arc tolerance).
+  Status doArc(const Block& b, Vec3 target, bool ccw, double tolerance) {
     // Map to the arc plane: (u, v) in-plane, w = helical axis.
     auto split = [&](Vec3 p, double& u, double& v, double& wv) {
       switch (plane_) {
@@ -1766,7 +1885,7 @@ class Machine {
       const double rr = len(*wr);
       const double dx = eu - su, dy = ev - sv, d = std::hypot(dx, dy);
       if (d < 1e-12) return err(K::kArcGeometry, "R-format arc with identical start and end");
-      if (d > 2 * std::fabs(rr) + opt_.arcRadiusTolerance) return err(K::kArcGeometry, "R-format arc radius too small");
+      if (d > 2 * std::fabs(rr) + tolerance) return err(K::kArcGeometry, "R-format arc radius too small");
       const double h = std::sqrt(std::max(0.0, rr * rr - d * d / 4));
       // Center on the left of start->end for (ccw, R>0 short arc); flip for cw or R<0.
       double side = ccw ? 1.0 : -1.0;
@@ -1779,7 +1898,7 @@ class Machine {
       cv = sv + len(wvv.value_or(0.0));
     }
     const double r0 = std::hypot(su - cu, sv - cv), r1 = std::hypot(eu - cu, ev - cv);
-    if (std::fabs(r0 - r1) > opt_.arcRadiusTolerance)
+    if (std::fabs(r0 - r1) > tolerance)
       return err(K::kArcGeometry, "arc radius mismatch: start " + fmt(r0) + " end " + fmt(r1));
     Vec3 center;
     switch (plane_) {
@@ -1862,9 +1981,11 @@ class Machine {
       }
       if (!shiftIJ_) {
         if (!(cycleQ_ > 0.0)) return err(K::kControlAlarm, g.name + " needs a shift: Q > 0 or I/J");
-        if (opt_.boringShift == BoringShift::kUnset)
-          return err(K::kNeedsMachineSetting, g.name + " Q shifts in the Setting 27 direction, which the "
-                                              "machine profile does not give (cannot verify)");
+        if (shiftOf(g, 1.0) == std::nullopt) {
+          const std::string label = settingLabel(g, "shift_direction");
+          return err(K::kNeedsMachineSetting, g.name + " Q shifts in the " + (label.empty() ? "shift" : label) +
+                                                  " direction, which the machine profile does not give (cannot verify)");
+        }
       } else if (shiftI_ == 0.0 && shiftJ_ == 0.0) {
         return err(K::kControlAlarm, g.name + " shift I/J is zero");
       }
@@ -1938,7 +2059,7 @@ class Machine {
     Vec3 p = pos_;
     auto rapid = [&](Vec3 to) { if (!(to == p)) emit(MotionKind::kRapid, p, to, 0.0, true); p = to; };
     auto feed = [&](Vec3 to) { emit(MotionKind::kLinear, p, to, feed_, true); p = to; };
-    auto dwellAtBottom = [&]() { if (known(cycleP_)) recordDwell(cycleP_, cyclePDecimal_, g); };
+    auto dwellAtBottom = [&]() { if (known(cycleP_)) recordDwell(cycleP_, cyclePDecimal_, *motion_, g); };
     const bool spindleWas = spindleOn_;
     const int dirWas = spindleDir_;
     const bool orientedWas = oriented_;
@@ -1948,15 +2069,8 @@ class Machine {
     auto spindleRestore = [&]() { spindleOn_ = spindleWas; spindleDir_ = dirWas; oriented_ = orientedWas; };
     // Shift away from the wall (G76/G77): Setting 27 direction by Q, or I/J [WB p.93-94].
     Vec2 shift{shiftI_, shiftJ_};
-    if (!shiftIJ_) {
-      switch (opt_.boringShift) {
-        case BoringShift::kXPlus: shift = {cycleQ_, 0}; break;
-        case BoringShift::kXMinus: shift = {-cycleQ_, 0}; break;
-        case BoringShift::kYPlus: shift = {0, cycleQ_}; break;
-        case BoringShift::kYMinus: shift = {0, -cycleQ_}; break;
-        case BoringShift::kUnset: break;  // refused in loadCycleWords
-      }
-    }
+    if (!shiftIJ_)
+      if (auto q = shiftOf(*motion_, cycleQ_)) shift = *q;  // unset: refused in loadCycleWords
     auto shifted = [&](double z) { return Vec3{hole.x + shift.x, hole.y + shift.y, z}; };
 
     rapid(at(clear));  // move over the hole at the current (or R, if lower) level
@@ -2022,18 +2136,24 @@ class Machine {
         break;
       case Op::kPeckFullRetract: case Op::kPeckChipBreak: {
         const bool full = op == Op::kPeckFullRetract;
+        // G83: reapproach_clearance (Setting 22) and retract_above_r (Setting 52); G73: retract.
+        const std::optional<double> reapproach = paramNumber(*motion_, "reapproach_clearance");
+        const std::optional<double> retractAboveR = paramNumber(*motion_, "retract_above_r");
+        const std::optional<double> chipBreak = paramNumber(*motion_, "retract");
+        if (full && !reapproach) return unsetParameter(*motion_, "reapproach_clearance");
+        if (full && !retractAboveR) return unsetParameter(*motion_, "retract_above_r");
+        if (!full && !chipBreak) return unsetParameter(*motion_, "retract");
         rapid(at(cycleR_));
         double depth = cycleR_;
         int n = 0;
         while (depth > cycleZ_ + kEps) {
           const double step = peckIJK_ ? std::max(peckI_ - n * peckJ_, peckK_) : cycleQ_;
           const double next = std::max(depth - step, cycleZ_);
-          if (full && n > 0) rapid(at(depth + opt_.peckClearance));  // Setting 22 above the last peck
+          if (full && n > 0) rapid(at(depth + *reapproach));  // Setting 22 above the last peck
           feed(at(next));
           depth = next;
           ++n;
-          if (depth > cycleZ_ + kEps)
-            rapid(at(full ? cycleR_ + opt_.peckRetractAboveR : depth + opt_.chipBreakRetract));
+          if (depth > cycleZ_ + kEps) rapid(at(full ? cycleR_ + *retractAboveR : depth + *chipBreak));
           if (n > 100000) return err(K::kRunawayProgram, "peck cycle with more than 100000 pecks");
         }
         dwellAtBottom();
@@ -2086,12 +2206,13 @@ class Machine {
         holes.push_back({c.x + r * std::cos(a), c.y + r * std::sin(a)});
       }
     } else {
-      if (opt_.boltLineFirstHole == BoltLineFirstHole::kUnset)
+      const std::string firstHole = paramText(code, "first_hole");
+      if (firstHole != "at_start_point" && firstHole != "one_spacing_from_start")
         return err(K::kNeedsMachineSetting, "G72: whether the first hole is at the start point is not documented; set "
                                             "boltLineFirstHole once the machinist confirms it (cannot verify)");
       if (*i == 0.0) return err(K::kControlAlarm, name + " I (spacing) is zero");
       const double s = len(*i);
-      const int first = opt_.boltLineFirstHole == BoltLineFirstHole::kAtStartPoint ? 0 : 1;
+      const int first = firstHole == "at_start_point" ? 0 : 1;
       for (int n = 0; n < count; ++n) {
         const double d = (n + first) * s;
         holes.push_back({c.x + d * std::cos(start), c.y + d * std::sin(start)});
@@ -2110,7 +2231,7 @@ class Machine {
     const std::string direction = literalText(code, "direction");
     if (direction != "cw" && direction != "ccw") return unsetParameter(code, "direction");
     const bool ccw = direction == "ccw";
-    if (opt_.circularPocketPath == CircularPocketPath::kUnset)
+    if (paramText(code, "path") != "semicircle_lead_in")
       return err(K::kNeedsMachineSetting, name + " circular pocket: the exact tool path (lead-in) is not documented; "
                                                  "set circularPocketPath once the machinist confirms it (cannot verify)");
     if (plane_ != Plane::kXY) return err(K::kCannotVerify, name + " outside G17 (cannot verify)");
@@ -2129,10 +2250,11 @@ class Machine {
     const int dv = static_cast<int>(std::lround(*d));
     double toolR = 0.0;  // D0: no compensation [WB p.49]
     if (dv != 0) {
-      if (opt_.dOffsetMeasure == DOffsetMeasure::kUnset)
-        return err(K::kNeedsMachineSetting, name + " needs the D-register measure (Setting 40: radius or diameter) in "
-                                                   "the machine profile");
-      auto r = dRadius(dv);
+      const std::optional<bool> diameter = dIsDiameter(code);
+      if (!diameter)
+        return err(K::kNeedsMachineSetting, name + " needs the D-register measure " + dMeasureWhat(code) +
+                                                " in the machine profile");
+      auto r = dRadius(dv, *diameter);
       if (!r.ok()) return r.error();
       toolR = r.value();
     }
@@ -2201,7 +2323,8 @@ class Machine {
   int tool_ = 0, selectedTool_ = 0;
   bool lengthComp_ = false;
   int hRegister_ = -1;
-  bool lengthUnknownAfterG28_ = false;  // G28 with G43 active and g28LengthOffset unset
+  bool lengthUnknownAfterG28_ = false;  // G28 with G43 active and its cancels_length_offset unset
+  std::string g28Source_;               // where that is set, for the message (settingSource)
   bool lengthUnknownAfterG53_ = false;  // G53 Z with G43 active (g53IgnoresLengthOffset)
   bool returnToInitial_;
   std::string wcs_;
@@ -2290,19 +2413,15 @@ Result<InterpResult> run(std::string_view program, const InterpOptions& options,
       return Error{ErrorCode::kInvalidArgument,
                    "InterpOptions::rotaryStart: '" + addr + "' is not a rotary axis of the machine or its value is not finite"};
     }
-  // The dialect (RFC 0011): the caller's, or the Haas classic profile hsim.machine/3 files mean.
-  std::shared_ptr<const controller::Dialect> source = options.dialect;
-  if (!source) {
-    auto fallback = detail::defaultDialect();
-    if (!fallback.ok()) {
-      kind = K::kCannotVerify;
-      return fallback.error();
-    }
-    source = fallback.value();
+  // The dialect (RFC 0011): the caller's. None: the control's codes and settings are not known.
+  if (!options.dialect) {
+    kind = K::kNeedsMachineSetting;
+    return detail::locatedError(options.mainProgramName, firstBlockLine(program),
+                                "no controller profile: the control's codes and settings are not known (cannot verify)");
   }
   std::string rotaryAddresses;
   for (const auto& [addr, axis] : options.rotaryAxes) rotaryAddresses += addr;
-  const Prepared dialect = prepare(*source, rotaryAddresses, options.controlInInch);
+  const Prepared dialect = prepare(*options.dialect, rotaryAddresses);
   if (!dialect.notReady.empty()) {
     kind = K::kCannotVerify;
     return detail::locatedError(options.mainProgramName, firstBlockLine(program), dialect.notReady);
@@ -2363,9 +2482,9 @@ Result<InterpResult> run(std::string_view program, const InterpOptions& options,
       case Flow::Kind::kNone: break;
       case Flow::Kind::kCallLocal:
       case Flow::Kind::kCallExternal: {
-        if (static_cast<int>(stack.size()) >= options.maxSubprogramNesting)
+        if (static_cast<int>(stack.size()) >= flow.maxNesting)
           return fail(K::kSubprogramFlow, detail::locatedError(cur->name, line, "subprogram nesting deeper than " +
-                                                                                    std::to_string(options.maxSubprogramNesting) + " levels"));
+                                                                                    std::to_string(flow.maxNesting) + " levels"));
         const ParsedProgram* callee = cur;
         std::size_t startIndex = 0;
         if (flow.kind == Flow::Kind::kCallLocal) {
@@ -2434,6 +2553,13 @@ Result<InterpResult> run(std::string_view program, const InterpOptions& options,
 }
 
 }  // namespace
+
+std::optional<bool> blockDeleteSwitch(const InterpOptions& options) {
+  if (!options.dialect) return std::nullopt;
+  auto it = options.dialect->lexical.find("block_delete_switch");
+  if (it == options.dialect->lexical.end() || it->second.value.kind != PK::kBool) return std::nullopt;
+  return it->second.value.boolean;
+}
 
 Result<InterpResult> interpret(std::string_view program, const InterpOptions& options, InterpFailure* failure) {
   RefusalKind kind = RefusalKind::kNone;

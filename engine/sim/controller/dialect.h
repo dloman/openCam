@@ -8,8 +8,9 @@
 // parameter resolved to a value or "unset"; the lexical rules, power-up modes, registers, settings
 // and alarms resolved the same way.
 //
-// Not wired into the interpreter, the setup readers or the machine model yet (RFC 0011 steps 3-5,
-// cards C3-C5).
+// The interpreter dispatches on a Dialect (InterpOptions::dialect, card C3) and reads every setting
+// value from it (card C4). engine/sim/setup compiles one for each hsim.machine/3 file from the Haas
+// classic profile; the machine model does not read it yet (card C6).
 //
 // Contract:
 // - compile() checks the setting values against the declarations: every declared setting must have
