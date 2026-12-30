@@ -185,8 +185,8 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage);
 // --- Simulation inputs ------------------------------------------------------------------------
 
 struct SimulationInputs {
-  InterpOptions options;                     // profile values, D table (geometry + wear),
-                                             // subprograms
+  InterpOptions options;                     // dialect with the profile values, D table
+                                             // (geometry + wear), subprograms
   std::map<int, ToolAssembly> assemblies;    // T number -> cutter, shank, holder
 };
 
@@ -196,14 +196,9 @@ struct SimulationInputs {
 // block_delete is "either" (blockDeleteEither: choose the position of each run with
 // withBlockDelete first, see blockDeleteRuns).
 //
-// Profile -> InterpOptions: power_up_units -> controlInInch, g83/g73 values, arc tolerance,
-// block delete, nesting, D measure, comp start-up (Fanuc style only), non-plane blocks,
-// dwell_p_without_decimal -> dwellPUnits (milliseconds -> kDecimalSecondsIntegerMilliseconds,
-// seconds -> kSeconds), g76_g77_shift -> boringShift (Setting 27), coordinate_system ->
-// coordinateSystem (Setting 33), g154_selects_work_offset -> g154SelectsWorkOffset (true only
-// when the file says true), optional_stop -> optionalStop, circular_pocket_path ->
-// circularPocketPath, g28_cancels_length_offset -> g28LengthOffset (true kCancels, false kKeeps),
-// g72_first_hole -> boltLineFirstHole.
+// Profile -> InterpOptions::dialect: the Haas classic controller profile compiled with the file's
+// controller_profile values (v3Dialect, v3_dialect.h); an error there (a value the profile does not
+// accept) is returned. The interpreter reads every setting from it.
 // Job -> InterpOptions: work offsets, G52 at start and H totals -> homeWorkOffsets /
 // homeG52AtStart / homeLengthOffsets (program position of machine home after G28). allowOffsetChanges and
 // allowMachineCoordinateMoves are true: the machine model (V4) places G53 moves and applies

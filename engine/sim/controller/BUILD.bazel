@@ -4,8 +4,8 @@ package(default_visibility = ["//visibility:public"])
 
 # Card C2 (RFC 0011 step 2): controller profiles, format hsim.controller/1
 # (docs/formats/hsim-controller.md). The behaviour catalogue, the profile reader and writer, and
-# compile(profile, settings) -> Dialect. Not wired into the interpreter or the setup readers yet
-# (cards C3-C5).
+# compile(profile, settings) -> Dialect. The interpreter dispatches on the Dialect (cards C3-C4);
+# engine/sim/setup compiles it for hsim.machine/3 files.
 cc_library(
     name = "controller",
     srcs = [
@@ -55,6 +55,7 @@ cc_test(
     deps = [
         ":controller",
         "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/interp:test_dialect",
         "//engine/testing",
     ],
 )

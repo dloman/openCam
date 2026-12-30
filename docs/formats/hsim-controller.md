@@ -4,10 +4,11 @@
 
 Status: version 1, card C2 of [RFC 0011](../decisions/0011-controller-profiles.md) (accepted
 2026-12-23). Reader, writer and compile step: `engine/sim/controller/` (`controller_profile.h`,
-`dialect.h`, the catalogue in `behaviour_catalogue.h`). Profiles: `controllers/`. **Not wired into
-the simulator yet**: the interpreter still uses its built-in Haas dialect until RFC 0011 steps 3-5
-(cards C3-C5). The Haas profile below describes exactly that built-in dialect, and a test keeps the
-two equal.
+`dialect.h`, the catalogue in `behaviour_catalogue.h`). Profiles: `controllers/`. The interpreter
+dispatches on the compiled dialect and reads every setting value from it (cards C3-C4); an
+`hsim.machine/3` file means the Haas classic profile, compiled with the file's
+`controller_profile` values (`engine/sim/setup/v3_dialect.h`). The Haas profile below describes
+exactly the dialect the interpreter accepted before RFC 0011, and a test keeps the two equal.
 
 A controller profile is the G-code dialect of one control generation and software, as data. It
 maps every code the control accepts to a **behaviour** from a fixed catalogue that the engine
@@ -199,7 +200,7 @@ most one per block. Words: block words the behaviour reads besides X, Y, Z and F
 | `cycle.return_initial`, `cycle.return_r` | cycle_return | | | |
 | `pattern.bolt_circle`, `pattern.bolt_arc` | | yes | IJKL | |
 | `pattern.bolt_line` | | yes | IJKL | `first_hole` at_start_point/one_spacing_from_start **S** |
-| `pocket.circular` | | yes | IKQDL | `direction` cw/ccw (no unset), `path` semicircle_lead_in **S** |
+| `pocket.circular` | | yes | IKQDL | `direction` cw/ccw (no unset), `path` semicircle_lead_in **S**, `d_measure` radius/diameter **S** (optional; absent = unset, then D other than D0 is refused) |
 | `program.stop` | | | | `stops_spindle_and_coolant` bool (no unset) |
 | `program.optional_stop` | | | | `switch` off/on **S**, `stops_spindle_and_coolant` |
 | `program.end` | | | | |

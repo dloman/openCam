@@ -17,6 +17,7 @@ cc_test(
     deps = [
         ":posted_program_check",
         "//engine/fixtures",
+        "//engine/sim/interp:test_dialect",
         "//engine/stock/heightmap:heightmap_stock",
         "//engine/testing",
     ],

@@ -5,17 +5,21 @@
 // (canned cycles expanded, subprograms inlined, cutter compensation applied) so simulation checks
 // the code as the control reads it, not CLData.
 //
-// The dialect is data (RFC 0011, card C3): InterpOptions::dialect, a compiled controller profile
-// (engine/sim/controller/dialect.h), says which G and M codes exist and which catalogue behaviour
-// each one has, the modal groups, the letters a block may hold, the comment, block-delete and
-// decimal-point rules, the serial output keyword and the power-up modes. The interpreter dispatches
-// on the behaviour, never on the code number: a code the profile does not list is refused, a code
-// listed as "refuse" is refused with the profile's reason, a code listed as "unset" is cannot verify,
-// and a profile whose power-up modes or lexical rules are unset refuses every program at its first
-// block. Without a dialect the interpreter uses the Haas classic profile
-// (controllers/haas_classic.controller.json, embedded at build time), the meaning hsim.machine/3
-// files have; that fallback is transitional until the setup readers pass the dialect (RFC 0011
-// steps 4-5). The code lists below are that profile's.
+// The dialect is data (RFC 0011, cards C3-C4): InterpOptions::dialect, a controller profile compiled
+// with one machine's setting values (engine/sim/controller/dialect.h), says which G and M codes
+// exist and which catalogue behaviour each one has, the modal groups, the letters a block may hold,
+// the comment, block-delete and decimal-point rules, the serial output keyword, the power-up modes
+// and every control setting (peck clearances, arc tolerance, D-register measure, nesting limit,
+// block delete switch...). The interpreter dispatches on the behaviour, never on the code number,
+// and reads each setting from the parameter of the code that needs it: a code the profile does not
+// list is refused, a code listed as "refuse" is refused with the profile's reason, a code listed as
+// "unset" is cannot verify, a parameter whose setting is "unset" refuses what needs it, and a
+// profile whose power-up modes or lexical rules are unset refuses every program at its first block.
+// There is no built-in dialect and no setting default: without InterpOptions::dialect every
+// program is refused at its first block. Setting names in messages are the profile's labels
+// ("Setting 40"). hsim.machine/3 files mean the Haas classic profile
+// (controllers/haas_classic.controller.json; engine/sim/setup compiles it); the code lists below
+// are that profile's.
 //
 // Fail closed (decision 0009 rule 1): anything not modelled exactly is an error carrying the
 // program and source line ("line 12: ..." for the main program, "O1000 line 3: ..." for a
@@ -23,17 +27,18 @@
 //
 // Coordinates are reported in the active work coordinate system (program frame), mm.
 // Components the program has not established yet (before the first move on an axis, or after a
-// G28 return when InterpOptions does not give what places machine home: homeWorkOffsets,
-// homeG52AtStart, g28LengthOffset) are NaN.
+// G28 return when InterpOptions and the dialect do not give what places machine home:
+// homeWorkOffsets, homeG52AtStart, G28's cancels_length_offset) are NaN.
 //
 // Supported G codes: G0 G1 G2 G3 G4 G10 G12 G13 G17 G18 G19 G20 G21 G28 G40 G41 G42 G43 G49 G52
 // G53 G54-G59 G70 G71 G72 G73 G74 G76 G77 G80 G81 G82 G83 G84 G85 G86 G89 G90 G91 G92 G94 G98
 // G99 G103 G110-G129 G154 G187. M codes: M0 M1 M2 M3 M4 M5 M6 M8 M9 M19 M30 M88 M89 M97 M98 M99.
 // Words: N O T S F H D L X Y Z I J K R Q P, and A B C only for the rotary axes named in
-// InterpOptions::rotaryAxes (joint positions on G0/G1; see RotaryAxisOptions). Several of these are behind InterpOptions values that
-// default to "unset" or false (refused until the machine profile / caller sets them): G10, G52 and
-// G92 (allowOffsetChanges, plus coordinateSystem for G52/G92), G53 (allowMachineCoordinateMoves),
-// G12/G13 (circularPocketPath), G72 (boltLineFirstHole), G76/G77 (boringShift).
+// InterpOptions::rotaryAxes (joint positions on G0/G1; see RotaryAxisOptions). Several of these are
+// behind caller switches or settings that are false or "unset" until given (refused until then):
+// G10, G52 and G92 (allowOffsetChanges, plus the coordinate system setting for G52/G92), G53
+// (allowMachineCoordinateMoves), G12/G13 (the pocket path setting), G72 (the first-hole setting),
+// G76/G77 (the shift direction setting).
 // Arcs: IJK (incremental from the start point) or R. Anything else is an error with a line number.
 // Every word in a block must be read by some code in that block: an I, J, K, R, Q, P, L or H word
 // that nothing uses is an error ("has no meaning in this block"), never silently dropped.
@@ -50,7 +55,7 @@
 // Subprograms: M97 P<n> [L<k>] calls the block labelled N<n> in the program that is running;
 // M98 P<n> [L<k>] calls program O<n> from InterpOptions::subprograms; M99 returns (and repeats the
 // call while L is not used up). M97 and M98 calls share one nesting limit
-// (InterpOptions::maxSubprogramNesting). M99 in the main program (on the control: jump back to the
+// (the dialect's max_nesting). M99 in the main program (on the control: jump back to the
 // start, an endless loop) and M99 P are errors. A subprogram that ends without M99 is an error.
 //
 // Cutter compensation G41/G42 (G17 only) with D registers from InterpOptions::dOffsets, computed
@@ -62,11 +67,11 @@
 // Errors: the Error message keeps the "line N: ..." form; interpret() with an InterpFailure* also
 // reports a stable RefusalKind so callers need not match message text.
 //
-// Controller-specific behavior is explicit in InterpOptions (peck clearance, chip-break retract,
-// D-register measure, comp start-up type, nesting limit). Values that decide where the tool goes
-// and have no safe default are "unset" and make the program an error until the machine profile
-// sets them. Fixed, not an option: Setting 28 ON (a canned-cycle block without X/Y drills at the
-// current position), the value on the shop's control (docs/hsim/shop-haas-settings.md).
+// Controller-specific behaviour is in the dialect (peck clearance, chip-break retract, D-register
+// measure, comp start-up type, nesting limit). Values that decide where the tool goes and have no
+// safe default are "unset" and make the program an error until the machine's settings give them.
+// A canned-cycle block without X/Y drills at the current position only where the profile says so
+// (block_without_xy "drills", Haas Setting 28 ON, the shop's value: docs/hsim/shop-haas-settings.md).
 #pragma once
 
 #include <cstddef>
@@ -88,53 +93,23 @@ namespace controller {
 struct Dialect;  // engine/sim/controller/dialect.h
 }
 
-// How D-register values are measured (Haas Setting 40). kUnset: G41/G42 is an error.
+// Setting values of hsim.machine/3 files (engine/sim/setup/hsim_setup.h ControllerProfile). The
+// interpreter does not read these: it reads the dialect's settings (engine/sim/setup/v3_dialect.h
+// maps a /3 file onto them). They stay here until the /3 types move with card C5.
+// D-register measure (Haas Setting 40).
 enum class DOffsetMeasure { kUnset, kRadius, kDiameter };
-
-// How the tool enters and leaves cutter compensation (see cutter_comp.h), Haas Setting 43. The
-// geometry is Fanuc-style compensation (Haas Setting 58 = FANUC); a caller whose control uses another
-// style passes kUnset. kUnset: G41/G42 is an error. Type A: perpendicular to the first / last contour element. Type B: the start-up / cancel
-// line is offset too and joined to the contour at the corner.
+// Comp start-up / cancel type (Haas Setting 43; also the cutter_comp.h geometry). Type A:
+// perpendicular to the first / last contour element. Type B: the start-up / cancel line is offset
+// too and joined to the contour at the corner.
 enum class CompStartup { kUnset, kTypeA, kTypeB };
-
-// Haas Setting 27: direction G76/G77 shift the boring bar away from the wall. kUnset: G76/G77 are
-// errors.
+// Haas Setting 27: direction G76/G77 shift the boring bar away from the wall.
 enum class BoringShift { kUnset, kXPlus, kXMinus, kYPlus, kYMinus };
-
-// Haas Setting 33: coordinate system style, which decides what G52 and G92 do. Only kHaas is
-// modelled (the shop's setting); kUnset, kFanuc and kYasnac make G52/G92 errors.
+// Haas Setting 33: coordinate system style, which decides what G52 and G92 do (only HAAS is
+// modelled).
 enum class CoordinateSystemStyle { kUnset, kHaas, kFanuc, kYasnac };
-
-// How G04 P (and a canned-cycle dwell P) is read. kUnset: the dwell is recorded with its raw P and
-// unknown seconds (it does not move the tool, so the path is unaffected).
-//   kSeconds: P is seconds with or without a decimal point.
-//   kDecimalSecondsIntegerMilliseconds: P1.5 = 1.5 s, P1500 (no decimal point) = 1.5 s.
-enum class DwellPUnits { kUnset, kSeconds, kDecimalSecondsIntegerMilliseconds };
-
-// Position of the Optional Stop switch for M01. Never changes the path; recorded on the event.
-enum class OptionalStopSwitch { kUnset, kOn, kOff };
-
-// G12/G13 circular pocket tool path. The operator's manual describes the words but not the exact
-// lead-in, so the path is an assumption the machinist must confirm against the control's graphics.
-//   kUnset: G12/G13 are errors.
-//   kAssumedSemicircleLeadIn: from the centre, a half-circle lead-in (diameter = path radius) to
-//     the point at +X, a full circle, a half-circle lead-out back to the centre (see the .cc).
-// Machine file key circular_pocket_path ("unset" / "semicircle_lead_in"). Only the I-only form is
-// modelled (one finish circle, or G91 Z steps with L); K/Q multi-pass stays refused because the
-// step between circles is not documented.
+// G12/G13 tool path (machine file circular_pocket_path; see doPocket in the .cc).
 enum class CircularPocketPath { kUnset, kAssumedSemicircleLeadIn };
-
-// Whether G28 cancels tool length compensation (G43). The 2005 Haas workbook says only that G28
-// ignores the tool length offset [WB p.47]; later Haas manuals list G28 among the codes that
-// cancel it. Which one the shop's control does decides where Z goes on the next Z move.
-//   kUnset: after a G28 with G43 active, the tool length state is not known: a block that moves Z
-//     (a Z word, a canned cycle, G12/G13, a pattern) is refused until a G43 or G49 block sets it
-//     again, and the program Z of machine home after G28 Z is not known.
-//   kCancels: G28 cancels G43 (as G49) after its own moves.
-//   kKeeps: G43 and its H stay active.
-enum class G28LengthOffset { kUnset, kCancels, kKeeps };
-
-// G72 (bolt holes along a line): where the first hole is. kUnset: G72 is an error.
+// G72 (bolt holes along a line): where the first hole is.
 enum class BoltLineFirstHole { kUnset, kAtStartPoint, kOneSpacingFromStart };
 
 // ---- Rotary axes (V5 milestone M1, RFC 0010 sections 1, 2.3, 4 and 5) ----
@@ -181,69 +156,57 @@ struct RotaryAxisOptions {
 };
 
 struct InterpOptions {
-  // The control's G-code dialect (see the top of this file). nullptr: the Haas classic profile, as
-  // hsim.machine/3 files mean (transitional, RFC 0011 steps 4-5). Only the dialect's literal
-  // parameters are read; a parameter that refers to a machine setting is not, because the setting
-  // values below are still these options (RFC 0011 step 4, card C4). Its power-up units are this
-  // struct's controlInInch.
+  // The control's G-code dialect and setting values (see the top of this file). nullptr: every
+  // program is refused at its first block (no built-in dialect, no setting defaults).
+  //
+  // Settings it gives, by profile parameter (the Haas setting in brackets):
+  //   power_up.units [9]: the units the program starts in. Every value in these options is in mm
+  //     whatever the control's units: the caller converts offsets read off an inch control. On an
+  //     mm control G20 is "cannot verify" (the control would read its offsets and settings in other
+  //     units than the program) unless allowInchPrograms; on an inch control G21 is, mirrored.
+  //   lexical.block_delete_switch: whether lines starting with '/' are skipped ("either" or unset:
+  //     such a line is refused; the caller runs each position, engine/sim/setup withBlockDelete).
+  //   motion.arc tolerance: start / end radius mismatch allowed, mm.
+  //   cycle.peck_full_retract reapproach_clearance [22] and retract_above_r [52],
+  //     cycle.peck_chip_break retract [22], cycle.fine_bore / back_bore shift_direction [27], the
+  //     dwell p_without_decimal of G4 and the cycles (unset: the dwell is recorded with its raw P
+  //     and unknown seconds; it does not move the tool).
+  //   comp.left / comp.right d_measure [40], startup [43], style [58] (only fanuc is modelled),
+  //     max_non_plane_blocks; pocket.circular path and d_measure; pattern.bolt_line first_hole.
+  //   call.local_label / call.program max_nesting: M97 + M98 levels below the main program.
+  //   offset.local_shift / coordinate_set style [33], wcs.select_indexed enabled,
+  //     home.reference_return cancels_length_offset, machine_coords ignores_length_offset,
+  //     program.optional_stop switch (recorded on the event only).
   std::shared_ptr<const controller::Dialect> dialect = nullptr;
 
-  double peckClearance = 1.0;      // G83: rapid back down to this distance above the last depth
-  double peckRetractAboveR = 0.0;    // G83: each chip-clearing retract goes this far above R (Haas Setting 52)
-  double chipBreakRetract = 0.5;     // G73: retract after each peck
-  double arcRadiusTolerance = 0.002; // |start-center| vs |end-center| mismatch allowed, mm
-  bool blockDelete = true;           // skip lines starting with '/'
-  // Units the control is set to (Haas Setting 9). Every option value here is in mm whatever the
-  // control's units: the caller converts offsets and settings read off an inch control.
-  //   controlInInch = false (mm control): the program starts in mm. G20 is "cannot verify" (an
-  //     error with the line) unless allowInchPrograms, because the control would read its offsets
-  //     and settings in different units than the program; allowInchPrograms is for callers whose
-  //     offsets and settings are already in the program's units.
-  //   controlInInch = true (inch control): the program starts in inch and G20 is accepted. G21 is
-  //     "cannot verify" for the same reason, mirrored.
-  bool controlInInch = false;
+  // Caller switch: G20 on an mm control (G21 on an inch one) is accepted, for callers whose offsets
+  // are already in the program's units.
   bool allowInchPrograms = false;
 
   // Subprograms for M98 P<n>: program number -> program text (as stored on the control).
   std::map<int, std::string> subprograms;
-  int maxSubprogramNesting = 4;      // M97 + M98 levels below the main program
   long long maxBlocks = 5'000'000;   // executed-block limit (guards against runaway L counts)
   std::string mainProgramName;       // names the main program in Motion.program and errors
 
-  // Cutter compensation.
-  std::map<int, double> dOffsets;    // D register -> value in mm (geometry + wear, as the control sums)
-  DOffsetMeasure dOffsetMeasure = DOffsetMeasure::kUnset;
-  CompStartup compStartup = CompStartup::kUnset;
-  int compMaxNonPlaneBlocks = 1;     // blocks without XY motion (Z-only, or none: M08, G04) allowed
-                                     // between two XY moves in comp
+  // Cutter compensation: D register -> value in mm (geometry + wear, as the control sums), measured
+  // as the dialect's d_measure says.
+  std::map<int, double> dOffsets;
 
-  // Haas settings and caller switches added for V6 (all fail closed by default).
-  BoringShift boringShift = BoringShift::kUnset;                   // Setting 27
-  CoordinateSystemStyle coordinateSystem = CoordinateSystemStyle::kUnset;  // Setting 33
-  DwellPUnits dwellPUnits = DwellPUnits::kUnset;
-  OptionalStopSwitch optionalStop = OptionalStopSwitch::kUnset;
-  CircularPocketPath circularPocketPath = CircularPocketPath::kUnset;
-  BoltLineFirstHole boltLineFirstHole = BoltLineFirstHole::kUnset;
+  // Caller switches (fail closed by default).
   // G10, G52 and G92 change offsets mid-program. The interpreter records each change
   // (InterpResult::offsetChanges, Motion::offsetChanges, Motion::localShift), but the machine
   // simulator does not apply them yet, so they are refused unless the caller says it does.
   bool allowOffsetChanges = false;
-  // G154 P1-P99 selects the extra work offsets only from Haas software 12.02; before that G154
-  // was a five-axis tapping cycle. False (version unknown): G154 is an error. G110-G129 (the same
-  // offsets as G154 P1-P20) are accepted either way.
-  bool g154SelectsWorkOffset = false;
   // G53 moves are reported in machine coordinates (Motion::machineCoords / machineTo); refused
-  // unless the caller places them.
+  // unless the caller places them. G53 Z while G43 is active ("G90 G53 G0 Z0." as the Fusion 360
+  // Haas posts retract) also needs the dialect's machine_coords ignores_length_offset true (the
+  // 2005 workbook only says to cancel the offset with G49 in the G53 block [WB p.48]): the control
+  // then ignores the tool length offset for the G53 move itself (Motion::machineTo is the gauge
+  // line's machine Z, as the machine simulator places it). G43 stays modal, but whether H applies
+  // again on the next program Z move is not documented, so a block that moves Z in program
+  // coordinates (a Z word, a canned cycle, G12/G13, a pattern, G28) is refused until a G43 H or G49
+  // block sets the tool length state again.
   bool allowMachineCoordinateMoves = false;
-  // G53 Z while G43 is active ("G90 G53 G0 Z0." as the Fusion 360 Haas posts retract). The 2005
-  // workbook only says to cancel the offset with G49 in the G53 block [WB p.48].
-  //   false (not known): refused.
-  //   true: the control ignores the tool length offset for the G53 move itself (Motion::machineTo
-  //     is the gauge line's machine Z, as the machine simulator places it). G43 stays modal, but
-  //     whether H applies again on the next program Z move is not documented, so a block that
-  //     moves Z in program coordinates (a Z word, a canned cycle, G12/G13, a pattern, G28) is
-  //     refused until a G43 H or G49 block sets the tool length state again.
-  bool g53IgnoresLengthOffset = false;
 
   // Machine home after G28. G28 sends the named axes (every axis without axis words) to machine
   // zero: machine coordinate 0 on that axis (the machine file's convention, as the machine
@@ -253,12 +216,20 @@ struct InterpOptions {
   // homeWorkOffsets: work offset code ("G54", "G154 P7") -> machine coordinates, mm, as the
   // program starts (G10 L2/L20 changes the program makes are applied on top). homeG52AtStart: the
   // G52 shift on the control at program start. homeLengthOffsets: H register -> mm (geometry +
-  // wear), used only with g28LengthOffset kKeeps. A value that is missing (offset not given, no
-  // G52 at start, H not given or changed by G10) leaves that axis unknown after G28, as before.
+  // wear), used only when the dialect's G28 keeps G43 (cancels_length_offset false). A value that
+  // is missing (offset not given, no G52 at start, H not given or changed by G10) leaves that axis
+  // unknown after G28, as before.
+  //
+  // Whether G28 cancels tool length compensation is the dialect's home.reference_return
+  // cancels_length_offset. The 2005 Haas workbook says only that G28 ignores the tool length offset
+  // [WB p.47]; later Haas manuals list G28 among the codes that cancel it. Unset: after a G28 with
+  // G43 active the tool length state is not known: a block that moves Z (a Z word, a canned cycle,
+  // G12/G13, a pattern) is refused until a G43 or G49 block sets it again, and the program Z of
+  // machine home after G28 Z is not known. true: G28 cancels G43 (as G49) after its own moves.
+  // false: G43 and its H stay active.
   std::map<std::string, Vec3> homeWorkOffsets;
   std::optional<Vec3> homeG52AtStart;
   std::map<int, double> homeLengthOffsets;
-  G28LengthOffset g28LengthOffset = G28LengthOffset::kUnset;
 
   // Rotary axes the machine has, by program address ("A", "B" or "C"; any other key is an error).
   // Empty: a 3-axis machine. See RotaryAxisOptions, RapidPath, RotaryFeedG94 above.
@@ -384,9 +355,9 @@ struct InterpEvent {
   int tool = 0;                      // kToolChange: the tool loaded
   double dwellP = std::numeric_limits<double>::quiet_NaN();        // kDwell: P as written
   bool dwellPHasDecimal = false;
-  double dwellSeconds = std::numeric_limits<double>::quiet_NaN();  // NaN unless InterpOptions::dwellPUnits is set
+  double dwellSeconds = std::numeric_limits<double>::quiet_NaN();  // NaN while the dwell p_without_decimal setting is unset
   bool stops = true;                 // kOptionalStop: false when the switch is off; true when on or unknown
-  bool switchKnown = true;           // kOptionalStop: false when InterpOptions::optionalStop is unset
+  bool switchKnown = true;           // kOptionalStop: false when the M01 switch setting is unset
   std::string text;                  // kCoolant: "M08", ...; kNote: what was accepted without modelling
   bool lengthComp = false;           // kToolLengthOffset: G43 active after the block
   int hRegister = -1;                // kToolLengthOffset: H in use after the block (-1: G49)
@@ -446,6 +417,12 @@ struct DprntStatement {
   std::string text;                  // between the brackets (plainText only)
 };
 std::optional<DprntStatement> findDprnt(std::string_view block);
+
+// The block delete switch position the dialect gives (lexical block_delete_switch): true on (lines
+// starting with '/' are skipped), false off; nullopt without a dialect or when it is "either" or
+// unset (then the interpreter refuses such a line). For readers of the same program text that must
+// skip the same lines (the machine simulator's line words).
+std::optional<bool> blockDeleteSwitch(const InterpOptions& options);
 
 Result<InterpResult> interpret(std::string_view program, const InterpOptions& options = {});
 // Same, and on error fills *failure (when not null) with the refusal kind.

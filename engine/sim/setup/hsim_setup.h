@@ -126,29 +126,29 @@ struct ControllerProfile {
   int compMaxNonPlaneBlocks = 0;             // 0..10
   DwellPWithoutDecimal dwellPWithoutDecimal = DwellPWithoutDecimal::kUnset;
   OnOffSetting skipSameToolChange = OnOffSetting::kUnset;  // Setting 49
-  // Setting 27: direction G76/G77 shift the boring bar; InterpOptions::boringShift.
+  // Setting 27: direction G76/G77 shift the boring bar; the dialect setting g76_g77_shift (v3_dialect.h).
   BoringShift g76G77Shift = BoringShift::kUnset;
-  // Setting 33: coordinate system style (what G52 and G92 do); InterpOptions::coordinateSystem.
+  // Setting 33: coordinate system style (what G52 and G92 do); the dialect setting coordinate_system (v3_dialect.h).
   CoordinateSystemStyle coordinateSystem = CoordinateSystemStyle::kUnset;
   // G154 P1-P99 selects a work offset (Haas software 12.02 and later); before that it is a
-  // five-axis tapping cycle. InterpOptions::g154SelectsWorkOffset (true only for kYes).
+  // five-axis tapping cycle. The dialect setting g154_selects_work_offset (v3_dialect.h).
   YesNoSetting g154SelectsWorkOffset = YesNoSetting::kUnset;
-  // Optional Stop switch as the shop runs (M01); InterpOptions::optionalStop. Recorded only.
+  // Optional Stop switch as the shop runs (M01); the dialect setting optional_stop (v3_dialect.h). Recorded only.
   OnOffSetting optionalStop = OnOffSetting::kUnset;
   // Version 3, later keys (machine behaviour the program text does not show; all fail closed).
-  // G28 cancels tool length compensation (G43) or keeps it; InterpOptions::g28LengthOffset, and
+  // G28 cancels tool length compensation (G43) or keeps it; the dialect setting g28_cancels_length_offset (v3_dialect.h), and
   // the machine model (V4) follows the same rule.
   YesNoSetting g28CancelsLengthOffset = YesNoSetting::kUnset;
   // X/Y at M06; the machine model's tool-change move (V4 SimOptions::toolChangeXY when unset).
   ToolChangeXYSetting toolChangeXY = ToolChangeXYSetting::kUnset;
-  // G12/G13 tool path (the lead-in is not documented); InterpOptions::circularPocketPath.
+  // G12/G13 tool path (the lead-in is not documented); the dialect setting circular_pocket_path (v3_dialect.h).
   CircularPocketPath circularPocketPath = CircularPocketPath::kUnset;
   // G53 Z with G43 active ignores the tool length offset for that move (machine file key
   // "g53_ignores_length_offset", optional when reading: absent means "unset"; always written). Only kYes is modelled
-  // (InterpOptions::g53IgnoresLengthOffset); kNo and kUnset keep G53 Z with G43 refused.
+  // (the dialect setting g53_ignores_length_offset); kNo and kUnset keep G53 Z with G43 refused.
   YesNoSetting g53IgnoresLengthOffset = YesNoSetting::kUnset;
   // G72 (bolt holes along a line): where the first hole is (machine file key "g72_first_hole",
-  // optional when reading: absent means "unset"; always written). InterpOptions::boltLineFirstHole;
+  // optional when reading: absent means "unset"; always written). The dialect setting g72_first_hole (v3_dialect.h);
   // kUnset keeps G72 refused ("cannot verify").
   BoltLineFirstHole g72FirstHole = BoltLineFirstHole::kUnset;
 };

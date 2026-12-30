@@ -32,6 +32,7 @@ cc_test(
     deps = [
         ":cycle_time",
         "//engine/sim/interp:gcode_interpreter",
+        "//engine/sim/interp:test_dialect",
         "//engine/sim/setup",
         "//engine/testing",
         "//engine/types",

@@ -24,6 +24,7 @@
 #include "engine/fixtures/fixtures.h"
 #include "engine/ports/cldata.h"
 #include "engine/sim/interp/gcode_interpreter.h"
+#include "engine/sim/interp/test_dialect.h"
 #include "engine/testing/cam_test.h"
 #include "engine/testing/data_file.h"
 #include "rules_cc/cc/runfiles/runfiles.h"
@@ -148,7 +149,8 @@ void expectSubsequence(const std::vector<Vec3>& want, const std::vector<Vec3>& h
 
 void checkAgainstCldata(const std::string& name, const std::string& program, const cldata::Stream& stream,
                         const MachineDefinition& machine) {
-  auto interp = sim::interpret(program);
+  // The Haas classic profile with the interpreter tests' settings (test_dialect.h).
+  auto interp = sim::interpret(program, sim::testdialect::haasTestOptions());
   if (!interp.ok()) testing::reportFailure(__FILE__, __LINE__, name + ": " + interp.error().message);
   CAM_ASSERT(interp.ok());
   const sim::InterpResult& res = interp.value();

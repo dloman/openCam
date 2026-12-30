@@ -77,8 +77,8 @@ inline const std::vector<std::string> kAvailableCards = {"V1",
 //   V6.machine_home          the interpreter places machine home after G28 in program coordinates
 //                            (InterpOptions::homeWorkOffsets / homeG52AtStart from the job) and
 //                            follows machine-file g28_cancels_length_offset (available; F14)
-//   V7.boring_shift          machine-file g76_g77_shift (Setting 27) -> InterpOptions::boringShift (available)
-//   V7.circular_pocket_path  machine-file circular_pocket_path -> InterpOptions::circularPocketPath
+//   V7.boring_shift          machine-file g76_g77_shift (Setting 27) -> profile setting g76_g77_shift (available)
+//   V7.circular_pocket_path  machine-file circular_pocket_path -> profile setting circular_pocket_path
 //                            (available; F27, C09)
 //   V7.offset_changes        machine-file coordinate_system (Setting 33), G10/G52/G92 enabled through
 //                            buildSimulationInputs and applied by V4 (available)

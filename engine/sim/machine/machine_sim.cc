@@ -336,8 +336,10 @@ class Simulator {
     // the program flow comes from the interpreter's motions and events.
     std::string rotaryLetters;   // the interpreter's rotary addresses (empty on a 3-axis machine)
     for (const auto& [a, o] : in_.interpOptions->rotaryAxes) rotaryLetters += a;
+    // The block delete switch as the interpreter read it (the dialect's). Unknown: the interpreter
+    // refused every '/' line, so its result has none and either reading gives the same lines.
     auto lines = readProgramLines(in_.mainText, in_.interpOptions->mainProgramName, in_.interpOptions->subprograms,
-                                  in_.interpOptions->blockDelete, rotaryLetters);
+                                  blockDeleteSwitch(*in_.interpOptions).value_or(false), rotaryLetters);
     if (!lines.ok()) {
       setupIssue("cannot read the program's lines: " + lines.error().message);
       return finish();
@@ -1220,8 +1222,8 @@ class Simulator {
     const long long next = static_cast<long long>(k);
     ownBlockLengthChange_ = false;
     // 0. G28 cancels G43 when the machine file says so (g28_cancels_length_offset true), after
-    //    the G28 block's own moves: the same rule as the interpreter (InterpOptions::
-    //    g28LengthOffset). Nothing moves; Z is placed by machine position after G28.
+    //    the G28 block's own moves: the same rule as the interpreter (the dialect's
+    //    G28 cancels_length_offset). Nothing moves; Z is placed by machine position after G28.
     if (k > 0 && motions[k - 1].g28Block && motions[k - 1].kind == MotionKind::kHome &&
         setup_.machine.profile.g28CancelsLengthOffset == setup::YesNoSetting::kYes && lengthComp_) {
       lengthComp_ = false;

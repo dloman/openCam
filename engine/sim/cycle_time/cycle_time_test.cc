@@ -13,11 +13,14 @@
 #include "engine/sim/cycle_time/cycle_time.h"
 #include "engine/sim/cycle_time/program_events.h"
 #include "engine/sim/interp/gcode_interpreter.h"
+#include "engine/sim/interp/test_dialect.h"
 #include "engine/testing/cam_test.h"
 #include "engine/testing/data_file.h"
 
 namespace cam::sim::cycle_time {
 namespace {
+
+using namespace ::cam::sim::testdialect;
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kTol = 1e-9;
@@ -587,11 +590,11 @@ CAM_TEST(ProgramEvents, InterpreterEventsPlacedBetweenMotions) {
   const std::string prog =
       "%\nO1\nG21 G90 G54 G17\nT1 M06\nG00 X0 Y0 S1000 M03\nG43 H01 Z10. M08\nG01 Z-1. F100.\n"
       "G04 P1.5\nM01\nG04 P250\nG00 Z10.\nM04\nG01 X5. F100.\nM00\nM30\n%\n";
-  InterpOptions opt;
+  InterpOptions opt = haasTestOptions();
   opt.mainProgramName = "O1";
   // Switch off: M01 does not stop the spindle, so M04 reverses it (with the switch on or unknown
   // the interpreter stops the spindle at M01 and M04 is a start, not a reversal).
-  opt.optionalStop = OptionalStopSwitch::kOff;
+  changeSettings(opt, {{"optional_stop", setting("off")}});
   auto r = interpret(prog, opt);
   CAM_ASSERT(r.ok());
   const auto& ms = r.value().motions;
@@ -621,7 +624,7 @@ CAM_TEST(ProgramEvents, SameToolM06) {
   const std::string prog =
       "O1\nG21 G90 G54 G17\nT1 M06\nG00 X0 Y0 Z10. S1000 M03\nT1 M06\nS1000 M03\nG00 X10.\n"
       "T2 M06\nS1000 M03\nG00 X0.\nM30\n";
-  InterpOptions opt;
+  InterpOptions opt = haasTestOptions();
   opt.mainProgramName = "O1";
   auto r = interpret(prog, opt);
   CAM_ASSERT(r.ok());
@@ -653,11 +656,11 @@ CAM_TEST(ProgramEvents, SameToolM06) {
 }
 
 InterpOptions corpusOptions(const std::string& name) {
-  InterpOptions o;
+  InterpOptions o = haasTestOptions();
   o.mainProgramName = name;
   o.dOffsets[1] = 10.0;
-  o.dOffsetMeasure = DOffsetMeasure::kDiameter;
-  o.compStartup = CompStartup::kTypeA;
+  changeSettings(o, {{"d_offset_measure", setting("diameter")}});
+  changeSettings(o, {{"comp_startup", setting("type_a")}, {"comp_style", setting("fanuc")}});
   return o;
 }
 
@@ -726,7 +729,7 @@ CAM_TEST(ProgramEvents, SubprogramDwellAndTapReversals) {
   const std::string prog =
       "O1\nG21 G90 G54 G17\nT1 M06\nG00 X0 Y0 Z10. S500 M03\nM98 P2000\n"
       "G98 G84 X5. Y5. Z-6. R2. F625.\nG80 G00 Z20.\nM30\n";
-  InterpOptions opt;
+  InterpOptions opt = haasTestOptions();
   opt.mainProgramName = "O1";
   opt.subprograms[2000] = "O2000\nG98 G82 X1. Y1. Z-2. R2. P0.5 F100.\nG80 G00 Z10.\nM99\n";
   auto r = interpret(prog, opt);
