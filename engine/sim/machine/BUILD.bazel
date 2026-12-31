@@ -41,6 +41,7 @@ cc_library(
     deps = [
         "//engine/ports:collision_world",
         "//engine/ports:stock_model",
+        "//engine/sim/controller",
         "//engine/sim/interp:gcode_interpreter",
         "//engine/sim/setup",
         "//engine/stock/dexel",

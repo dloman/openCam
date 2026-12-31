@@ -47,6 +47,9 @@ const char* const kAxisName[3] = {"X", "Y", "Z"};
 
 using Q = std::array<double, 3>;      // machine X, Y, Z (NaN: unknown)
 
+// A block that switches tool length compensation (the dialect's length.positive or length.cancel).
+bool isLengthBlock(const BlockWords& b) { return b.has("length.positive") || b.has("length.cancel"); }
+
 bool known(double v) { return !std::isnan(v); }
 bool allKnown(const Q& q) { return known(q[0]) && known(q[1]) && known(q[2]); }
 
@@ -339,7 +342,8 @@ class Simulator {
     // The block delete switch as the interpreter read it (the dialect's). Unknown: the interpreter
     // refused every '/' line, so its result has none and either reading gives the same lines.
     auto lines = readProgramLines(in_.mainText, in_.interpOptions->mainProgramName, in_.interpOptions->subprograms,
-                                  blockDeleteSwitch(*in_.interpOptions).value_or(false), rotaryLetters);
+                                  blockDeleteSwitch(*in_.interpOptions).value_or(false), rotaryLetters,
+                                  in_.interpOptions->dialect.get());
     if (!lines.ok()) {
       setupIssue("cannot read the program's lines: " + lines.error().message);
       return finish();
@@ -1111,12 +1115,13 @@ class Simulator {
     }
   }
 
-  // Tool length state as a G43 / G49 block leaves it (`words` holds G43 H or G49).
+  // Tool length state as a G43 / G49 block leaves it (the dialect's length.positive with its H
+  // word, or length.cancel).
   void setLengthFromBlock(const BlockWords& b, const std::string& program) {
-    if (b.hasG(49)) {
+    if (b.has("length.cancel")) {
       lengthComp_ = false;
       hRegister_ = -1;
-    } else if (b.hasG(43)) {
+    } else if (b.has("length.positive")) {
       lengthComp_ = true;
       hRegister_ = b.get('H') ? static_cast<int>(std::lround(*b.get('H'))) : -1;
     }
@@ -1153,10 +1158,11 @@ class Simulator {
   // modelled), so Z is unknown afterwards unless nothing changes (G49 with no offset active).
   void lengthBlockWithoutZ(const BlockWords& b, const std::string& program) {
     const bool wasActive = lengthComp_ && (!hKnown_ || hValue_ != 0.0);
-    const bool g49 = b.hasG(49);
+    const BlockCode* cancel = b.find("length.cancel");
+    const BlockCode* positive = b.find("length.positive");
     setLengthFromBlock(b, program);
-    if (g49 && !wasActive) return;
-    zMayHaveMoved(program, b.line, g49 ? "G49 without a Z word" : "G43 without a Z word");
+    if (cancel && !wasActive) return;
+    zMayHaveMoved(program, b.line, (cancel ? cancel->code : positive ? positive->code : std::string("?")) + " without a Z word");
   }
 
   // The motion's own block switches G43/G49 and places Z with it, so the change takes effect
@@ -1197,12 +1203,12 @@ class Simulator {
     } else {
       g.to = lines_.lineCount(g.program) + 1;
     }
-    auto flow = [](const BlockWords* b) { return b && (b->hasM(97) || b->hasM(98) || b->hasM(99)); };
+    auto flow = [](const BlockWords* b) { return b && b->has("call."); };   // subprogram call or return
     if (k > 0 && g.to != g.from && flow(lines_.at(g.program, g.from))) return std::nullopt;
     for (int l = g.from + 1; l < g.to; ++l) {
       const BlockWords* b = lines_.at(g.program, l);
       if (flow(b)) return std::nullopt;
-      if (trailing && b && (b->hasM(30) || b->hasM(2))) {
+      if (trailing && b && b->has("program.end")) {
         g.to = l + 1;
         break;
       }
@@ -1258,8 +1264,8 @@ class Simulator {
       for (int l = gap->from + 1; l < gap->to; ++l) {
         const BlockWords* b = lines_.at(gap->program, l);
         if (b && b->get('S')) sWord_ = SWord::kSeen;
-        if (b && (b->hasG(43) || b->hasG(49))) items.push_back({l, 0, 0});
-        if (b && (b->hasM(3) || b->hasM(4))) items.push_back({l, 2, 0});
+        if (b && isLengthBlock(*b)) items.push_back({l, 0, 0});
+        if (b && (b->has("spindle.cw") || b->has("spindle.ccw"))) items.push_back({l, 2, 0});
       }
       for (std::size_t i = 0; i < evs.size(); ++i) items.push_back({evs[i]->line, 1, i});
       std::stable_sort(items.begin(), items.end(), [](const Item& x, const Item& y) {
@@ -1278,7 +1284,7 @@ class Simulator {
       if (sWord_ == SWord::kNone) sWord_ = SWord::kMaybe;
       const bool changed = cur && (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_);
       const BlockWords* own = cur ? lines_.at(cur->program, cur->line) : nullptr;
-      const bool explained = changed && own && (own->hasG(43) || own->hasG(49)) && ownBlockPlacesZ(*cur, *own);
+      const bool explained = changed && own && isLengthBlock(*own) && ownBlockPlacesZ(*cur, *own);
       bool toolChange = false;
       for (const InterpEvent* e : evs) toolChange = toolChange || e->kind == EventKind::kToolChange;
       if (changed && !explained && toolChange) {
@@ -1304,7 +1310,7 @@ class Simulator {
 
     // 3. The motion's own block.
     const BlockWords* own = lines_.at(cur->program, cur->line);
-    if (own && (own->hasG(43) || own->hasG(49)) && (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_ ||
+    if (own && isLengthBlock(*own) && (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_ ||
                                                     !ownBlockPlacesZ(*cur, *own))) {
       if (ownBlockPlacesZ(*cur, *own)) {
         // The interpreter's start Z of this motion is where the tool stood under the H in force

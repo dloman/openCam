@@ -13,11 +13,15 @@
 //
 // Contract
 //   - Tokenizing follows engine/sim/interp: comments in ( ) and after ';', '%' lines, '/'
-//     block delete per `blockDelete`, letters G M N O T S F H D L X Y Z I J K R Q P, plus A, B
+//     block delete per `blockDelete`, the letters of the dialect (lexical "letters"), plus A, B
 //     and C only where `rotaryAddresses` names them (the interpreter's InterpOptions::rotaryAxes
 //     keys; empty for a 3-axis machine, where A/B/C stay "unsupported word"), a DPRNT[...]
 //     statement read as no words (sim::findDprnt). A line
 //     the tokenizer cannot read is an error (kInvalidArgument with the program and line).
+//   - What a G or M code means comes from the dialect (RFC 0011 card C6): each code the dialect
+//     lists gives the block its behaviour (BlockWords::codes); a code it does not list gives none
+//     (the interpreter refuses such a block, so the machine model never acts on it). Without a
+//     dialect, or with its letters unset, nothing can be read: every line with words is an error.
 //   - Deterministic; no I/O.
 #pragma once
 
@@ -28,25 +32,38 @@
 #include <utility>
 #include <vector>
 
+#include "engine/sim/controller/dialect.h"
 #include "engine/types/result.h"
 
 namespace cam::sim::machine {
+
+// A G or M code of a block that the dialect lists.
+struct BlockCode {
+  std::string code;                  // the dialect's canonical name ("G43", "M3")
+  std::string behaviour;             // catalogue name ("length.positive"), "refuse" or "unset"
+  const controller::DialectCode* entry = nullptr;   // in the dialect the lines were read with
+};
 
 struct BlockWords {
   int line = 0;                      // 1-based line in its program
   std::vector<double> g;             // G codes as written (43, 91, 28, ...)
   std::vector<double> m;
+  std::vector<BlockCode> codes;      // the G and M codes the dialect lists, G codes first
   std::vector<std::pair<char, double>> words;   // other letters, in line order (each once)
-  bool hasG(double code) const;
-  bool hasM(int code) const;
+  // The first code of the block with this behaviour (nullptr: none). A name ending in '.' matches
+  // every behaviour of that family ("call." -> call.program, call.local_label, call.return).
+  const BlockCode* find(std::string_view behaviour) const;
+  bool has(std::string_view behaviour) const { return find(behaviour) != nullptr; }
   std::optional<double> get(char c) const;
 };
 
 // Words of one line (1-based `line` in `program`, for messages); nullopt for blank, '%',
 // comment-only, and block-deleted lines.
 // `rotaryAddresses`: e.g. "BC"; any letter other than A, B, C is kInvalidArgument.
+// `dialect`: the interpreter's (InterpOptions::dialect); it must outlive the result.
 Result<std::optional<BlockWords>> parseBlockLine(std::string_view raw, int line, bool blockDelete,
-                                                 const std::string& program, std::string_view rotaryAddresses = {});
+                                                 const std::string& program, std::string_view rotaryAddresses,
+                                                 const controller::Dialect* dialect);
 
 // Every line of the main program and its subprograms.
 struct ProgramLines {
@@ -62,6 +79,6 @@ struct ProgramLines {
 // they are named "O<n>" as in sim::Motion::program.
 Result<ProgramLines> readProgramLines(std::string_view mainText, const std::string& mainName,
                                       const std::map<int, std::string>& subprograms, bool blockDelete,
-                                      std::string_view rotaryAddresses = {});
+                                      std::string_view rotaryAddresses, const controller::Dialect* dialect);
 
 }  // namespace cam::sim::machine
