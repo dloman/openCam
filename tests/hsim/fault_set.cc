@@ -420,7 +420,7 @@ std::vector<Finding> runOnePosition(std::string_view program, const su::Setup& s
 
   // 1. V7 pre-run checks, as the web app runs them (app/core_api/web/hsim_api.cc step 3). The
   //    fault and clean programs call no subprograms from the job.
-  const su::ProgramUsage usage = su::scanProgramUsage(program, "", setup.machine.profile.blockDelete);
+  const su::ProgramUsage usage = su::scanRun(setup, program, "", {});
   for (const su::Issue& i : su::prerunCheck(setup, usage)) out.push_back({su::issueKindName(i.kind), i.line, i.message});
 
   // 2. V1/V6 interpreter with the V7 simulation inputs (web app step 4).
@@ -480,7 +480,7 @@ std::vector<Finding> runOnePosition(std::string_view program, const su::Setup& s
 std::vector<Finding> runToday(std::string_view program, const su::Setup& setup) {
   if (!setup.machine.profile.blockDeleteEither) return runOnePosition(program, setup);
   const std::vector<su::BlockDeleteRun> runs =
-      su::blockDeleteRuns(setup.machine.profile, su::scanProgramUsage(program, "", true));
+      su::blockDeleteRuns(setup.machine.profile, su::scanProgramUsage(program, "", true, nullptr));
   std::vector<Finding> out;
   std::vector<bool> matched;  // findings of the first run already matched by the second
   for (std::size_t k = 0; k < runs.size(); ++k) {

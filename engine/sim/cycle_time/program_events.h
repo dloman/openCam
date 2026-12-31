@@ -10,7 +10,8 @@
 //   kDwell (G04 P, and the hole-bottom dwell of G82/G89/G73/G76/G83) -> kDwell (P as written,
 //     decimal point or not; the machine's dwell P reading decides the seconds);
 //   kProgramStop (M00) -> kProgramStop; kOptionalStop (M01) -> kOptionalStop;
-//   kCoolant "M08" -> kCoolantOn (other coolant codes take no time here);
+//   kCoolant from the dialect's coolant.flood_on (M08 on a Haas) -> kCoolantOn (other coolant codes
+//     take no time here);
 //   kSpindleReverse (M03 <-> M04 while running, G84/G74 at the hole bottom and back at R) ->
 //     kSpindleReverse;
 //   kToolChange: an M06 of the tool already in the spindle (spindle tool known: not 0, as the

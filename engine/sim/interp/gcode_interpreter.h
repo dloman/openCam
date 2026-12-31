@@ -345,6 +345,7 @@ struct InterpEvent {
   bool stops = true;                 // kOptionalStop: false when the switch is off; true when on or unknown
   bool switchKnown = true;           // kOptionalStop: false when the M01 switch setting is unset
   std::string text;                  // kCoolant: "M08", ...; kNote: what was accepted without modelling
+  std::string behaviour;             // kCoolant: the dialect behaviour of its code ("coolant.flood_on")
   bool lengthComp = false;           // kToolLengthOffset: G43 active after the block
   int hRegister = -1;                // kToolLengthOffset: H in use after the block (-1: G49)
   int spindleDirection = 0;          // kSpindleReverse: +1 M03 direction, -1 M04 direction

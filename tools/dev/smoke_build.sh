@@ -120,6 +120,7 @@ build machine_fake_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}
   "${SETUP[@]}" "${HEIGHTMAP[@]}" "${DEXEL[@]}" engine/fakes/fake_collision_world.cc "${MACHINE[@]}" \
   engine/sim/machine/test_setup.cc \
   engine/sim/machine/det_trig_test.cc engine/sim/machine/height_bound_test.cc engine/sim/machine/kinematics_test.cc \
+  engine/sim/machine/line_words_test.cc \
   engine/sim/machine/machine_sim_fake_test.cc engine/sim/machine/machine_sim_state_test.cc
 # hsim web API (A4) and the hsim fault set (V9): both link the FCL CollisionWorld adapter, and
 # FCL (with Eigen and libccd) is fetched and configured only by Bazel. They cannot link here, so

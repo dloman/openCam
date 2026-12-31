@@ -75,12 +75,15 @@ machines) in one new version. Readers accept 3 and 4; `writeMachineFile` and `wr
 | `rotary` | required when a link has a rotary joint, forbidden otherwise: one entry per rotary joint address, `{"interpolation": "unset" \| "joint_linear", "wrap": "unset" \| "not_continuous" \| "unwound" \| "shortest_path" \| "signed_direction"}`. `not_continuous` (or `unset`) for a limited joint; anything but `not_continuous` for a continuous one. `unset`: a move that needs it is "cannot verify" (RFC 0010 section 4) |
 | `rapid_path` | required with `rotary`, forbidden without: `unset`, `synchronized`, `independent_axes` (RFC 0010 2.3) |
 
-Until RFC 0011 card C6 moves them onto the dialect, the machine model, the pre-run scanner, the
-cycle-time model and the browser still read a few settings by name: the reader derives version 3's
-`controller_profile` fields from `controller_settings` keys of the same name
-(`applyClassicSettingsView()`). A setting the profile does not declare leaves its field unset
-(fail closed); without `block_delete` the pre-run scan reads `/` lines as if they run (the
-interpreter refuses them, the switch position being unknown).
+The interpreter, the machine model, the pre-run scanner and the cycle-time model read what a code
+means, and the setting values a code acts on (M06's skip same tool and X/Y move, G28's length
+cancel, G04's P without decimal, M01's switch), through the dialect (RFC 0011 card C6): a code the
+profile does not list, or lists as unset, means nothing to them. The reader still derives version
+3's `controller_profile` fields from `controller_settings` keys of the same name
+(`applyClassicSettingsView()`) for the block delete switch (the "either" runs), the browser's setup
+panel and the writer. A setting the profile does not declare leaves its field unset (fail closed);
+without `block_delete` the pre-run scan reads `/` lines as if they run (the interpreter refuses
+them, the switch position being unknown).
 
 **What a version 3 machine file means.** A version 3 file names no profile: it means the Haas
 classic profile (`controllers/haas_classic.controller.json`, id `haas-classic-mill-9x`), and its

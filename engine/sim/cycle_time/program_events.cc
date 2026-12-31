@@ -33,7 +33,7 @@ EventScan eventsFromInterpreter(const InterpResult& interp, int initialTool) {
       case ::cam::sim::EventKind::kProgramStop: t.kind = EventKind::kProgramStop; break;
       case ::cam::sim::EventKind::kOptionalStop: t.kind = EventKind::kOptionalStop; break;
       case ::cam::sim::EventKind::kCoolant:
-        if (e.text != "M08") continue;
+        if (e.behaviour != "coolant.flood_on") continue;   // the dialect's flood coolant on (M08 on a Haas)
         t.kind = EventKind::kCoolantOn;
         break;
       case ::cam::sim::EventKind::kSpindleReverse: t.kind = EventKind::kSpindleReverse; break;

@@ -18,7 +18,8 @@ Error located(const std::string& program, int line, const std::string& msg) {
 }
 
 Result<std::vector<std::optional<BlockWords>>> parseProgram(std::string_view text, const std::string& name,
-                                                            bool blockDelete, std::string_view rotaryAddresses) {
+                                                            bool blockDelete, std::string_view rotaryAddresses,
+                                                            const controller::Dialect* dialect) {
   std::vector<std::optional<BlockWords>> out;
   int line = 0;
   std::size_t start = 0;
@@ -28,7 +29,7 @@ Result<std::vector<std::optional<BlockWords>>> parseProgram(std::string_view tex
     std::string_view raw = text.substr(start, end - start);
     if (!raw.empty() && raw.back() == '\r') raw.remove_suffix(1);
     ++line;
-    auto b = parseBlockLine(raw, line, blockDelete, name, rotaryAddresses);
+    auto b = parseBlockLine(raw, line, blockDelete, name, rotaryAddresses, dialect);
     if (!b.ok()) return b.error();
     out.push_back(std::move(b).value());
     if (end == text.size()) break;
@@ -37,11 +38,20 @@ Result<std::vector<std::optional<BlockWords>>> parseProgram(std::string_view tex
   return out;
 }
 
+// The dialect's block letters (lexical "letters"); nullopt when there is no dialect or they are unset.
+std::optional<std::string> dialectLetters(const controller::Dialect* dialect) {
+  if (!dialect) return std::nullopt;
+  auto it = dialect->lexical.find("letters");
+  if (it == dialect->lexical.end() || it->second.value.kind != controller::ParamValue::Kind::kText) return std::nullopt;
+  return it->second.value.text;
+}
+
 }  // namespace
 
 // Same rules as engine/sim/interp parseLine().
 Result<std::optional<BlockWords>> parseBlockLine(std::string_view raw, int line, bool blockDelete,
-                                                 const std::string& program, std::string_view rotaryAddresses) {
+                                                 const std::string& program, std::string_view rotaryAddresses,
+                                                 const controller::Dialect* dialect) {
   // Rotary letters are read only for the addresses the caller names (the interpreter's
   // InterpOptions::rotaryAxes); anything else stays "unsupported word", as on a 3-axis machine.
   for (char c : rotaryAddresses)
@@ -69,11 +79,13 @@ Result<std::optional<BlockWords>> parseBlockLine(std::string_view raw, int line,
   if (auto dp = ::cam::sim::findDprnt(std::string_view(s).substr(i))) s.resize(i + dp->start);
   BlockWords b;
   b.line = line;
-  static const std::string kLetters = "GMNOTSFHDLXYZIJKRQP";
+  const std::optional<std::string> letters = dialectLetters(dialect);
   while (i < s.size()) {
     const char ch = static_cast<char>(std::toupper(static_cast<unsigned char>(s[i])));
     if (std::isspace(static_cast<unsigned char>(ch))) { ++i; continue; }
-    if (kLetters.find(ch) == std::string::npos && rotaryAddresses.find(ch) == std::string_view::npos)
+    if (!letters)
+      return located(program, line, "the controller profile's block letters are not set (lexical letters)");
+    if (letters->find(ch) == std::string::npos && rotaryAddresses.find(ch) == std::string_view::npos)
       return located(program, line, std::string("unsupported word '") + s[i] + "'");
     ++i;
     while (i < s.size() && s[i] == ' ') ++i;
@@ -98,14 +110,19 @@ Result<std::optional<BlockWords>> parseBlockLine(std::string_view raw, int line,
     }
   }
   if (b.g.empty() && b.m.empty() && b.words.empty()) return std::optional<BlockWords>{};
+  // What the codes mean (the dialect's entries; letters were checked against the dialect above,
+  // so `dialect` is set here whenever the block has codes).
+  for (const auto& [letter, values] : {std::pair<char, const std::vector<double>*>{'G', &b.g}, {'M', &b.m}})
+    for (double v : *values)
+      if (const controller::DialectCode* c = dialect->find(letter, v)) b.codes.push_back({c->code, c->behaviour, c});
   return std::optional<BlockWords>{std::move(b)};
 }
 
-bool BlockWords::hasG(double code) const {
-  return std::any_of(g.begin(), g.end(), [code](double v) { return std::lround(v * 10) == std::lround(code * 10); });
-}
-bool BlockWords::hasM(int code) const {
-  return std::any_of(m.begin(), m.end(), [code](double v) { return std::lround(v) == code; });
+const BlockCode* BlockWords::find(std::string_view behaviour) const {
+  const bool family = !behaviour.empty() && behaviour.back() == '.';
+  for (const BlockCode& c : codes)
+    if (family ? c.behaviour.compare(0, behaviour.size(), behaviour) == 0 : c.behaviour == behaviour) return &c;
+  return nullptr;
 }
 std::optional<double> BlockWords::get(char c) const {
   for (const auto& [letter, value] : words)
@@ -127,16 +144,16 @@ int ProgramLines::lineCount(const std::string& program) const {
 
 Result<ProgramLines> readProgramLines(std::string_view mainText, const std::string& mainName,
                                       const std::map<int, std::string>& subprograms, bool blockDelete,
-                                      std::string_view rotaryAddresses) {
+                                      std::string_view rotaryAddresses, const controller::Dialect* dialect) {
   ProgramLines out;
-  auto main = parseProgram(mainText, mainName, blockDelete, rotaryAddresses);
+  auto main = parseProgram(mainText, mainName, blockDelete, rotaryAddresses, dialect);
   if (!main.ok()) return main.error();
   out.programs[mainName] = std::move(main).value();
   for (const auto& [number, text] : subprograms) {
     const std::string name = "O" + std::to_string(number);
     if (name == mainName)
       return makeError(ErrorCode::kInvalidArgument, "subprogram name " + name + " equals the main program name");
-    auto sub = parseProgram(text, name, blockDelete, rotaryAddresses);
+    auto sub = parseProgram(text, name, blockDelete, rotaryAddresses, dialect);
     if (!sub.ok()) return sub.error();
     out.programs[name] = std::move(sub).value();
   }

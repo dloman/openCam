@@ -73,23 +73,26 @@
 //   - Program start: every axis position is unknown (the control is wherever the last program
 //     left it) unless SimOptions::initialPosition is set, and no tool is known.
 //   - M06 (InterpEvent kToolChange, before the motion at its motionIndex): Z moves to
-//     tool_change_position.z with the old tool, then X/Y as the machine file's tool_change_xy
-//     says (controller profile; "unset" falls back to SimOptions::toolChangeXY, whose default
+//     tool_change_position.z with the old tool, then X/Y as the dialect's tool.change xy_move
+//     says (the machine file's tool_change_xy on a Haas; "unset" falls back to
+//     SimOptions::toolChangeXY, whose default
 //     kUnknown makes X/Y unknown afterwards). With tool_change_position, the X/Y move to the
 //     tool-change position (at the tool-change Z) is a second leg with the old tool. Each leg
 //     is simulated as a rapid (straight and dog-leg swept, travel checked, stock removed);
 //     from a position that is not fully known a leg is accepted only by vertical separation,
 //     else "cannot verify". With no tool known in the spindle (no M06 before) nothing is swept,
 //     with a stated assumption. The tool bodies are swapped and the stock is refreshed.
-//     M06 asking for the tool already in the spindle (spindle tool known) follows Haas
-//     Setting 49 (controller profile skip_same_tool_change): ON, nothing moves; OFF, the full
-//     move above; unset, the move is swept in case it happens and Z is unknown afterwards.
+//     M06 asking for the tool already in the spindle (spindle tool known) follows the
+//     dialect's tool.change skip_same_tool (Haas Setting 49, skip_same_tool_change): ON,
+//     nothing moves; OFF, the full move above; unset, the move is swept in case it happens
+//     and Z is unknown afterwards.
 //   - G28 (Haas: return to machine zero): rapid to the intermediate point (G91: current plus
 //     the increment; G90: work coordinates), then the named axes to joint value 0. G28 with no
 //     axis word: every axis to joint value 0, swept straight, dog-leg, and Z first (the order
-//     the control moves the axes in is not confirmed). With the machine file's
-//     g28_cancels_length_offset true, G43 is cancelled after the G28 block's moves (the same
-//     rule as the interpreter's dialect (G28 cancels_length_offset), so the safety net below holds);
+//     the control moves the axes in is not confirmed). With the dialect's home.reference_return
+//     cancels_length_offset true (the machine file's g28_cancels_length_offset on a Haas), G43
+//     is cancelled after the G28 block's moves (the interpreter's rule, so the safety net
+//     below holds);
 //     the interpreter then knows machine home in program coordinates (from the job's work
 //     offsets), and G91 words after G28 are placed.
 //   - G43 H / G49 in a block that also has a G91 Z word: the interpreter keeps its program Z

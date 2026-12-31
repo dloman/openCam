@@ -157,10 +157,12 @@ enum class ToolChangeXYSetting { kUnset, kStay, kToolChangePosition };
 // make the interpreter refuse the code that needs them.
 //
 // For a version 4 file the reader derives these fields from "controller_settings" by setting name
-// (applyClassicSettingsView() below), because the machine model, the pre-run scanner, the cycle-time
-// model and the web API still read them here (RFC 0011 card C6 moves them to the dialect). A
-// setting the /4 file does not have leaves its field unset, block_delete false (a '/' line is
-// scanned as if it runs; the interpreter refuses it without a switch position), power_up_units mm.
+// (applyClassicSettingsView() below). Since RFC 0011 card C6 the machine model, the pre-run scanner
+// and the cycle-time model read what codes mean and the settings codes act on through the dialect
+// (v3_dialect.h codeParam); the view remains for the block delete switch (the "either" runs,
+// withBlockDelete), the web API's setup panel (control units) and the v3 writer. A setting the /4
+// file does not have leaves its field unset, block_delete false (a '/' line is scanned as if it
+// runs; the interpreter refuses it without a switch position), power_up_units mm.
 struct ControllerProfile {
   std::string control;                       // free text: control generation, software version
   Units powerUpUnits = Units::kMm;           // Setting 9 (dimensioning) at power-up

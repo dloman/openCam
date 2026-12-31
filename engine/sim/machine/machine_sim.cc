@@ -23,6 +23,7 @@
 #include "engine/sim/machine/rotary_replay.h"
 #include "engine/sim/machine/tool_bodies.h"
 #include "engine/sim/machine/tool_changer.h"
+#include "engine/sim/setup/v3_dialect.h"
 #include "engine/stock/heightmap/heightmap_stock.h"
 #include "engine/types/units.h"
 
@@ -46,6 +47,9 @@ constexpr double kChangerEnvelopeAbove = 1000.0;  // mm
 const char* const kAxisName[3] = {"X", "Y", "Z"};
 
 using Q = std::array<double, 3>;      // machine X, Y, Z (NaN: unknown)
+
+// A block that switches tool length compensation (the dialect's length.positive or length.cancel).
+bool isLengthBlock(const BlockWords& b) { return b.has("length.positive") || b.has("length.cancel"); }
 
 bool known(double v) { return !std::isnan(v); }
 bool allKnown(const Q& q) { return known(q[0]) && known(q[1]) && known(q[2]); }
@@ -313,15 +317,18 @@ class Simulator {
   Simulator(const MachineSimInput& in, const CollisionWorldFactory& factory, const SimOptions& opt)
       : in_(in), setup_(*in.setup), job_(in.setup->job), machine_(in.setup->machine.machine), factory_(factory),
         opt_(opt) {
-    // The machine file's tool_change_xy decides the M06 X/Y move when it is set; the SimOptions
-    // value is used only while the machine file says "unset" (machine_sim.h).
-    switch (setup_.machine.profile.toolChangeXY) {
-      case setup::ToolChangeXYSetting::kUnset: break;
-      case setup::ToolChangeXYSetting::kStay: opt_.toolChangeXY = ToolChangeXY::kStay; break;
-      case setup::ToolChangeXYSetting::kToolChangePosition:
-        opt_.toolChangeXY = ToolChangeXY::kMoveToToolChangePosition;
-        break;
-    }
+    // The tool change's xy_move (the machine file's tool_change_xy on a Haas) decides the M06 X/Y
+    // move when it is set; the SimOptions value is used only while it is "unset" (machine_sim.h).
+    const controller::Dialect* d = in_.interpOptions ? in_.interpOptions->dialect.get() : nullptr;
+    if (!d) return;  // the interpreter refused the program: everything stays unset
+    const std::string xy = setup::codeParamText(*d, "tool.change", "xy_move");
+    if (xy == "stay") opt_.toolChangeXY = ToolChangeXY::kStay;
+    else if (xy == "tool_change_position") opt_.toolChangeXY = ToolChangeXY::kMoveToToolChangePosition;
+    const std::string skip = setup::codeParamText(*d, "tool.change", "skip_same_tool");
+    skipSameTool_ = skip == "on" ? setup::OnOffSetting::kOn : skip == "off" ? setup::OnOffSetting::kOff
+                                                                              : setup::OnOffSetting::kUnset;
+    const controller::Resolved* g28 = setup::codeParam(*d, "home.reference_return", "cancels_length_offset");
+    homeCancelsLength_ = g28 && g28->value.kind == controller::ParamValue::Kind::kBool && g28->value.boolean;
   }
 
   Result<MachineSimResult> run() {
@@ -331,6 +338,11 @@ class Simulator {
     res_.interpreterWarnings = in_.interp->warnings;
     res_.events = in_.interp->events;
     res_.offsetChanges = in_.interp->offsetChanges;
+    if (const controller::Dialect* d = in_.interpOptions->dialect.get()) {
+      auto it = d->powerUp.find("work_offset");
+      if (it != d->powerUp.end() && it->second.value.kind == controller::ParamValue::Kind::kText)
+        lastWcs_ = curWcs_ = it->second.value.text;
+    }
     if (!prepare()) return finish();
     // Single lines only (axis words of a motion's own block, G43/G49 blocks between motions);
     // the program flow comes from the interpreter's motions and events.
@@ -339,7 +351,8 @@ class Simulator {
     // The block delete switch as the interpreter read it (the dialect's). Unknown: the interpreter
     // refused every '/' line, so its result has none and either reading gives the same lines.
     auto lines = readProgramLines(in_.mainText, in_.interpOptions->mainProgramName, in_.interpOptions->subprograms,
-                                  blockDeleteSwitch(*in_.interpOptions).value_or(false), rotaryLetters);
+                                  blockDeleteSwitch(*in_.interpOptions).value_or(false), rotaryLetters,
+                                  in_.interpOptions->dialect.get());
     if (!lines.ok()) {
       setupIssue("cannot read the program's lines: " + lines.error().message);
       return finish();
@@ -1111,12 +1124,13 @@ class Simulator {
     }
   }
 
-  // Tool length state as a G43 / G49 block leaves it (`words` holds G43 H or G49).
+  // Tool length state as a G43 / G49 block leaves it (the dialect's length.positive with its H
+  // word, or length.cancel).
   void setLengthFromBlock(const BlockWords& b, const std::string& program) {
-    if (b.hasG(49)) {
+    if (b.has("length.cancel")) {
       lengthComp_ = false;
       hRegister_ = -1;
-    } else if (b.hasG(43)) {
+    } else if (b.has("length.positive")) {
       lengthComp_ = true;
       hRegister_ = b.get('H') ? static_cast<int>(std::lround(*b.get('H'))) : -1;
     }
@@ -1153,10 +1167,11 @@ class Simulator {
   // modelled), so Z is unknown afterwards unless nothing changes (G49 with no offset active).
   void lengthBlockWithoutZ(const BlockWords& b, const std::string& program) {
     const bool wasActive = lengthComp_ && (!hKnown_ || hValue_ != 0.0);
-    const bool g49 = b.hasG(49);
+    const BlockCode* cancel = b.find("length.cancel");
+    const BlockCode* positive = b.find("length.positive");
     setLengthFromBlock(b, program);
-    if (g49 && !wasActive) return;
-    zMayHaveMoved(program, b.line, g49 ? "G49 without a Z word" : "G43 without a Z word");
+    if (cancel && !wasActive) return;
+    zMayHaveMoved(program, b.line, (cancel ? cancel->code : positive ? positive->code : std::string("?")) + " without a Z word");
   }
 
   // The motion's own block switches G43/G49 and places Z with it, so the change takes effect
@@ -1197,12 +1212,12 @@ class Simulator {
     } else {
       g.to = lines_.lineCount(g.program) + 1;
     }
-    auto flow = [](const BlockWords* b) { return b && (b->hasM(97) || b->hasM(98) || b->hasM(99)); };
+    auto flow = [](const BlockWords* b) { return b && b->has("call."); };   // subprogram call or return
     if (k > 0 && g.to != g.from && flow(lines_.at(g.program, g.from))) return std::nullopt;
     for (int l = g.from + 1; l < g.to; ++l) {
       const BlockWords* b = lines_.at(g.program, l);
       if (flow(b)) return std::nullopt;
-      if (trailing && b && (b->hasM(30) || b->hasM(2))) {
+      if (trailing && b && b->has("program.end")) {
         g.to = l + 1;
         break;
       }
@@ -1221,11 +1236,12 @@ class Simulator {
     const Motion* cur = k < motions.size() ? &motions[k] : nullptr;
     const long long next = static_cast<long long>(k);
     ownBlockLengthChange_ = false;
-    // 0. G28 cancels G43 when the machine file says so (g28_cancels_length_offset true), after
-    //    the G28 block's own moves: the same rule as the interpreter (the dialect's
-    //    G28 cancels_length_offset). Nothing moves; Z is placed by machine position after G28.
+    // 0. The reference return cancels tool length compensation when the dialect's
+    //    home.reference_return cancels_length_offset is true (on a Haas: G28, the machine file's
+    //    g28_cancels_length_offset), after the block's own moves: the same rule as the
+    //    interpreter. Nothing moves; Z is placed by machine position after it.
     if (k > 0 && motions[k - 1].g28Block && motions[k - 1].kind == MotionKind::kHome &&
-        setup_.machine.profile.g28CancelsLengthOffset == setup::YesNoSetting::kYes && lengthComp_) {
+        homeCancelsLength_ && lengthComp_) {
       lengthComp_ = false;
       hRegister_ = -1;
       lengthProgram_ = motions[k - 1].program;
@@ -1258,8 +1274,8 @@ class Simulator {
       for (int l = gap->from + 1; l < gap->to; ++l) {
         const BlockWords* b = lines_.at(gap->program, l);
         if (b && b->get('S')) sWord_ = SWord::kSeen;
-        if (b && (b->hasG(43) || b->hasG(49))) items.push_back({l, 0, 0});
-        if (b && (b->hasM(3) || b->hasM(4))) items.push_back({l, 2, 0});
+        if (b && isLengthBlock(*b)) items.push_back({l, 0, 0});
+        if (b && (b->has("spindle.cw") || b->has("spindle.ccw"))) items.push_back({l, 2, 0});
       }
       for (std::size_t i = 0; i < evs.size(); ++i) items.push_back({evs[i]->line, 1, i});
       std::stable_sort(items.begin(), items.end(), [](const Item& x, const Item& y) {
@@ -1278,7 +1294,7 @@ class Simulator {
       if (sWord_ == SWord::kNone) sWord_ = SWord::kMaybe;
       const bool changed = cur && (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_);
       const BlockWords* own = cur ? lines_.at(cur->program, cur->line) : nullptr;
-      const bool explained = changed && own && (own->hasG(43) || own->hasG(49)) && ownBlockPlacesZ(*cur, *own);
+      const bool explained = changed && own && isLengthBlock(*own) && ownBlockPlacesZ(*cur, *own);
       bool toolChange = false;
       for (const InterpEvent* e : evs) toolChange = toolChange || e->kind == EventKind::kToolChange;
       if (changed && !explained && toolChange) {
@@ -1304,7 +1320,7 @@ class Simulator {
 
     // 3. The motion's own block.
     const BlockWords* own = lines_.at(cur->program, cur->line);
-    if (own && (own->hasG(43) || own->hasG(49)) && (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_ ||
+    if (own && isLengthBlock(*own) && (cur->lengthComp != lengthComp_ || cur->hRegister != hRegister_ ||
                                                     !ownBlockPlacesZ(*cur, *own))) {
       if (ownBlockPlacesZ(*cur, *own)) {
         // The interpreter's start Z of this motion is where the tool stood under the H in force
@@ -1388,7 +1404,7 @@ class Simulator {
   // M06 (InterpEvent kToolChange) loading `newTool`, before motion `nextMotion`.
   void toolChange(int newTool, const std::string& program, int line, long long nextMotion) {
     using setup::OnOffSetting;
-    const OnOffSetting skipSame = setup_.machine.profile.skipSameToolChange;
+    const OnOffSetting skipSame = skipSameTool_;
     const bool sameTool = tool_ != 0 && tool_ == newTool;  // only when the spindle tool is known
     if (sameTool && skipSame == OnOffSetting::kOn) {
       // Haas Setting 49 ON: the control ignores an M06 for the tool already in the spindle.
@@ -3256,7 +3272,13 @@ class Simulator {
   BoringMode boringMode_ = BoringMode::kRevolved;   // for the motion being simulated
   std::string toolWhy_;
   ToolAssembly assembly_;
-  std::string lastWcs_ = "G54", curWcs_ = "G54";
+  // The work offset in force: before the first motion, the dialect's power-up work offset (as the
+  // interpreter's; "" when the dialect has none, and then the interpreter refused the program).
+  std::string lastWcs_, curWcs_;
+  // From the dialect's code parameters (constructor): the tool change's skip_same_tool and
+  // whether the reference return cancels tool length compensation (true only when set true).
+  setup::OnOffSetting skipSameTool_ = setup::OnOffSetting::kUnset;
+  bool homeCancelsLength_ = false;
   Vec3 lastShift_;
   bool g28ViaDone_ = false;
   // Whether an S word has run since program start (Motion::spindleRpm is 0 both after S0 and
@@ -3340,9 +3362,7 @@ Result<MachineSimResult> runProgramOnMachine(const setup::Setup& setup, std::str
     early.issues.push_back(is);
   };
   // V7 pre-run check.
-  setup::ProgramUsage usage = setup::scanProgramUsage(mainText, mainName, setup.machine.profile.blockDelete);
-  for (const auto& [n, text] : subprogramTexts)
-    setup::mergeUsage(usage, setup::scanProgramUsage(text, "O" + std::to_string(n), setup.machine.profile.blockDelete));
+  const setup::ProgramUsage usage = setup::scanRun(setup, mainText, mainName, subprogramTexts);
   std::vector<Issue> pre;
   for (const auto& p : setup::prerunCheck(setup, usage)) {
     Issue is;
