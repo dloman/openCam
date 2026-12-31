@@ -85,6 +85,22 @@ cc_test(
     ],
 )
 
+# Card C5: the golden files again, every /3 Haas fixture machine file read as its /4 conversion
+# (byte for byte, after undoing the placeholder field rename controller_profile.* ->
+# controller_settings.* in the dump).
+cc_test(
+    name = "parity_v4_test",
+    size = "medium",
+    timeout = "long",
+    srcs = ["parity_v4_test.cc"],
+    data = PARITY_DATA + ["//controllers:profiles"],
+    deps = [
+        ":parity_dump",
+        "//engine/sim/setup",
+        "//engine/testing",
+    ],
+)
+
 cc_binary(
     name = "parity_update",
     testonly = True,

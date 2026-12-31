@@ -18,7 +18,7 @@ implements, and holds the lexical rules, the power-up modes, the register names 
 | Layer | Where | Holds | Shared by |
 | --- | --- | --- | --- |
 | dialect | `controllers/<name>.controller.json` (this format) | codes, behaviours, groups, letters, lexical rules, power-up modes, registers, setting declarations (with labels and alarm rules) | every machine with that control generation |
-| settings | the machine file's controller settings (`controller_profile` in `hsim.machine/3`; `controller_settings` from `/4`, card C5) | the **values** of the declared settings, read off one machine's settings pages | one machine |
+| settings | the machine file's controller settings (`controller_profile` in `hsim.machine/3`; `controller_settings` from `/4`) | the **values** of the declared settings, read off one machine's settings pages | one machine |
 
 `compile(profile, settings)` joins the two into the engine-side `Dialect`. A code that the profile
 does not list is refused ("cannot verify"). Simulation follows only the profile (decision 3): the
@@ -68,7 +68,7 @@ The same strict rules as the machine and job files ([hsim-setup.md](hsim-setup.m
 
 | Key | Value |
 | --- | --- |
-| `id` | lower-case letters, digits and `-`. A machine file names its profile by path and `id` (card C5). |
+| `id` | lower-case letters, digits and `-`. A version 4 machine file names its profile by path and `id` (`docs/formats/hsim-setup.md`, "Version 4"). |
 | `name` | text for people |
 | `placeholder` | `true` for a skeleton whose contents are not confirmed (the K1) |
 | `sources` | array of text: where the dialect facts come from (may be empty) |
@@ -114,7 +114,7 @@ The modal state at power-up. All keys required; each may be `"unset"`.
 | Key | Value |
 | --- | --- |
 | `h`, `d`, `t` | `[low, high]` integers (0 <= low <= high <= 99999), or `"unset"` |
-| `work_offsets` | array of names (`"G54"`) and patterns (`{"pattern": "G154 P{n}", "range": [1, 99]}`, `{n}` once) in canonical order, or `"unset"`. Names must be distinct after expansion. Job files' `work_offsets` keys are checked against them from `hsim.job/4` (card C5). |
+| `work_offsets` | array of names (`"G54"`) and patterns (`{"pattern": "G154 P{n}", "range": [1, 99]}`, `{n}` once) in canonical order, or `"unset"`. Names must be distinct after expansion. A job's `work_offsets` keys are checked against them before the run (pre-run check `register_not_in_profile`). |
 
 ## `settings`
 
@@ -242,4 +242,4 @@ keys `behaviour`, the parameters, `note`). Shortest round-trip numbers.
 | `controllers/infimaker_k1.controller.json` | `infimaker-k1-unknown` | **PLACEHOLDER.** The K1 controller is unknown (RFC 0010 section 6). Lexical rules, power-up modes and registers are all `"unset"`, no settings are declared, and the codes a "standard G-code" guess lists (G0 G1 G2 G3 G17 G21 G43 G54 G80 G81 G83 M3 M5 M6 M30) are all `"behaviour": "unset"`. Every K1 program is cannot verify. |
 
 Version 3 machine files are bound to the Haas classic profile by the `hsim.machine/3` format
-definition (RFC 0011 section 1; card C5 writes that into hsim-setup.md).
+definition (RFC 0011 section 1; `docs/formats/hsim-setup.md`, "Version 4").

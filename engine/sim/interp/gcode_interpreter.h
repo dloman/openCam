@@ -93,24 +93,10 @@ namespace controller {
 struct Dialect;  // engine/sim/controller/dialect.h
 }
 
-// Setting values of hsim.machine/3 files (engine/sim/setup/hsim_setup.h ControllerProfile). The
-// interpreter does not read these: it reads the dialect's settings (engine/sim/setup/v3_dialect.h
-// maps a /3 file onto them). They stay here until the /3 types move with card C5.
-// D-register measure (Haas Setting 40).
-enum class DOffsetMeasure { kUnset, kRadius, kDiameter };
-// Comp start-up / cancel type (Haas Setting 43; also the cutter_comp.h geometry). Type A:
-// perpendicular to the first / last contour element. Type B: the start-up / cancel line is offset
-// too and joined to the contour at the corner.
+// Comp start-up / cancel geometry (the dialect's comp startup setting, Haas Setting 43; used by
+// cutter_comp.h). Type A: perpendicular to the first / last contour element. Type B: the start-up /
+// cancel line is offset too and joined to the contour at the corner.
 enum class CompStartup { kUnset, kTypeA, kTypeB };
-// Haas Setting 27: direction G76/G77 shift the boring bar away from the wall.
-enum class BoringShift { kUnset, kXPlus, kXMinus, kYPlus, kYMinus };
-// Haas Setting 33: coordinate system style, which decides what G52 and G92 do (only HAAS is
-// modelled).
-enum class CoordinateSystemStyle { kUnset, kHaas, kFanuc, kYasnac };
-// G12/G13 tool path (machine file circular_pocket_path; see doPocket in the .cc).
-enum class CircularPocketPath { kUnset, kAssumedSemicircleLeadIn };
-// G72 (bolt holes along a line): where the first hole is.
-enum class BoltLineFirstHole { kUnset, kAtStartPoint, kOneSpacingFromStart };
 
 // ---- Rotary axes (V5 milestone M1, RFC 0010 sections 1, 2.3, 4 and 5) ----
 // A/B/C words are joint positions in joint mode on G0/G1: degrees in the program, radians in

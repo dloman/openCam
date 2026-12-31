@@ -104,7 +104,7 @@ inline const std::vector<std::string> kTodayKinds = {
     "comp_interference", "interpreter_warning",
     // V7 pre-run kinds (engine/sim/setup issueKindName).
     "machine_invalid", "machine_mismatch", "placeholder_data", "unsupported_profile", "unsupported_controller",
-    "cycle_not_in_dialect", "unknown_tool",
+    "controller_profile", "format_version", "cycle_not_in_dialect", "register_not_in_profile", "unknown_tool",
     "tool_number_out_of_range", "flute_length_missing", "tool_geometry_missing", "missing_length_offset",
     "missing_diameter_offset", "length_offset_not_tool", "diameter_offset_not_tool", "missing_work_offset",
     "work_offset_outside_travel", "tool_length_mismatch", "program_scan", "g52_at_start_unset",
@@ -190,6 +190,11 @@ using FileReader = std::string (*)(const std::string& workspacePath);
 
 Result<Manifest> loadManifest(const FileReader& readFile);
 // Reads the machine and job files with the V7 readers.
+// A version 4 machine file's controller profile, read through `readFile` from the path it names
+// (relative to `machinePath`) and attached; a failure stays in the file (profileLoadError), and the
+// pre-run check reports it. loadSetup calls it.
+void attachProfile(const FileReader& readFile, const std::string& machinePath, sim::setup::MachineFile& machine);
+
 Result<sim::setup::Setup> loadSetup(const FileReader& readFile, const std::string& machinePath,
                                     const std::string& jobPath);
 // The case's setup with its `overrides` applied to the parsed job: workOffsets (code -> [x, y, z])

@@ -286,6 +286,14 @@ std::vector<const CleanCase*> Manifest::allClean() const {
   return out;
 }
 
+void attachProfile(const FileReader& readFile, const std::string& machinePath, su::MachineFile& machine) {
+  if (machine.version == 3) return;
+  const std::string path = su::resolveRelativePath(machinePath, machine.controllerProfileRef.path);
+  const std::string text = readFile(path);
+  if (text.empty()) machine.profileLoadError = "cannot read " + path;
+  else (void)su::attachControllerProfile(machine, text);  // a failure is kept in profileLoadError
+}
+
 Result<su::Setup> loadSetup(const FileReader& readFile, const std::string& machinePath, const std::string& jobPath) {
   const std::string machineText = readFile(machinePath);
   if (machineText.empty()) return makeError(ErrorCode::kNotFound, "cannot read machine file " + machinePath);
@@ -293,6 +301,7 @@ Result<su::Setup> loadSetup(const FileReader& readFile, const std::string& machi
   if (jobText.empty()) return makeError(ErrorCode::kNotFound, "cannot read job file " + jobPath);
   auto machine = su::parseMachineFile(machineText);
   if (!machine.ok()) return makeError(machine.error().code, machinePath + ": " + machine.error().message);
+  attachProfile(readFile, machinePath, machine.value());
   auto job = su::parseJobFile(jobText);
   if (!job.ok()) return makeError(job.error().code, jobPath + ": " + job.error().message);
   return su::Setup{std::move(machine).value(), std::move(job).value()};

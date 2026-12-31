@@ -509,7 +509,7 @@ CAM_TEST(SimulationInputs, G72FirstHoleFromTheProfile) {
   const std::string prog = "G21 G90 G54 G17\nT1 M06\nG00 X0. Y0. Z10. S1000 M03\nG99 G81 Z-3. R2. F100. L0\n"
                            "G72 I10. J30. L3\nG80\nM30\n";
   Setup s = viseBasicSetup();
-  CAM_ASSERT(s.machine.profile.g72FirstHole == sim::BoltLineFirstHole::kUnset);
+  CAM_ASSERT(s.machine.profile.g72FirstHole == sim::setup::BoltLineFirstHole::kUnset);
   auto unset = buildSimulationInputs(s, {});
   CAM_ASSERT(unset.ok());
   CAM_EXPECT(settingOf(unset.value().options, "g72_first_hole") == "unset");
@@ -517,12 +517,12 @@ CAM_TEST(SimulationInputs, G72FirstHoleFromTheProfile) {
   CAM_EXPECT(!refused.ok() && refused.error().message.find("G72") != std::string::npos);
   double firstX[2] = {0, 0};
   int k = 0;
-  for (sim::BoltLineFirstHole v : {sim::BoltLineFirstHole::kAtStartPoint, sim::BoltLineFirstHole::kOneSpacingFromStart}) {
+  for (sim::setup::BoltLineFirstHole v : {sim::setup::BoltLineFirstHole::kAtStartPoint, sim::setup::BoltLineFirstHole::kOneSpacingFromStart}) {
     s.machine.profile.g72FirstHole = v;
     auto in = buildSimulationInputs(s, {});
     CAM_ASSERT(in.ok());
     CAM_EXPECT(settingOf(in.value().options, "g72_first_hole") ==
-               (v == sim::BoltLineFirstHole::kAtStartPoint ? "at_start_point" : "one_spacing_from_start"));
+               (v == sim::setup::BoltLineFirstHole::kAtStartPoint ? "at_start_point" : "one_spacing_from_start"));
     auto r = sim::interpret(prog, in.value().options);
     if (!r.ok()) testing::reportFailure(__FILE__, __LINE__, "G72 refused: " + r.error().message);
     CAM_ASSERT(r.ok());
@@ -684,8 +684,8 @@ CAM_TEST(SimulationInputs, ProfileSettingsReachTheInterpreter) {
   CAM_EXPECT(settingOf(o, "optional_stop") == "on");
   CAM_EXPECT(settingOf(o, "dwell_p_without_decimal") == "milliseconds");
   CAM_EXPECT(o.allowMachineCoordinateMoves && o.allowOffsetChanges);
-  s.machine.profile.g76G77Shift = sim::BoringShift::kUnset;
-  s.machine.profile.coordinateSystem = sim::CoordinateSystemStyle::kFanuc;
+  s.machine.profile.g76G77Shift = sim::setup::BoringShift::kUnset;
+  s.machine.profile.coordinateSystem = sim::setup::CoordinateSystemStyle::kFanuc;
   s.machine.profile.g154SelectsWorkOffset = YesNoSetting::kUnset;
   s.machine.profile.optionalStop = OnOffSetting::kOff;
   s.machine.profile.dwellPWithoutDecimal = DwellPWithoutDecimal::kSeconds;
@@ -864,7 +864,7 @@ CAM_TEST(SimulationInputs, MachineHomeAndPocketPath) {
   CAM_EXPECT(*o.homeG52AtStart == (Vec3{0, 0, 0}));
   CAM_EXPECT(o.homeLengthOffsets.at(1) == 95.0 && o.homeLengthOffsets.size() == 5);
   s.machine.profile.g28CancelsLengthOffset = YesNoSetting::kNo;
-  s.machine.profile.circularPocketPath = sim::CircularPocketPath::kUnset;
+  s.machine.profile.circularPocketPath = sim::setup::CircularPocketPath::kUnset;
   s.job.g52AtStart.reset();
   auto u = buildSimulationInputs(s, {});
   CAM_ASSERT(u.ok());

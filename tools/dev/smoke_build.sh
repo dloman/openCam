@@ -95,7 +95,8 @@ SETUP=(engine/sim/setup/hsim_setup.cc engine/sim/setup/hsim_setup_writer.cc engi
        engine/sim/setup/prerun_check.cc engine/sim/setup/v3_dialect.cc engine/tools/json_doc.cc
        engine/tools/tool_library_file.cc)
 build setup_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" "${SETUP[@]}" \
-  engine/sim/setup/setup_test_data.cc engine/sim/setup/hsim_setup_test.cc engine/sim/setup/prerun_check_test.cc
+  engine/sim/setup/setup_test_data.cc engine/sim/setup/hsim_setup_test.cc engine/sim/setup/prerun_check_test.cc \
+  engine/sim/setup/v4_setup_test.cc
 # Controller profiles (RFC 0011, card C2).
 CONTROLLER=("${CONTROLLER_LIB[@]}" "${JSON_DOC[@]}")
 build controller_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CONTROLLER[@]}" \
@@ -130,13 +131,15 @@ compile_only() {
   for f in "$@"; do echo "compile $f"; "$CXX" "${FLAGS[@]}" "${extra[@]}" -fsyntax-only "$f"; done
 }
 compile_only app/core_api/web/hsim_api.cc app/core_api/web/hsim_cycle_time.cc app/core_api/web/hsim_scene.cc \
+  app/core_api/web/shipped_profiles.cc \
   app/core_api/web/hsim_api_test.cc
 compile_only -Wno-missing-field-initializers -Wno-unused-parameter \
   tests/hsim/fault_set.cc tests/hsim/hsim_json.cc tests/hsim/fault_set_test.cc
 compile_only tests/hsim/large_program.cc tests/hsim/large_program_test.cc tests/hsim/large_program_bench.cc
 compile_only engine/sim/machine/machine_rotary_replay_test.cc
 # hsim parity baseline (RFC 0011, card C1): the dump links FCL (compile only); the text helpers run.
-compile_only tests/hsim/parity/parity_dump.cc tests/hsim/parity/parity_test.cc tests/hsim/parity/parity_update.cc
+compile_only tests/hsim/parity/parity_dump.cc tests/hsim/parity/parity_test.cc tests/hsim/parity/parity_update.cc \
+  tests/hsim/parity/parity_v4_test.cc
 build parity_text_test "${TESTING[@]}" "${MAIN[@]}" tests/hsim/parity/parity_text.cc tests/hsim/parity/parity_text_test.cc
 build fake_core_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CLDATA[@]}" "${FIXTURES[@]}" app/core_api/fake/fake_core.cc app/core_api/fake/fake_core_test.cc
 

@@ -84,7 +84,7 @@ setup::Setup viseSetup() {
   m.bodies.push_back(MachineBody{"spindle_nose", "head", setup::tessellate(nose).value(), Frame::identity()});
   mf.bodies.push_back(setup::BodySpec{"spindle_nose", "head", nose});
   mf.profile.control = "synthetic";
-  mf.profile.dOffsetMeasure = DOffsetMeasure::kDiameter;
+  mf.profile.dOffsetMeasure = setup::DOffsetMeasure::kDiameter;
   mf.profile.compStartup = CompStartup::kTypeA;
   mf.profile.compStyle = setup::CompStyle::kFanuc;
   mf.profile.g73Retract = 0.5;
@@ -94,8 +94,8 @@ setup::Setup viseSetup() {
   mf.profile.compMaxNonPlaneBlocks = 1;
   mf.profile.dwellPWithoutDecimal = setup::DwellPWithoutDecimal::kMilliseconds;
   // As fixtures/hsim test_vmc (machine format 3).
-  mf.profile.g76G77Shift = BoringShift::kXMinus;
-  mf.profile.coordinateSystem = CoordinateSystemStyle::kHaas;
+  mf.profile.g76G77Shift = setup::BoringShift::kXMinus;
+  mf.profile.coordinateSystem = setup::CoordinateSystemStyle::kHaas;
   mf.profile.g154SelectsWorkOffset = setup::YesNoSetting::kYes;
   mf.profile.optionalStop = setup::OnOffSetting::kOn;
 

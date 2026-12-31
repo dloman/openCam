@@ -98,6 +98,15 @@
  * STL machine bodies are not loaded (no STL reader yet): a machine file with an "stl" body gives
  * "cannot verify".
  *
+ * Setup file versions (RFC 0011 card C5; the result format is unchanged, so the revision stays 4):
+ * machine and job files may be version 3 or 4. A version 4 machine file names its controller
+ * profile by path; the browser cannot read files next to it, so the profile used is the one
+ * shipped with hsim (controllers/<name>.controller.json, app/core_api/web/shipped_profiles.h) whose
+ * file name equals the path's last component. No such profile, or one that does not load or does
+ * not accept the file's controller_settings, gives a pre-run issue "controller_profile" (cannot
+ * verify). The rotary keys of a version 4 machine file reach the interpreter; the browser does not
+ * pass them to the machine simulation yet, so rotary motions are "cannot verify" there.
+ *
  * Result JSON (version 3). Members may be ADDED in later minor revisions; readers must ignore
  * members they do not know.
  *   {

@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
+#include <memory>
 #include <optional>
 #include <set>
 #include <utility>
@@ -117,6 +119,7 @@ class Reader {
   // factor. Unit vectors (unitVec3) and integers are not scaled; angles are read only from
   // machine files, which are always mm (scale 1).
   void setLengthScale(double scale) { scale_ = scale; }
+  int version() const { return version_; }
   double lengthScale() const { return scale_; }
 
   // Number that must be > 0 and <= hi.
@@ -191,12 +194,15 @@ class Reader {
     if (!unknown.empty()) fail(ErrorCode::kParse, unknown.front(), "unknown field");
   }
 
-  // Checks the schema and units header of a file. Returns the length scale: 1 for "mm", 25.4
-  // for "inch" (only when `allowInch`).
-  double header(const Node& root, const char* schema, bool allowInch) {
+  // Checks the schema and units header of a file: `schema` (version 4) or `schemaV3`, the version
+  // read going to version(). Returns the length scale: 1 for "mm", 25.4 for "inch" (only when
+  // `allowInch`).
+  double header(const Node& root, const char* schema, const char* schemaV3, bool allowInch) {
     const std::string s = string(root, "", "schema");
-    if (ok() && s != schema)
-      fail(ErrorCode::kUnsupported, "schema", "expected \"" + std::string(schema) + "\", got \"" + s + "\"");
+    if (ok() && s == schemaV3) version_ = 3;
+    else if (ok() && s != schema)
+      fail(ErrorCode::kUnsupported, "schema",
+           "expected \"" + std::string(schema) + "\" or \"" + std::string(schemaV3) + "\", got \"" + s + "\"");
     const std::string u = string(root, "", "units");
     if (!ok()) return 1.0;
     if (u == "mm") return 1.0;
@@ -210,6 +216,7 @@ class Reader {
   std::string file_;
   std::optional<Error> error_;
   double scale_ = 1.0;
+  int version_ = 4;
 };
 
 // --- shapes ---------------------------------------------------------------------------------
@@ -428,17 +435,111 @@ MachineTiming readTiming(Reader& r, const Node& obj, const std::string& path) {
   return t;
 }
 
+// --- version 4 machine keys ------------------------------------------------------------------------
+
+// File names of RotaryInterpolation, RotaryWrap and RapidPath, in enum order (reader and writer).
+constexpr const char* kRotaryInterpolations[] = {"unset", "joint_linear"};
+constexpr const char* kRotaryWraps[] = {"unset", "not_continuous", "unwound", "shortest_path", "signed_direction"};
+constexpr const char* kRapidPaths[] = {"unset", "synchronized", "independent_axes"};
+
+// "controller_profile": {"path", "id"} (version 4).
+ControllerProfileRef readProfileRef(Reader& r, const Node& obj, const std::string& path) {
+  ControllerProfileRef ref;
+  ref.path = r.string(obj, path, "path", true, true);
+  ref.id = r.string(obj, path, "id", true, true);
+  r.noUnknownKeys(obj, path);
+  return ref;
+}
+
+// "controller_settings": {"<name>": true | false | number | "string" | "unset"} (version 4). Only
+// the JSON form is checked here: which names and values are allowed comes from the profile
+// (compile(), when the dialect is built).
+controller::SettingValues readSettings(Reader& r, const Node& obj, const std::string& path) {
+  using V = controller::SettingValue;
+  controller::SettingValues out;
+  for (const auto& [name, v] : obj.members()) {
+    const std::string p = at(path, name);
+    if (name.empty()) {
+      r.fail(ErrorCode::kInvalidArgument, p, "setting name must not be empty");
+      break;
+    }
+    if (v.isBool()) {
+      out[name] = V::of(v.boolean());
+    } else if (v.isNumber()) {
+      const double d = v.number();
+      if (!std::isfinite(d)) {
+        r.fail(ErrorCode::kInvalidArgument, p, "must be finite");
+        break;
+      }
+      out[name] = V::of(d);
+    } else if (v.isString()) {
+      out[name] = v.string() == "unset" ? V::unset() : V::of(v.string());
+    } else {
+      r.fail(ErrorCode::kParse, p, "expected true, false, a number, a string, or \"unset\"");
+      break;
+    }
+  }
+  return out;
+}
+
+// "rotary": {"<addr>": {"interpolation", "wrap"}} (version 4; RFC 0010 section 4). One entry per
+// rotary joint address, no other. "wrap": not_continuous (or unset) for a limited joint, not
+// not_continuous for a continuous one.
+std::map<std::string, RotaryAxisOptions> readRotary(Reader& r, const Node* obj, const MachineDefinition& m) {
+  std::map<std::string, RotaryAxisOptions> out;
+  std::map<std::string, const Joint*> joints;
+  for (const Link& l : m.links)
+    if (l.joint.type == JointType::kRotary) joints[l.address] = &l.joint;
+  if (joints.empty()) {
+    if (obj) r.fail(ErrorCode::kInvalidArgument, "rotary", "the machine has no rotary joint (remove the key)");
+    return out;
+  }
+  if (!obj) {
+    r.fail(ErrorCode::kParse, "rotary", "missing (required: the machine has rotary joints)");
+    return out;
+  }
+  if (!obj->isObject()) {
+    r.fail(ErrorCode::kParse, "rotary", "expected an object");
+    return out;
+  }
+  for (const auto& [addr, v] : obj->members()) {
+    const std::string p = at("rotary", addr);
+    auto j = joints.find(addr);
+    if (j == joints.end()) {
+      r.fail(ErrorCode::kInvalidArgument, p, "no rotary joint has this address");
+      break;
+    }
+    if (!v.isObject()) {
+      r.fail(ErrorCode::kParse, p, "expected {\"interpolation\": ..., \"wrap\": ...}");
+      break;
+    }
+    RotaryAxisOptions o;
+    o.interpolation = static_cast<RotaryInterpolation>(r.choice(v, p, "interpolation", kRotaryInterpolations));
+    o.wrap = static_cast<RotaryWrap>(r.choice(v, p, "wrap", kRotaryWraps));
+    r.noUnknownKeys(v, p);
+    if (!r.ok()) break;
+    if (!j->second->continuous && o.wrap != RotaryWrap::kUnset && o.wrap != RotaryWrap::kNotContinuous)
+      r.fail(ErrorCode::kInvalidArgument, at(p, "wrap"), "a limited joint is \"not_continuous\" (or \"unset\")");
+    else if (j->second->continuous && o.wrap == RotaryWrap::kNotContinuous)
+      r.fail(ErrorCode::kInvalidArgument, at(p, "wrap"), "the joint is continuous; \"not_continuous\" is for limited joints");
+    out[addr] = o;
+  }
+  for (const auto& [addr, j] : joints)
+    if (r.ok() && !out.count(addr)) r.fail(ErrorCode::kParse, at("rotary", addr), "missing (the machine has a rotary joint " + addr + ")");
+  return out;
+}
+
 // --- job file ------------------------------------------------------------------------------------
 
-// "1".."200" exactly (no sign, no leading zeros); 0 if not.
-int registerNumber(const std::string& key) {
-  if (key.empty() || key.size() > 3 || key[0] == '0') return 0;
+// "1".."max" exactly (no sign, no leading zeros); 0 if not.
+int registerNumber(const std::string& key, int max) {
+  if (key.empty() || key.size() > 4 || key[0] == '0') return 0;
   int v = 0;
   for (char c : key) {
     if (c < '0' || c > '9') return 0;
     v = v * 10 + (c - '0');
   }
-  return v <= kMaxOffsetRegister ? v : 0;
+  return v <= max ? v : 0;
 }
 
 // Canonical index of a work offset code: G54..G59 -> 0..5, "G154 P1".."G154 P99" -> 6..104.
@@ -456,15 +557,18 @@ int workOffsetIndex(std::string_view code) {
   return (v >= 1 && v <= 99) ? 5 + v : -1;
 }
 
+// Version 3: registers 1..200 (the Haas classic range). Version 4: 1..9999; the controller
+// profile's range is checked before the run.
 std::map<int, OffsetRegister> readRegisters(Reader& r, const Node& root, const char* key) {
+  const int max = r.version() == 3 ? kMaxOffsetRegister : kMaxOffsetRegisterV4;
   std::map<int, OffsetRegister> out;
   const Node* obj = r.object(root, "", key);
   if (!obj) return out;
   for (const auto& [k, v] : obj->members()) {
     const std::string path = at(key, k);
-    const int reg = registerNumber(k);
+    const int reg = registerNumber(k, max);
     if (reg == 0) {
-      r.fail(ErrorCode::kInvalidArgument, path, "register must be an integer 1.." + std::to_string(kMaxOffsetRegister));
+      r.fail(ErrorCode::kInvalidArgument, path, "register must be an integer 1.." + std::to_string(max));
       return out;
     }
     if (!v.isObject()) {
@@ -662,6 +766,9 @@ const char* jointTypeName(JointType type) { return kJointTypes[static_cast<int>(
 const char* toolChangerTypeName(ToolChangerType type) { return kToolChangerTypes[static_cast<int>(type)]; }
 const char* controllerFamilyName(ControllerFamily family) { return kControllers[static_cast<int>(family)]; }
 const char* g72FirstHoleName(BoltLineFirstHole value) { return kG72FirstHole[static_cast<int>(value)]; }
+const char* rotaryInterpolationName(RotaryInterpolation v) { return kRotaryInterpolations[static_cast<int>(v)]; }
+const char* rotaryWrapName(RotaryWrap v) { return kRotaryWraps[static_cast<int>(v)]; }
+const char* rapidPathName(RapidPath v) { return kRapidPaths[static_cast<int>(v)]; }
 
 // --- shapes -----------------------------------------------------------------------------------
 
@@ -713,15 +820,19 @@ Result<MachineFile> parseMachineFile(std::string_view json) {
   const Node& root = doc.value();
   if (!root.isObject()) return makeError(ErrorCode::kParse, "machine: expected a JSON object");
   Reader r("machine");
-  r.header(root, kMachineSchema, /*allowInch=*/false);
+  r.header(root, kMachineSchema, kMachineSchemaV3, /*allowInch=*/false);
   if (!r.ok()) return r.error();
 
   MachineFile f;
+  f.version = r.version();
+  const bool v3 = f.version == 3;
   MachineDefinition& m = f.machine;
   f.id = r.string(root, "", "id", true, true);
   f.description = r.string(root, "", "description", false);
   m.name = r.string(root, "", "name", true, true);
-  m.controller = static_cast<ControllerFamily>(r.choice(root, "", "controller", kControllers));
+  // Version 3 only: the controller family (the file then means the Haas classic profile when it is
+  // "haas"). Version 4 names its profile instead ("controller_profile" below).
+  if (v3) m.controller = static_cast<ControllerFamily>(r.choice(root, "", "controller", kControllers));
   m.maxSpindleRpm = r.positive(root, "", "max_spindle_rpm", 100000.0);
   m.toolCapacity = r.integer(root, "", "tool_capacity", 1, kMaxToolNumber);
 
@@ -825,10 +936,29 @@ Result<MachineFile> parseMachineFile(std::string_view json) {
     f.toolChanger = spec;
   }
 
-  if (const Node* p = r.object(root, "", "controller_profile")) f.profile = readProfile(r, *p, "controller_profile");
+  // Version 4 (RFC 0010 section 4): rotary axis behaviour, required exactly when a link has a
+  // rotary joint.
+  if (!v3 && r.ok()) {
+    f.rotary = readRotary(r, root.find("rotary"), m);
+    const bool rotaryJoints = !f.rotary.empty();
+    if (r.ok() && rotaryJoints)
+      f.rapidPath = static_cast<RapidPath>(r.choice(root, "", "rapid_path", kRapidPaths));
+    else if (r.ok() && root.find("rapid_path"))
+      r.fail(ErrorCode::kInvalidArgument, "rapid_path", "the machine has no rotary joint (remove the key)");
+  }
+
+  if (v3) {
+    if (const Node* p = r.object(root, "", "controller_profile")) f.profile = readProfile(r, *p, "controller_profile");
+  } else {
+    if (const Node* p = r.object(root, "", "controller_profile"))
+      f.controllerProfileRef = readProfileRef(r, *p, "controller_profile");
+    if (const Node* p = r.ok() ? r.object(root, "", "controller_settings") : nullptr)
+      f.controllerSettings = readSettings(r, *p, "controller_settings");
+  }
   if (const Node* t = r.object(root, "", "timing")) f.timing = readTiming(r, *t, "timing");
   if (const Node* s = r.object(root, "", "shop_rules")) {
-    f.shopRules.hMustMatchT = r.boolean(*s, "shop_rules", "h_must_match_t");
+    // Version 4: H = T is the controller's setting (Haas Setting 15), in controller_settings.
+    if (v3) f.shopRules.hMustMatchT = r.boolean(*s, "shop_rules", "h_must_match_t");
     f.shopRules.dMustMatchT = r.boolean(*s, "shop_rules", "d_must_match_t");
     // Optional (added after version 3 files were written): a feed in mm/min > 0, or "unset";
     // absent = "unset". Machine files are mm (scale 1).
@@ -863,7 +993,126 @@ Result<MachineFile> parseMachineFile(std::string_view json) {
     *axes[a] = {found->joint.min, found->joint.max, found->joint.maxFeed, found->joint.rapidRate};
   }
   if (Status s = validate(m); !s.ok()) return s.error();
+  if (!v3) applyClassicSettingsView(f);
   return f;
+}
+
+namespace {
+
+// Index of `text` in `names` (0, the "unset" entry of every table below, when absent).
+int indexOf(const std::string& text, std::initializer_list<const char*> names) {
+  int i = 0;
+  for (const char* n : names) {
+    if (text == n) return i;
+    ++i;
+  }
+  return 0;
+}
+
+}  // namespace
+
+void applyClassicSettingsView(MachineFile& f) {
+  using K = controller::SettingValue::Kind;
+  auto value = [&](const char* name) -> const controller::SettingValue* {
+    auto it = f.controllerSettings.find(name);
+    return it == f.controllerSettings.end() ? nullptr : &it->second;
+  };
+  auto text = [&](const char* name) -> std::string {
+    const auto* v = value(name);
+    return v && v->kind == K::kText ? v->text : std::string();
+  };
+  auto number = [&](const char* name) -> double {
+    const auto* v = value(name);
+    return v && v->kind == K::kNumber ? v->number : 0.0;
+  };
+  auto yesNo = [&](const char* name) {
+    const auto* v = value(name);
+    if (!v || v->kind != K::kBool) return YesNoSetting::kUnset;
+    return v->boolean ? YesNoSetting::kYes : YesNoSetting::kNo;
+  };
+  auto onOff = [&](const char* name) { return static_cast<OnOffSetting>(indexOf(text(name), {"unset", "off", "on"})); };
+
+  ControllerProfile p;
+  p.control = text("control");
+  p.powerUpUnits = text("power_up_units") == "inch" ? Units::kInch : Units::kMm;
+  p.dOffsetMeasure = static_cast<DOffsetMeasure>(indexOf(text("d_offset_measure"), {"unset", "radius", "diameter"}));
+  p.compStartup = static_cast<CompStartup>(indexOf(text("comp_startup"), {"unset", "type_a", "type_b"}));
+  p.compStyle = static_cast<CompStyle>(indexOf(text("comp_style"), {"unset", "fanuc", "yasnac"}));
+  p.g73Retract = number("g73_retract");
+  p.g83Clearance = number("g83_clearance");
+  p.g83RetractAboveR = number("g83_retract_above_r");
+  p.arcRadiusTolerance = number("arc_radius_tolerance");
+  // No switch position: '/' lines are scanned as if they run (the interpreter refuses them).
+  p.blockDelete = false;
+  if (const auto* b = value("block_delete")) {
+    if (b->kind == K::kBool) p.blockDelete = b->boolean;
+    else if (b->kind == K::kText && b->text == "either") p.blockDelete = p.blockDeleteEither = true;  // as /3 reads it
+  }
+  p.maxSubprogramNesting = static_cast<int>(number("max_subprogram_nesting"));
+  p.compMaxNonPlaneBlocks = static_cast<int>(number("comp_max_non_plane_blocks"));
+  p.dwellPWithoutDecimal =
+      static_cast<DwellPWithoutDecimal>(indexOf(text("dwell_p_without_decimal"), {"unset", "milliseconds", "seconds"}));
+  p.skipSameToolChange = onOff("skip_same_tool_change");
+  p.g76G77Shift = static_cast<BoringShift>(indexOf(text("g76_g77_shift"), {"unset", "x_plus", "x_minus", "y_plus", "y_minus"}));
+  switch (indexOf(text("coordinate_system"), {"unset", "persistent_through_reset", "fanuc", "yasnac"})) {
+    case 1: p.coordinateSystem = CoordinateSystemStyle::kHaas; break;
+    case 2: p.coordinateSystem = CoordinateSystemStyle::kFanuc; break;
+    case 3: p.coordinateSystem = CoordinateSystemStyle::kYasnac; break;
+    default: p.coordinateSystem = CoordinateSystemStyle::kUnset; break;
+  }
+  p.g154SelectsWorkOffset = yesNo("g154_selects_work_offset");
+  p.optionalStop = onOff("optional_stop");
+  p.g28CancelsLengthOffset = yesNo("g28_cancels_length_offset");
+  p.toolChangeXY = static_cast<ToolChangeXYSetting>(indexOf(text("tool_change_xy"), {"unset", "stay", "tool_change_position"}));
+  p.circularPocketPath = static_cast<CircularPocketPath>(indexOf(text("circular_pocket_path"), {"unset", "semicircle_lead_in"}));
+  p.g53IgnoresLengthOffset = yesNo("g53_ignores_length_offset");
+  p.g72FirstHole = static_cast<BoltLineFirstHole>(indexOf(text("g72_first_hole"), {"unset", "at_start_point", "one_spacing_from_start"}));
+  f.profile = p;
+  f.shopRules.hMustMatchT = yesNo("h_must_match_t") == YesNoSetting::kYes;
+}
+
+std::string resolveRelativePath(std::string_view fromFile, std::string_view relative) {
+  if (!relative.empty() && relative.front() == '/') return std::string(relative);
+  const std::size_t slash = fromFile.find_last_of('/');
+  const std::string joined = (slash == std::string_view::npos ? std::string() : std::string(fromFile.substr(0, slash + 1))) +
+                             std::string(relative);
+  std::vector<std::string> parts;
+  std::size_t i = 0;
+  while (i <= joined.size()) {
+    std::size_t end = joined.find('/', i);
+    if (end == std::string::npos) end = joined.size();
+    const std::string part = joined.substr(i, end - i);
+    if (part == "..") {
+      if (!parts.empty() && parts.back() != "..") parts.pop_back();
+      else parts.push_back(part);
+    } else if (!part.empty() && part != ".") {
+      parts.push_back(part);
+    }
+    i = end + 1;
+  }
+  std::string out;
+  for (const std::string& p : parts) out += (out.empty() ? "" : "/") + p;
+  return out;
+}
+
+Status attachControllerProfile(MachineFile& f, std::string_view text) {
+  if (f.version == 3)
+    return makeError(ErrorCode::kUnsupported,
+                     "an hsim.machine/3 file is bound to the Haas classic controller profile; it names no profile file");
+  f.loadedProfile.reset();
+  auto profile = controller::readControllerProfile(text);
+  if (!profile.ok()) {
+    f.profileLoadError = profile.error().message;
+    return profile.error();
+  }
+  if (profile.value().id != f.controllerProfileRef.id) {
+    f.profileLoadError = "the file's id is \"" + profile.value().id + "\", the machine file names \"" +
+                         f.controllerProfileRef.id + "\"";
+    return makeError(ErrorCode::kInvalidArgument, f.profileLoadError);
+  }
+  f.profileLoadError.clear();
+  f.loadedProfile = std::make_shared<const controller::ControllerProfile>(std::move(profile).value());
+  return Status::Ok();
 }
 
 bool isPlaceholder(const MachineFile& file, std::string_view field) {
@@ -902,7 +1151,7 @@ Result<JobFile> parseJobFile(std::string_view json) {
   Reader r("job");
   // Inch job files: every length is converted to mm here, once (x 25.4), so the values can be
   // typed exactly as the inch control shows them. Nothing downstream sees inch.
-  const double scale = r.header(root, kJobSchema, /*allowInch=*/true);
+  const double scale = r.header(root, kJobSchema, kJobSchemaV3, /*allowInch=*/true);
   if (!r.ok()) return r.error();
   const bool inch = scale != 1.0;
   r.setLengthScale(scale);
@@ -914,15 +1163,25 @@ Result<JobFile> parseJobFile(std::string_view json) {
   if (const Node* wo = r.object(root, "", "work_offsets")) {
     for (const auto& [code, v] : wo->members()) {
       const std::string path = at("work_offsets", code);
-      if (workOffsetIndex(code) < 0) {
+      // Version 3: the Haas classic names. Version 4: any name (no leading or trailing space);
+      // the pre-run check holds it against the controller profile's registers.work_offsets.
+      if (r.version() == 3 && workOffsetIndex(code) < 0) {
         r.fail(ErrorCode::kInvalidArgument, path, "unknown work offset; expected G54..G59 or \"G154 P1\"..\"G154 P99\"");
+        break;
+      }
+      if (code.empty() || code.front() == ' ' || code.back() == ' ') {
+        r.fail(ErrorCode::kInvalidArgument, path, "work offset name must not be empty or start or end with a space");
         break;
       }
       j.workOffsets.push_back({code, r.vec3Value(v, path)});
       if (!r.ok()) break;
     }
+    // Known names first in their canonical order, then any other name by name.
     std::sort(j.workOffsets.begin(), j.workOffsets.end(), [](const WorkOffset& a, const WorkOffset& b) {
-      return workOffsetIndex(a.code) < workOffsetIndex(b.code);
+      const int ia = workOffsetIndex(a.code), ib = workOffsetIndex(b.code);
+      if ((ia < 0) != (ib < 0)) return ib < 0;
+      if (ia >= 0) return ia < ib;
+      return a.code < b.code;
     });
   }
   if (r.ok()) j.lengthOffsets = readRegisters(r, root, "length_offsets");
@@ -1047,6 +1306,28 @@ Result<JobFile> parseJobFile(std::string_view json) {
     else r.fail(ErrorCode::kParse, "g52_at_start", "expected [x, y, z] or \"unset\"");
   }
   if (r.ok()) j.boringBars = readBoringBars(r, root, j);
+  // Version 4 (RFC 0010 section 4): {"<addr>": degrees} or "unset"; optional (absent = unset).
+  if (const Node* w = r.ok() && r.version() == 4 ? r.member(root, "", "work_offset_pose_deg", false) : nullptr) {
+    const std::string wp = "work_offset_pose_deg";
+    if (w->isString() && w->string() == "unset") {
+      j.workOffsetPose.clear();
+    } else if (!w->isObject()) {
+      r.fail(ErrorCode::kParse, wp, "expected {\"B\": degrees, ...} or \"unset\"");
+    } else {
+      // An angle has no length unit: never scaled.
+      const double saved = r.lengthScale();
+      r.setLengthScale(1.0);
+      for (const auto& [addr, v] : w->members()) {
+        if (addr != "A" && addr != "B" && addr != "C") {
+          r.fail(ErrorCode::kInvalidArgument, at(wp, addr), "expected a rotary address A, B or C");
+          break;
+        }
+        j.workOffsetPose[addr] = degToRad(r.numberValue(v, at(wp, addr), -36000.0, 36000.0));
+        if (!r.ok()) break;
+      }
+      r.setLengthScale(saved);
+    }
+  }
   if (r.ok()) j.placeholders = readPlaceholders(r, root);
   r.noUnknownKeys(root, "");
   if (!r.ok()) return r.error();

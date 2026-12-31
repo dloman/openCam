@@ -40,6 +40,7 @@
 #include "app/core_api/web/hsim_cycle_time.h"
 #include "app/core_api/web/hsim_scene.h"
 #include "app/core_api/web/json_write.h"
+#include "app/core_api/web/shipped_profiles.h"
 #include "engine/adapters/fcl/fcl_collision_world.h"
 #include "engine/sim/interp/gcode_interpreter.h"
 #include "engine/sim/machine/machine_sim.h"
@@ -94,6 +95,24 @@ Located locate(const std::string& message) {
 std::string baseName(std::string_view path) {
   const std::size_t slash = path.find_last_of("/\\");
   return std::string(slash == std::string_view::npos ? path : path.substr(slash + 1));
+}
+
+// A version 4 machine file names its controller profile by path; the browser cannot read files
+// next to it, so the profile is the shipped one of the same file name (shipped_profiles.h). When
+// there is none, or it does not load, the reason stays in the machine file and the pre-run check
+// reports "controller profile '<path>' did not load: ..." (cannot verify).
+void attachShippedProfile(su::MachineFile& mf) {
+  if (mf.version == 3) return;
+  const std::string name = baseName(mf.controllerProfileRef.path);
+  if (const ShippedProfile* p = findShippedProfile(name)) {
+    (void)su::attachControllerProfile(mf, p->text);  // a failure is kept in mf.profileLoadError
+    return;
+  }
+  std::string list;
+  for (std::size_t i = 0; i < detail::kShippedProfileCount; ++i)
+    list += (i ? ", " : "") + std::string(detail::kShippedProfiles[i].fileName);
+  mf.profileLoadError = "hsim in the browser loads only the controller profiles shipped with it (" + list + "); \"" +
+                        name + "\" is not one of them";
 }
 
 using json::num;
@@ -656,7 +675,9 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
   if (!machine.ok()) addInput("machine_file", "cannot_verify", machine.error().message);
   if (!job.ok()) addInput("job_file", "cannot_verify", job.error().message);
   if (!machine.ok() || !job.ok()) return render(issues, ctx, blob);
-  const su::Setup setup{std::move(machine).value(), std::move(job).value()};
+  su::MachineFile machineFile = std::move(machine).value();
+  attachShippedProfile(machineFile);
+  const su::Setup setup{std::move(machineFile), std::move(job).value()};
   ctx.setup = &setup;
   for (const su::BodySpec& b : setup.machine.bodies)
     if (b.shape.kind == su::ShapeKind::kStl)

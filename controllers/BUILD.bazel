@@ -4,8 +4,9 @@ package(default_visibility = ["//visibility:public"])
 
 # Controller profiles, format hsim.controller/1 (RFC 0011, docs/formats/hsim-controller.md): the
 # G-code dialect of each control generation as data. Read by engine/sim/controller. hsim.machine/3
-# files mean the Haas classic profile (embedded by //engine/sim/interp:haas_profile); /4 files will
-# name theirs (card C5).
+# files mean the Haas classic profile (embedded by //engine/sim/interp:haas_profile); /4 files name
+# theirs by path (the caller loads it; the browser uses these files, embedded by
+# //app/core_api/web:shipped_profiles_json).
 #   haas_classic.controller.json   the Haas classic control, exactly the dialect the interpreter
 #                                  accepted before RFC 0011 (coverage test in engine/sim/controller)
 #   infimaker_k1.controller.json   PLACEHOLDER skeleton: every meaning "unset" (cannot verify)

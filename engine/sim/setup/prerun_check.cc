@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <memory>
 #include <cmath>
 #include <optional>
 #include <set>
@@ -225,6 +226,12 @@ Setup withBlockDelete(const Setup& setup, BlockDeleteRun run) {
   Setup s = setup;
   s.machine.profile.blockDelete = run != BlockDeleteRun::kOff;
   s.machine.profile.blockDeleteEither = false;
+  // Version 4: the setting itself (the dialect is compiled from controller_settings).
+  if (s.machine.version != 3) {
+    auto it = s.machine.controllerSettings.find("block_delete");
+    if (it != s.machine.controllerSettings.end())
+      it->second = controller::SettingValue::of(run != BlockDeleteRun::kOff);
+  }
   return s;
 }
 
@@ -261,7 +268,10 @@ const char* issueKindName(IssueKind kind) {
     case IssueKind::kPlaceholderData: return "placeholder_data";
     case IssueKind::kUnsupportedProfile: return "unsupported_profile";
     case IssueKind::kUnsupportedController: return "unsupported_controller";
+    case IssueKind::kControllerProfile: return "controller_profile";
+    case IssueKind::kFormatVersion: return "format_version";
     case IssueKind::kCycleNotInDialect: return "cycle_not_in_dialect";
+    case IssueKind::kRegisterNotInProfile: return "register_not_in_profile";
     case IssueKind::kUnknownTool: return "unknown_tool";
     case IssueKind::kToolNumberOutOfRange: return "tool_number_out_of_range";
     case IssueKind::kFluteLengthMissing: return "flute_length_missing";
@@ -308,31 +318,93 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
     if (m.bodies[i].mesh.triangleCount() == 0)
       add(Severity::kError, IssueKind::kMachineInvalid,
           "machine body \"" + m.bodies[i].name + "\" has no mesh (STL not loaded?)");
-  // Controller: hsim simulates only a dialect it implements (implementedDialects(), the one place
-  // that lists them). Any other controller may read the program differently from what the
-  // interpreter models, so nothing it says can be checked.
-  const ImplementedDialect* dialect = findImplementedDialect(m.controller);
-  if (!dialect) {
-    std::string known;
-    for (const ImplementedDialect& d : implementedDialects())
-      known += (known.empty() ? "" : ", ") + std::string("\"") + controllerFamilyName(d.controller) + "\" (" + d.name + ")";
-    add(Severity::kCannotVerify, IssueKind::kUnsupportedController,
-        std::string("machine controller \"") + controllerFamilyName(m.controller) +
-            "\": hsim implements no G-code dialect for this controller, so it cannot tell what the control will do "
-            "with the program (implemented: " + known + ")");
+  // Controller. The dialect the machine file means (machineDialect): version 3 is the Haas classic
+  // profile, version 4 the profile the file names. nullptr when it does not compile, or for a /3
+  // file whose controller is not Haas (it means no dialect hsim has).
+  std::shared_ptr<const controller::Dialect> dialect;
+  if (mf.version == 3) {
+    // Version 3: hsim simulates only a dialect it implements (implementedDialects(), the one place
+    // that lists them). Any other controller may read the program differently from what the
+    // interpreter models, so nothing it says can be checked.
+    const ImplementedDialect* implemented = findImplementedDialect(m.controller);
+    if (!implemented) {
+      std::string known;
+      for (const ImplementedDialect& d : implementedDialects())
+        known += (known.empty() ? "" : ", ") + std::string("\"") + controllerFamilyName(d.controller) + "\" (" + d.name + ")";
+      add(Severity::kCannotVerify, IssueKind::kUnsupportedController,
+          std::string("machine controller \"") + controllerFamilyName(m.controller) +
+              "\": hsim implements no G-code dialect for this controller, so it cannot tell what the control will do "
+              "with the program (implemented: " + known + ")");
+    } else {
+      // capabilities.cycles is a post setting (which cycles the post writes); it never changes what
+      // hsim simulates, but it must be a subset of the cycles the control's dialect implements
+      // (RFC 0011 decision 3).
+      for (const std::string& c : m.capabilities.cycles)
+        if (std::find(implemented->cycles.begin(), implemented->cycles.end(), c) == implemented->cycles.end()) {
+          std::string list;
+          for (const std::string& k : implemented->cycles) list += (list.empty() ? "" : " ") + k;
+          add(Severity::kCannotVerify, IssueKind::kCycleNotInDialect,
+              "capabilities.cycles names \"" + c + "\", which the " + implemented->name +
+                  " does not implement (it implements: " + list +
+                  "); the post could write a cycle the control would refuse");
+        }
+      // RFC 0010 section 4: the rotary keys (wrap, interpolation, rapid path) exist only in /4, so
+      // a /3 file cannot say how its rotary axes move.
+      if (std::any_of(m.links.begin(), m.links.end(), [](const Link& l) { return l.joint.type == JointType::kRotary; }))
+        add(Severity::kCannotVerify, IssueKind::kFormatVersion,
+            "rotary machine needs hsim.machine/4: a version 3 file cannot say how its rotary axes move (rotary, "
+            "rapid_path)");
+      auto d = machineDialect(mf);
+      if (d.ok()) dialect = d.value();
+      else add(Severity::kCannotVerify, IssueKind::kControllerProfile, d.error().message);
+    }
   } else {
-    // capabilities.cycles is a post setting (which cycles the post writes); it never changes what
-    // hsim simulates, but it must be a subset of the cycles the control's dialect implements
-    // (RFC 0011 decision 3).
-    for (const std::string& c : m.capabilities.cycles)
-      if (std::find(dialect->cycles.begin(), dialect->cycles.end(), c) == dialect->cycles.end()) {
-        std::string list;
-        for (const std::string& k : dialect->cycles) list += (list.empty() ? "" : " ") + k;
+    // Version 4: the named profile must load and compile with the file's settings (RFC 0011
+    // section 1; replaces RFC 0010 card V19's "refuse every controller but haas").
+    auto d = machineDialect(mf);
+    if (!d.ok()) {
+      add(Severity::kCannotVerify, IssueKind::kControllerProfile, d.error().message);
+    } else {
+      dialect = d.value();
+      if (Status c = controller::checkPostCycles(*dialect, m.capabilities.cycles); !c.ok())
         add(Severity::kCannotVerify, IssueKind::kCycleNotInDialect,
-            "capabilities.cycles names \"" + c + "\", which the " + dialect->name +
-                " does not implement (it implements: " + list +
-                "); the post could write a cycle the control would refuse");
+            c.error().message + "; the post could write a cycle the control would refuse");
+    }
+  }
+  // The job's registers against the control's (RFC 0011 section 1): work offset names and H / D
+  // numbers. A /3 job read with the Haas names and ranges always passes on a Haas profile.
+  if (dialect) {
+    const std::string profileName = "the controller profile \"" + dialect->id + "\"";
+    if (dialect->workOffsetsUnset) {
+      if (!job.workOffsets.empty())
+        add(Severity::kCannotVerify, IssueKind::kRegisterNotInProfile,
+            profileName + " does not say which work offsets the control has (registers.work_offsets unset), so the "
+            "job's work offsets cannot be checked");
+    } else {
+      for (const WorkOffset& w : job.workOffsets)
+        if (std::find(dialect->workOffsets.begin(), dialect->workOffsets.end(), w.code) == dialect->workOffsets.end())
+          add(Severity::kError, IssueKind::kRegisterNotInProfile,
+              "work_offsets \"" + w.code + "\" is not a work offset of " + profileName + " (registers.work_offsets)");
+    }
+    auto checkRange = [&](const controller::Resolved& range, char letter, const std::map<int, OffsetRegister>& regs,
+                          const char* key) {
+      if (regs.empty()) return;
+      const std::string what = std::string(1, static_cast<char>(std::tolower(letter)));
+      if (range.unset() || range.value.kind != controller::ParamValue::Kind::kIntRange) {
+        add(Severity::kCannotVerify, IssueKind::kRegisterNotInProfile,
+            profileName + " does not give the control's " + std::string(1, letter) + " register range (registers." + what +
+                " unset), so " + key + " cannot be checked");
+        return;
       }
+      for (const auto& [n, r] : regs)
+        if (n < range.value.lo || n > range.value.hi)
+          add(Severity::kError, IssueKind::kRegisterNotInProfile,
+              std::string(key) + " " + reg(letter, n) + " is outside the control's " + std::string(1, letter) +
+                  " registers " + std::to_string(range.value.lo) + ".." + std::to_string(range.value.hi) + " (" +
+                  profileName + ", registers." + what + ")");
+    };
+    checkRange(dialect->hRegisters, 'H', job.lengthOffsets, "length_offsets");
+    checkRange(dialect->dRegisters, 'D', job.diameterOffsets, "diameter_offsets");
   }
   if (job.machineId != mf.id)
     add(Severity::kError, IssueKind::kMachineMismatch,
@@ -438,8 +510,20 @@ std::vector<Issue> prerunCheck(const Setup& setup, const ProgramUsage& usage) {
       addAt(Severity::kError, IssueKind::kMissingWorkOffset, w.program, w.line, w.code + " is used but not set in the job");
     usedCodes.insert(w.code);
   }
-  // Haas power-up offset is G54: a program that never states one runs in G54.
-  if (usedCodes.empty()) usedCodes.insert("G54");
+  // A program that never states a work offset runs in the control's power-up offset (the dialect's
+  // power_up.work_offset; G54 on the Haas classic control). Not known (no dialect, or unset): it
+  // could be any of them, so every work offset is checked.
+  if (usedCodes.empty()) {
+    const controller::Resolved* pu = nullptr;
+    if (dialect) {
+      auto it = dialect->powerUp.find("work_offset");
+      if (it != dialect->powerUp.end() && it->second.value.kind == controller::ParamValue::Kind::kText) pu = &it->second;
+    }
+    if (pu) usedCodes.insert(pu->value.text);
+    else if (mf.version == 3) usedCodes.insert("G54");  // a /3 file means the Haas classic control
+    else
+      for (const WorkOffset& w : job.workOffsets) usedCodes.insert(w.code);
+  }
   std::map<int, const WordUse*> usedH;  // H register -> first use
   for (const WordUse& h : usage.lengthOffsets) usedH.emplace(h.value, &h);
   for (const WorkOffset& w : job.workOffsets) {
@@ -574,12 +658,18 @@ Result<SimulationInputs> buildSimulationInputs(const Setup& setup, const std::ma
                      "(choose a position per run with withBlockDelete)");
   SimulationInputs in;
   InterpOptions& o = in.options;
-  // The controller: the Haas classic profile with the file's controller_profile values (v3_dialect.h).
-  // Every setting the interpreter reads (units, cycle clearances, comp, dwell units, G28 / G53 tool
-  // length, block delete switch of this run...) comes from it; values in the files are in mm.
-  auto dialect = v3Dialect(setup.machine);
+  // The controller (v3_dialect.h): a /3 file means the Haas classic profile with its
+  // controller_profile values, a /4 file the profile it names (attached by the caller) with its
+  // controller_settings. Every setting the interpreter reads (units, cycle clearances, comp, dwell
+  // units, G28 / G53 tool length, block delete switch of this run...) comes from it; values in the
+  // files are in mm.
+  auto dialect = setup.machine.version == 3 ? v3Dialect(setup.machine) : machineDialect(setup.machine);
   if (!dialect.ok()) return dialect.error();
   o.dialect = dialect.value();
+  // Rotary axes (/4 files, RFC 0010 section 4): how each moves, and the rapid path. A /3 file has
+  // none (its rotary machine is "cannot verify" before the run).
+  o.rotaryAxes = setup.machine.rotary;
+  o.rapidPath = setup.machine.rapidPath;
   // Machine home in program coordinates after G28 (so G91 words after G28 can be placed): the
   // job's work offsets, G52 at start (unset: home stays unknown) and H values (geometry + wear).
   for (const WorkOffset& w : setup.job.workOffsets) o.homeWorkOffsets[w.code] = w.value;

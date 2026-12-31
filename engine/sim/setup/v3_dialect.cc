@@ -22,12 +22,8 @@ V yesNo(YesNoSetting s) { return s == YesNoSetting::kUnset ? unset() : V::of(s =
 
 }  // namespace
 
-Result<ctl::SettingValues> v3SettingValues(const MachineFile& machine) {
+ctl::SettingValues v3Settings(const MachineFile& machine) {
   const ControllerProfile& p = machine.profile;
-  if (p.blockDeleteEither)
-    return makeError(ErrorCode::kInvalidArgument,
-                     "controller_profile.block_delete: \"either\" is two runs, not one setting (choose the position "
-                     "of each run with withBlockDelete)");
   ctl::SettingValues v;
   v["control"] = V::of(p.control);
   v["power_up_units"] = text(p.powerUpUnits == Units::kInch ? "inch" : "mm");
@@ -50,7 +46,7 @@ Result<ctl::SettingValues> v3SettingValues(const MachineFile& machine) {
   v["g83_clearance"] = number(p.g83Clearance);
   v["g83_retract_above_r"] = number(p.g83RetractAboveR);
   v["arc_radius_tolerance"] = number(p.arcRadiusTolerance);
-  v["block_delete"] = V::of(p.blockDelete);
+  v["block_delete"] = p.blockDeleteEither ? text("either") : V::of(p.blockDelete);
   v["max_subprogram_nesting"] = number(p.maxSubprogramNesting);
   v["comp_max_non_plane_blocks"] = number(p.compMaxNonPlaneBlocks);
   switch (p.dwellPWithoutDecimal) {
@@ -92,6 +88,14 @@ Result<ctl::SettingValues> v3SettingValues(const MachineFile& machine) {
   return v;
 }
 
+Result<ctl::SettingValues> v3SettingValues(const MachineFile& machine) {
+  if (machine.profile.blockDeleteEither)
+    return makeError(ErrorCode::kInvalidArgument,
+                     "controller_profile.block_delete: \"either\" is two runs, not one setting (choose the position "
+                     "of each run with withBlockDelete)");
+  return v3Settings(machine);
+}
+
 Result<std::shared_ptr<const ctl::Dialect>> v3Dialect(const MachineFile& machine) {
   auto values = v3SettingValues(machine);
   if (!values.ok()) return values.error();
@@ -99,6 +103,24 @@ Result<std::shared_ptr<const ctl::Dialect>> v3Dialect(const MachineFile& machine
   if (!profile.ok()) return profile.error();
   auto d = ctl::compile(profile.value(), values.value(), "controller_profile");
   if (!d.ok()) return d.error();
+  return std::make_shared<const ctl::Dialect>(std::move(d).value());
+}
+
+Result<std::shared_ptr<const ctl::Dialect>> machineDialect(const MachineFile& machine) {
+  if (machine.version == 3) {
+    const auto& profile = haasClassicProfile();
+    if (!profile.ok()) return profile.error();
+    auto d = ctl::compile(profile.value(), v3Settings(machine), "controller_profile");
+    if (!d.ok()) return d.error();
+    return std::make_shared<const ctl::Dialect>(std::move(d).value());
+  }
+  const std::string head = "controller profile '" + machine.controllerProfileRef.path + "' did not load: ";
+  if (!machine.loadedProfile)
+    return makeError(ErrorCode::kNotFound,
+                     head + (machine.profileLoadError.empty() ? std::string("the profile file was not loaded")
+                                                              : machine.profileLoadError));
+  auto d = ctl::compile(*machine.loadedProfile, machine.controllerSettings, "controller_settings");
+  if (!d.ok()) return makeError(d.error().code, head + d.error().message);
   return std::make_shared<const ctl::Dialect>(std::move(d).value());
 }
 

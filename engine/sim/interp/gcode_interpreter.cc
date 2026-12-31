@@ -2272,7 +2272,7 @@ class Machine {
     if (feed_ <= 0.0) return err(K::kControlAlarm, name + " without feed rate");
     cycleCode_ = code.number();
     patternCode_ = 0;
-    // Path (CircularPocketPath::kAssumedSemicircleLeadIn), ASSUMPTION for the machinist to confirm
+    // Path (setting circular_pocket_path "semicircle_lead_in"), ASSUMPTION for the machinist to confirm
     // on the control's graphics: per loop, Z (absolute, or the G91 increment) at F at the centre C;
     // then a half circle of radius r/2 about C + (r/2, 0) from C to C + (r, 0); the full circle of
     // radius r about C (as two half circles); a half circle about C + (r/2, 0) back to C. All arcs

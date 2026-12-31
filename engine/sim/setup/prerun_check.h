@@ -114,13 +114,13 @@ const char* blockDeleteRunName(BlockDeleteRun run);  // "on" | "off" | "both"
 
 // --- Dialects hsim implements ----------------------------------------------------------------
 
-// The G-code dialects hsim's interpreter (engine/sim/interp) and machine model implement, and
-// the machine file "controller" value that selects each. This table is the ONE place that says
-// which controllers hsim can check (inventory gap 2) and which canned cycles each dialect knows
-// (gap 3, RFC 0011 decision 3); no code compares the controller to a value anywhere else. Until
-// RFC 0011's controller profiles exist it holds one row, the Haas classic dialect. A machine
-// whose controller has no row is refused before the run (unsupported_controller); a
-// capabilities.cycles entry its dialect does not list is refused (cycle_not_in_dialect).
+// Version 3 machine files only. The G-code dialects a /3 file's "controller" value can select. A
+// /3 file means the Haas classic profile, so this table has one row; no code compares the
+// controller to a value anywhere else. A /3 machine whose controller has no row is refused before
+// the run (unsupported_controller); a capabilities.cycles entry the row does not list is refused
+// (cycle_not_in_dialect). A /4 file names its controller profile instead: the pre-run check
+// compiles it (machineDialect, v3_dialect.h; controller_profile when it does not load) and holds
+// capabilities.cycles against the profile's cycles (controller::checkPostCycles).
 struct ImplementedDialect {
   ControllerFamily controller = ControllerFamily::kHaas;  // machine file "controller"
   std::string name;                   // for messages
@@ -144,8 +144,11 @@ enum class IssueKind {
   kMachineMismatch,           // job.machineId != machine.id
   kPlaceholderData,           // the machine or job file has values that are not measured
   kUnsupportedProfile,        // a controller profile value the interpreter cannot honour
-  kUnsupportedController,     // the machine file's controller has no dialect hsim implements
+  kUnsupportedController,     // a /3 machine file's controller has no dialect hsim implements
+  kControllerProfile,         // the machine's controller profile did not load or compile (RFC 0011)
+  kFormatVersion,             // the file version cannot say what the run needs (a /3 rotary machine)
   kCycleNotInDialect,         // capabilities.cycles names a cycle the controller's dialect lacks
+  kRegisterNotInProfile,      // a job work offset or H / D register the controller profile does not have
   kUnknownTool,               // T called by the program, not in the job
   kToolNumberOutOfRange,      // job tool number above the machine's tool capacity
   kFluteLengthMissing,        // tool without a flute length (non-flute contact needs it)
@@ -196,9 +199,12 @@ struct SimulationInputs {
 // block_delete is "either" (blockDeleteEither: choose the position of each run with
 // withBlockDelete first, see blockDeleteRuns).
 //
-// Profile -> InterpOptions::dialect: the Haas classic controller profile compiled with the file's
-// controller_profile values (v3Dialect, v3_dialect.h); an error there (a value the profile does not
-// accept) is returned. The interpreter reads every setting from it.
+// Profile -> InterpOptions::dialect: for a /3 file the Haas classic controller profile compiled with
+// the file's controller_profile values (v3Dialect), for a /4 file the profile it names compiled with
+// its controller_settings (machineDialect; the caller attached it with attachControllerProfile); an
+// error there is returned ("controller profile '<path>' did not load: ..." for /4). The interpreter
+// reads every setting from it. Machine rotary / rapid_path (/4) -> InterpOptions::rotaryAxes /
+// rapidPath.
 // Job -> InterpOptions: work offsets, G52 at start and H totals -> homeWorkOffsets /
 // homeG52AtStart / homeLengthOffsets (program position of machine home after G28). allowOffsetChanges and
 // allowMachineCoordinateMoves are true: the machine model (V4) places G53 moves and applies

@@ -9,8 +9,9 @@
 // and alarms resolved the same way.
 //
 // The interpreter dispatches on a Dialect (InterpOptions::dialect, card C3) and reads every setting
-// value from it (card C4). engine/sim/setup compiles one for each hsim.machine/3 file from the Haas
-// classic profile; the machine model does not read it yet (card C6).
+// value from it (card C4). engine/sim/setup compiles one for each machine file (machineDialect:
+// hsim.machine/3 from the Haas classic profile, /4 from the profile it names, card C5); the machine
+// model does not read it yet (card C6).
 //
 // Contract:
 // - compile() checks the setting values against the declarations: every declared setting must have
