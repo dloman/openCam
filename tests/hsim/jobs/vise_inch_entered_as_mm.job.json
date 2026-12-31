@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/3",
+  "schema": "hsim.job/4",
   "units": "inch",
   "description": "Fault setup (tests/hsim F25): a job file marked inch whose numbers were copied from the mm job vise_basic, so the reader scales every one of them by 25.4 (G54 X -350 in = -8890 mm). Only the short tool T5 is listed: its H5 60 in = 1524 mm is still under the 2000 mm register bound, the 95 mm tools would be refused by the reader. Test data, not measurements of the shop's machine.",
   "machine_id": "test-vmc-synthetic",

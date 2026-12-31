@@ -310,6 +310,7 @@ CAM_TEST(HsimFaultSet, UnsetMachineKeysFailClosed) {
     if (w.unsetToolChange) p.toolChangeXY = ToolChangeXYSetting::kUnset;
     if (w.unsetG28) p.g28CancelsLengthOffset = YesNoSetting::kUnset;
     if (w.unsetPocket) p.circularPocketPath = sim::setup::CircularPocketPath::kUnset;
+    settingsFromClassicView(s.value().machine);
     const auto findings = runToday(c->programText, s.value());
     const Finding* first = firstBlocking(findings);
     CAM_ASSERT(first != nullptr);
@@ -324,6 +325,7 @@ CAM_TEST(HsimFaultSet, UnsetMachineKeysFailClosed) {
     auto s = loadSetupForCase(&readWorkspaceFile, *m, *c);
     CAM_ASSERT(s.ok());
     s.value().machine.profile.circularPocketPath = sim::setup::CircularPocketPath::kUnset;
+    settingsFromClassicView(s.value().machine);
     const auto findings = runToday(c->programText, s.value());
     const Finding* first = firstBlocking(findings);
     CAM_ASSERT(first != nullptr);

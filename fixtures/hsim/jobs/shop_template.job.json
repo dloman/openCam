@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/3",
+  "schema": "hsim.job/4",
   "units": "inch",
   "description": "TEMPLATE for a job on the shop's Haas (classic control in INCH). Every number is a PLACEHOLDER to be replaced with the values on the control's screens, in inch, exactly as shown: work offsets from the WORK ZERO OFFSET page (G54 found on the stock with the Haimer), H values from the TOOL OFFSET page (T1, the Haimer at zero-zero, is the reference tool with H1 = 0; every other tool is touched off on the table tool setter by the macro, so its H is its length minus the Haimer's and may be positive or negative), D values from the same page (Setting 40: diameter), the boring bar (T4, job key boring_bars) measured on the bar with its oriented insert direction left \"unset\" until it is read off the machine, the Haimer's length at zero-zero, and each tool's real gauge length (gauge line to tip) and holder. Copy this file per job, fill it in, delete each value's entry from placeholders, and hsim stops reporting 'cannot verify' for it. Until then every run is 'cannot verify'. See docs/formats/hsim-setup.md.",
   "machine_id": "shop-haas-vmc",

@@ -827,6 +827,29 @@ CAM_TEST(HsimApi, ValidateSetupReadsFilesOnly) {
   CAM_EXPECT(has(out, "\"machine\":{\"ok\":false,\"error\":\"machine: "));
 }
 
+// Revision 4 (card C5a): hsim_convert_setup converts a /3 file only when asked, with the proof of
+// engine/sim/setup/convert_v3.h; the result is what the command line converter writes (with the
+// profile next to the machine file).
+CAM_TEST(HsimApi, ConvertSetup) {
+  const std::string v3Machine = file("fixtures/hsim/v3/shop_haas_vmc.machine.json");
+  std::string out = hsim_convert_setup(v3Machine.c_str());
+  CAM_EXPECT(has(out, "{\"apiVersion\":3,\"apiRevision\":4,\"ok\":true,\"kind\":\"machine\",\"converted\":true,\"text\":\"{\\n  \\\"schema\\\": \\\"hsim.machine/4\\\""));
+  CAM_EXPECT(has(out, "\\\"controller_profile\\\": {\\\"path\\\": \\\"haas_classic.controller.json\\\""));
+  // The /4 machine file runs as the /3 one did (hsim_run attaches the shipped profile by name).
+  const std::string v4Machine = file("fixtures/hsim/machines/shop_haas_vmc.machine.json");
+  out = hsim_convert_setup(v4Machine.c_str());
+  CAM_EXPECT(has(out, "\"ok\":true,\"kind\":\"machine\",\"converted\":false,\"text\":"));
+  const std::string v3Job = file("fixtures/hsim/v3/shop_template.job.json");
+  out = hsim_convert_setup(v3Job.c_str());
+  CAM_EXPECT(has(out, "\"ok\":true,\"kind\":\"job\",\"converted\":true,"));
+  CAM_EXPECT(has(out, "hsim.job/4") && has(out, "\\\"units\\\": \\\"inch\\\""));
+  // Refusals: the K1's /3 file (no /4 form), not a setup file, NULL.
+  out = hsim_convert_setup(file("fixtures/hsim/v3/infimaker_k1.machine.json").c_str());
+  CAM_EXPECT(has(out, "\"ok\":false,\"kind\":\"machine\",\"converted\":false,\"error\":\"machine: hsim.machine/3 means the Haas classic dialect"));
+  CAM_EXPECT(has(hsim_convert_setup("{}"), "\"ok\":false,\"kind\":\"\",\"converted\":false,\"error\":\"not an hsim machine or job file"));
+  CAM_EXPECT(has(hsim_convert_setup(nullptr), "\"ok\":false"));
+}
+
 // ---- Revision 4: block delete "either" (the operator may run the switch on or off) ----
 
 namespace {
@@ -1047,9 +1070,10 @@ CAM_TEST(Adversarial, EmptyProgram) {
 }
 
 // V13: a machine with a rotary joint runs through the pipeline without crashing and is never
-// "verified" while the machine file does not give the rotary control options (setup mapping,
-// card V14): the interpreter has no rotary axes, so a B word is refused, and a program without
-// one stops at the machine simulation's rotary option check.
+// "verified" while the files do not say how the rotary axes behave. A version 4 file gives them
+// (here "unset"): the interpreter takes the B word, and the machine simulation, given the same
+// options, stops the run because the job does not say at which rotary position its work offsets
+// were measured (work_offset_pose_deg).
 CAM_TEST(HsimApi, RotaryMachineWithoutRotaryOptionsCannotVerify) {
   std::string machine = edit(testMachine(), "\"workpiece_link\": \"table\"", "\"workpiece_link\": \"tilt\"");
   machine = edit(machine, "\"kinematic_type\": \"three_axis\"", "\"kinematic_type\": \"four_axis_table\"");
@@ -1059,10 +1083,15 @@ CAM_TEST(HsimApi, RotaryMachineWithoutRotaryOptionsCannotVerify) {
                  "\"min_deg\": -110, \"max_deg\": 110, \"max_feed_deg_per_min\": 3600, "
                  "\"rapid_rate_deg_per_min\": 7200}},\n"
                  "    {\"name\": \"head\", \"parent\": \"base\", \"address\": \"Z\",");
+  // A version 4 file with a rotary joint says how it moves: unset here.
+  machine = edit(machine, "  \"controller_profile\": {",
+                 "  \"rotary\": {\"B\": {\"interpolation\": \"unset\", \"wrap\": \"not_continuous\"}},\n"
+                 "  \"rapid_path\": \"unset\",\n  \"controller_profile\": {");
   const std::string plain = run(machine, viseJob(), file("fixtures/gcode/haas_simple_contour.nc"));
   CAM_EXPECT(has(plain, "\"status\":\"cannot verify\""));
   CAM_EXPECT(!has(plain, "\"status\":\"verified\""));
   const std::string withB = run(machine, viseJob(), "%\nO1\nT1 M06\nG0 G90 G54 B10.\nM30\n%\n");
   CAM_EXPECT(has(withB, "\"status\":\"cannot verify\""));
-  CAM_EXPECT(has(withB, "\"kind\":\"interpreter\",\"severity\":\"cannot_verify\",\"program\":\"\",\"line\":4,"));
+  CAM_EXPECT(has(withB, "\"stage\":\"simulation\",\"kind\":\"cannot_verify\""));
+  CAM_EXPECT(has(withB, "is not given for B (work_offset_pose unset)"));
 }

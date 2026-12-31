@@ -1034,7 +1034,7 @@ $("about-open").addEventListener("click", () => $("about").showModal());
 let editorWorker = null;
 let editorRequest = 0;
 const editorPending = new Map();
-function validateSetup(machine, job) {
+function editorCall(message) {
   if (!editorWorker) {
     editorWorker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
     editorWorker.onmessage = (e) => {
@@ -1054,14 +1054,18 @@ function validateSetup(machine, job) {
   const id = ++editorRequest;
   return new Promise((resolve, reject) => {
     editorPending.set(id, { resolve, reject });
-    editorWorker.postMessage({ type: "validate", id, machine, job });
+    editorWorker.postMessage({ ...message, id });
   });
 }
+function validateSetup(machine, job) { return editorCall({ type: "validate", machine, job }); }
+// A version 3 file as version 4 (hsim_convert_setup): only the setup editor's download asks.
+function convertSetup(text) { return editorCall({ type: "convert", text }); }
 
 const setupEditor = createSetupEditorView({
   dialog: $("editor"),
   getFiles: () => ({ machine: state.machine, job: state.job }),
   validate: validateSetup,
+  convert: convertSetup,
   onUse: ({ machine, job }) => {
     setMachine(machine, false);
     setJob(job, false);

@@ -83,3 +83,17 @@ export function callHsimValidate(mod, machine, job) {
     for (const p of owned) mod._free(p);
   }
 }
+
+// Calls hsim_convert_setup (revision 4, RFC 0011 card C5a): the engine's proved conversion of a
+// version 3 machine or job file to version 4. Returns the parsed JSON {ok, kind, converted, text,
+// error}. Only an explicit request converts (the setup editor's download). Throws if the engine
+// has no hsim_convert_setup.
+export function callHsimConvert(mod, text) {
+  if (typeof mod._hsim_convert_setup !== "function") throw new Error("engine has no hsim_convert_setup (API revision < 4)");
+  const p = mod.stringToNewUTF8(text || "");
+  try {
+    return JSON.parse(mod.UTF8ToString(mod._hsim_convert_setup(p)));
+  } finally {
+    mod._free(p);
+  }
+}

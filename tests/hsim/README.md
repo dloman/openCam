@@ -21,7 +21,7 @@ tests/hsim/
   clean/c*.nc        programs that must report no issues (or, pending, must still fail closed)
   machines/*.json    variants of the synthetic test machine (same id): inch control
                      (Setting 9), Setting 52 = 0.12954 mm
-  jobs/*.json        extra hsim.job/3 files: table tool setter, setter height forgotten, inch
+  jobs/*.json        extra hsim.job/4 files: table tool setter, setter height forgotten, inch
                      job, inch job typed in mm, boring bar (three insert directions)
   fault_set.*        loader and the pipeline (V7 pre-run checks, V1/V6 interpreter with the
                      V7 simulation inputs, V4 machine simulation with the FCL CollisionWorld),

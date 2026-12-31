@@ -11,6 +11,7 @@ cc_test(
     timeout = "long",
     srcs = ["machine_fault_test.cc"],
     data = [
+        "//controllers:profiles",
         "//fixtures/hsim:files",
         "//fixtures/hsim:fusion",
         "//tests/hsim:assets",

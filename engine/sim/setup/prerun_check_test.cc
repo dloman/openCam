@@ -453,7 +453,7 @@ CAM_TEST(PrerunCheck, ControllerWithoutImplementedDialect) {
 
 // The InfiMaker K1 placeholder says "controller": "fanuc" (a guess): refused with that message.
 CAM_TEST(PrerunCheck, InfimakerK1RefusedForItsController) {
-  auto k1 = parseMachineFile(testing::readDataFile("fixtures/hsim/machines/infimaker_k1.machine.json"));
+  auto k1 = parseMachineFile(testing::readDataFile("fixtures/hsim/v3/infimaker_k1.machine.json"));
   CAM_ASSERT(k1.ok());
   Setup s = viseBasicSetup();
   s.machine = k1.value();

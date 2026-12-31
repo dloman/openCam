@@ -242,11 +242,11 @@ Result<CycleTimeModel> modelFromMachine(const setup::MachineFile& file) {
   m.spindleStopSeconds = timing(file.timing.spindleStopSeconds, "spindle_stop_seconds");
   m.dwellPWithoutDecimal = file.profile.dwellPWithoutDecimal;
   // The same setting V4 follows at a same-tool M06. A placeholder is not a confirmed value.
-  m.skipSameToolChange = isPlaceholder("controller_profile.skip_same_tool_change")
+  m.skipSameToolChange = isPlaceholder(setup::settingField(file, "skip_same_tool_change"))
                              ? setup::OnOffSetting::kUnset
                              : file.profile.skipSameToolChange;
   // The Optional Stop switch as the shop runs it (M01). A placeholder is not a confirmed value.
-  m.optionalStop = isPlaceholder("controller_profile.optional_stop") ? setup::OnOffSetting::kUnset
+  m.optionalStop = isPlaceholder(setup::settingField(file, "optional_stop")) ? setup::OnOffSetting::kUnset
                                                                       : file.profile.optionalStop;
   // Settings 10, 44, 57, 85: no keys in the machine file (format 3); shop defaults, as stubs.
   m.settingsAreStubs = true;

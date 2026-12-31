@@ -26,6 +26,7 @@ cc_test(
     name = "cycle_time_test",
     srcs = ["cycle_time_test.cc"],
     data = [
+        "//controllers:profiles",
         "//fixtures/gcode/haas_corpus:programs",
         "//fixtures/hsim:files",
     ],

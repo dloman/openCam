@@ -15,6 +15,10 @@ namespace cam::sim::setup::detail {
 
 // Shortest decimal text that parses back to exactly `d` ("0" for both zeros). Finite only.
 std::string number(double d);
+// Degrees text of an angle stored in radians: the shortest decimal d with degToRad(d) == rad
+// exactly, so a file's "-30" writes back as "-30" and not as radToDeg's "-29.999999999999996".
+// Finite only.
+std::string degrees(double rad);
 // JSON string literal with escapes.
 std::string quoted(const std::string& s);
 // "[x, y, z]"

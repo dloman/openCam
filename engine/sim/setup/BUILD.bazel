@@ -8,6 +8,7 @@ package(default_visibility = ["//visibility:public"])
 cc_library(
     name = "setup",
     srcs = [
+        "convert_v3.cc",
         "hsim_setup.cc",
         "hsim_setup_writer.cc",
         "json_text.cc",
@@ -16,6 +17,7 @@ cc_library(
         "v3_dialect.cc",
     ],
     hdrs = [
+        "convert_v3.h",
         "hsim_setup.h",
         "prerun_check.h",
         "v3_dialect.h",
@@ -43,6 +45,7 @@ cc_test(
         "//controllers:profiles",
         "//fixtures/hsim:files",
         "//fixtures/hsim:fusion",
+        "//fixtures/hsim:v3",
     ],
     deps = [
         ":setup",

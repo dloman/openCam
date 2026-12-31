@@ -17,6 +17,7 @@ PARITY_DATA = [
     "golden/interp.txt",
     "golden/large_program.txt",
     "//app/web:examples",
+    "//controllers:profiles",
     "//fixtures:gcode",
     "//fixtures/gcode/haas_corpus:programs",
     "//fixtures/hsim:files",
@@ -85,15 +86,15 @@ cc_test(
     ],
 )
 
-# Card C5: the golden files again, every /3 Haas fixture machine file read as its /4 conversion
-# (byte for byte, after undoing the placeholder field rename controller_profile.* ->
-# controller_settings.* in the dump).
+# Cards C5/C5a: the golden files again, every converted fixture read as its /3 original in
+# fixtures/hsim/v3/ (byte for byte, after the placeholder field rename controller_profile.* ->
+# controller_settings.* in the dump), and each converted fixture equal to the converter's output.
 cc_test(
     name = "parity_v4_test",
     size = "medium",
     timeout = "long",
     srcs = ["parity_v4_test.cc"],
-    data = PARITY_DATA + ["//controllers:profiles"],
+    data = PARITY_DATA + ["//fixtures/hsim:v3"],
     deps = [
         ":parity_dump",
         "//engine/sim/setup",

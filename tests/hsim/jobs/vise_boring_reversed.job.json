@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/3",
+  "schema": "hsim.job/4",
   "units": "mm",
   "description": "vise_basic (fixtures/hsim/jobs) with T1 a boring bar (job key boring_bars): a 6 mm bar whose insert reaches 5 mm from the spindle axis (a 10 mm bore), 3 x 3 mm insert. FAULT SETUP: with the spindle oriented the insert points -X (180 deg), the same way Setting 27 (x_minus) shifts the bar, as if the bar were clamped half a turn off. Test data, not measurements of the shop's machine.",
   "machine_id": "test-vmc-synthetic",

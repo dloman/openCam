@@ -13,6 +13,7 @@
 #include "engine/sim/interp/gcode_interpreter.h"
 #include "engine/sim/machine/machine_sim.h"
 #include "engine/sim/setup/hsim_setup.h"
+#include "engine/sim/setup/v3_dialect.h"
 
 namespace cam::hsim {
 namespace {
@@ -294,6 +295,14 @@ void attachProfile(const FileReader& readFile, const std::string& machinePath, s
   else (void)su::attachControllerProfile(machine, text);  // a failure is kept in profileLoadError
 }
 
+void settingsFromClassicView(su::MachineFile& machine) {
+  if (machine.version == 3) return;
+  for (const auto& [name, value] : su::v3Settings(machine)) {
+    auto it = machine.controllerSettings.find(name);
+    if (it != machine.controllerSettings.end()) it->second = value;
+  }
+}
+
 Result<su::Setup> loadSetup(const FileReader& readFile, const std::string& machinePath, const std::string& jobPath) {
   const std::string machineText = readFile(machinePath);
   if (machineText.empty()) return makeError(ErrorCode::kNotFound, "cannot read machine file " + machinePath);
@@ -433,7 +442,7 @@ std::vector<Finding> runOnePosition(std::string_view program, const su::Setup& s
   for (const std::string& w : interp.value().warnings)
     if (!isInterpreterNote(interp.value(), w)) out.push_back({"interpreter_warning", warningAt(w).second, w});
 
-  // 3. V4 machine simulation with the FCL CollisionWorld and default SimOptions (web app step 5).
+  // 3. V4 machine simulation with the FCL CollisionWorld (web app step 5).
   sm::MachineSimInput in;
   in.setup = &setup;
   in.assemblies = &inputs.value().assemblies;
@@ -441,7 +450,10 @@ std::vector<Finding> runOnePosition(std::string_view program, const su::Setup& s
   in.interpOptions = &options;
   in.mainText = program;
   const sm::CollisionWorldFactory factory = [] { return adapters::makeFclCollisionWorld(); };
-  auto sim = sm::simulateOnMachine(in, factory, sm::SimOptions{});
+  sm::SimOptions simOptions;  // the rotary behaviour the interpreter got, as the web app does
+  simOptions.rotaryAxes = options.rotaryAxes;
+  simOptions.rapidPath = options.rapidPath;
+  auto sim = sm::simulateOnMachine(in, factory, simOptions);
   if (!sim.ok()) {
     out.push_back({"cannot_verify", 0, "machine simulation failed: " + sim.error().message});
     return finish();

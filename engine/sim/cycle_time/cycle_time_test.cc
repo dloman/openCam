@@ -537,7 +537,7 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   CAM_EXPECT(tm.value().axes[0].rapidRate.has_value() && *tm.value().axes[0].rapidRate > 0);
   CAM_EXPECT(tm.value().axes[0].unknownDistance.has_value());
   CAM_EXPECT(tm.value().dwellPWithoutDecimal == setup::DwellPWithoutDecimal::kMilliseconds);
-  // "timing" (format 3) is read when it is not a placeholder.
+  // "timing" (since format 3) is read when it is not a placeholder.
   CAM_EXPECT(tm.value().axes[0].accel && *tm.value().axes[0].accel == 2500.0);
   CAM_EXPECT(tm.value().axes[2].accel && *tm.value().axes[2].accel == 2500.0);
   CAM_EXPECT(tm.value().toolChangeSeconds && *tm.value().toolChangeSeconds == 4.2);
@@ -559,8 +559,9 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   CAM_EXPECT(em.value().axes[0].accel && !em.value().axes[1].accel && !em.value().axes[2].accel);
   CAM_EXPECT(!em.value().toolChangeSeconds && !em.value().spindleStopSeconds && em.value().spindleStartSeconds);
   // A placeholder skip_same_tool_change is not a confirmed value: unset (the longer estimate).
-  edited.placeholders.push_back({"controller_profile.skip_same_tool_change", "not confirmed"});
-  edited.placeholders.push_back({"controller_profile.optional_stop", "not confirmed"});
+  // (version 4 file: the settings are controller_settings.<name>)
+  edited.placeholders.push_back({"controller_settings.skip_same_tool_change", "not confirmed"});
+  edited.placeholders.push_back({"controller_settings.optional_stop", "not confirmed"});
   auto pm = modelFromMachine(edited);
   CAM_ASSERT(pm.ok());
   CAM_EXPECT(pm.value().skipSameToolChange == setup::OnOffSetting::kUnset);

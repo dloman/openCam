@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/3",
+  "schema": "hsim.job/4",
   "units": "inch",
   "description": "TEMPLATE for a job on the shop's Haas with the VACUUM TABLE on the machine (classic control in INCH). Same as shop_template.job.json except the work holding: the stock sits on the vacuum plate (25 in long in X, 18 in deep in Y, 3/4 in thick, measured by the founder) and the vacuum switch box stands on the machine table to the right of the plate. The vacuum plate is often on the machine but not always, so it lives in the job file, not the machine file. Every number is a PLACEHOLDER: the plate size is measured, but where the plate and the switch sit relative to G54 changes with each job. Copy this file per job, fill it in, delete each value's entry from placeholders. See docs/formats/hsim-setup.md.",
   "machine_id": "shop-haas-vmc",

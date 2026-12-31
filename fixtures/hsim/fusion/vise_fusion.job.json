@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/3",
+  "schema": "hsim.job/4",
   "units": "inch",
   "description": "4 x 2.5 x 0.75 in plate in a vise (the layout of tests/hsim/jobs/vise_inch.job.json) with the five tools the hand-written Fusion-style programs in fixtures/hsim/fusion use. Every value entered in inch; H = gauge length (tool_length reference). Test data, not measurements of the shop's machine.",
   "machine_id": "test-vmc-synthetic",

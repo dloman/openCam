@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "engine/sim/setup/convert_v3.h"
 #include "engine/sim/setup/hsim_setup.h"
 #include "engine/sim/setup/prerun_check.h"
 #include "engine/sim/setup/setup_test_data.h"
@@ -28,7 +29,7 @@ namespace ctl = ::cam::sim::controller;
 
 std::string haasProfileText() { return testing::readDataFile("controllers/haas_classic.controller.json"); }
 std::string k1ProfileText() { return testing::readDataFile("controllers/infimaker_k1.controller.json"); }
-std::string k1MachineText() { return testing::readDataFile("fixtures/hsim/machines/infimaker_k1.machine.json"); }
+std::string k1MachineText() { return testing::readDataFile("fixtures/hsim/v3/infimaker_k1.machine.json"); }
 
 bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 
@@ -194,8 +195,8 @@ CAM_TEST(MachineV4, ToVersion4) {
 
 CAM_TEST(MachineV4, ConversionMeansTheSameDialect) {
   const std::vector<std::string> files = {
-      "fixtures/hsim/machines/test_vmc.machine.json", "fixtures/hsim/machines/shop_haas_vmc.machine.json",
-      "fixtures/hsim/fusion/test_vmc_inch_g53.machine.json"};
+      "fixtures/hsim/v3/test_vmc.machine.json", "fixtures/hsim/v3/shop_haas_vmc.machine.json",
+      "fixtures/hsim/v3/test_vmc_inch_g53.machine.json"};
   for (const std::string& path : files) {
     const std::string text = testing::readDataFile(path);
     auto v3 = parseMachineFile(text);
@@ -499,4 +500,57 @@ CAM_TEST(MachineV3, RotaryNeedsVersion4) {
   const auto issues = check(k1.value(), j);
   CAM_EXPECT(findIssue(issues, IssueKind::kUnsupportedController) != nullptr);
   CAM_EXPECT(!findIssue(issues, IssueKind::kFormatVersion));
+}
+
+// --- card C5a: the converter (tools/hsim:convert_v3_to_v4) ------------------------------------------
+
+CAM_TEST(ConvertV3, MachineFile) {
+  const std::string path = "../../../controllers/haas_classic.controller.json";
+  auto out = convertMachineText(shopMachineText(), path, haasProfileText());
+  if (!out.ok()) testing::reportFailure(__FILE__, __LINE__, out.error().message);
+  CAM_ASSERT(out.ok());
+  const std::string& text = out.value();
+  CAM_EXPECT(contains(text, "\"schema\": \"hsim.machine/4\""));
+  CAM_EXPECT(contains(text, "\"controller_profile\": {\"path\": \"" + path + "\", \"id\": \"haas-classic-mill-9x\"}"));
+  CAM_EXPECT(contains(text, "\"block_delete\": \"either\""));
+  CAM_EXPECT(!contains(text, "\"controller\": "));
+  // It is the writer's /4 text, and a /4 file comes back unchanged.
+  CAM_EXPECT(text == writeMachineFile(toVersion4(parseMachineFile(shopMachineText()).value(), path).value()));
+  auto again = convertMachineText(text, path, haasProfileText());
+  CAM_ASSERT(again.ok());
+  CAM_EXPECT(again.value() == text);
+}
+
+CAM_TEST(ConvertV3, MachineFileRefusals) {
+  // Not Haas: no /4 form.
+  auto k1 = convertMachineText(k1MachineText(), "../../../controllers/haas_classic.controller.json", haasProfileText());
+  CAM_ASSERT(!k1.ok());
+  CAM_EXPECT(k1.error().code == ErrorCode::kUnsupported);
+  CAM_EXPECT(contains(k1.error().message, "machine: hsim.machine/3 means the Haas classic dialect; this file says 'fanuc'"));
+  // The profile text given is not the Haas classic profile.
+  auto other = convertMachineText(testMachineText(), "x.controller.json", k1ProfileText());
+  CAM_ASSERT(!other.ok());
+  CAM_EXPECT(contains(other.error().message, "machine: controller profile 'x.controller.json': "));
+  CAM_EXPECT(contains(other.error().message, "\"infimaker-k1-unknown\""));
+  // A file that does not read is the reader's error.
+  auto bad = convertMachineText(REPLACE(testMachineText(), "\"units\": \"mm\"", "\"units\": \"cm\""), "x", haasProfileText());
+  CAM_ASSERT(!bad.ok());
+  CAM_EXPECT(contains(bad.error().message, "machine: units"));
+}
+
+CAM_TEST(ConvertV3, JobFileKeepsItsLayoutAndUnits) {
+  const std::string v3 = jobText("shop_template");  // an inch job
+  auto out = convertJobText(v3);
+  if (!out.ok()) testing::reportFailure(__FILE__, __LINE__, out.error().message);
+  CAM_ASSERT(out.ok());
+  CAM_EXPECT(out.value() == REPLACE(v3, "\"schema\": \"hsim.job/3\"", "\"schema\": \"hsim.job/4\""));
+  CAM_EXPECT(contains(out.value(), "\"units\": \"inch\""));
+  auto again = convertJobText(out.value());
+  CAM_ASSERT(again.ok());
+  CAM_EXPECT(again.value() == out.value());
+  // The schema line must be written the usual way (the text is edited, not rewritten).
+  auto odd = convertJobText(REPLACE(v3, "\"schema\": \"hsim.job/3\"", "\"schema\":\"hsim.job/3\""));
+  CAM_ASSERT(!odd.ok());
+  CAM_EXPECT(odd.error().code == ErrorCode::kUnsupported);
+  CAM_EXPECT(!convertJobText("{}").ok());
 }
