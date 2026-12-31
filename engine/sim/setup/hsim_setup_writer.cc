@@ -4,10 +4,12 @@
 // round-trip numbers, collections in their canonical order.
 #include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "engine/sim/setup/hsim_setup.h"
 #include "engine/sim/setup/json_text.h"
+#include "engine/sim/setup/v3_dialect.h"
 #include "engine/tools/tool_library_file.h"
 #include "engine/types/units.h"
 
@@ -53,74 +55,6 @@ std::string jointText(const Joint& j) {
   return o + "}";
 }
 
-const char* unitsName(Units u) { return u == Units::kMm ? "mm" : "inch"; }
-const char* measureName(DOffsetMeasure m) {
-  switch (m) {
-    case DOffsetMeasure::kUnset: return "unset";
-    case DOffsetMeasure::kRadius: return "radius";
-    case DOffsetMeasure::kDiameter: return "diameter";
-  }
-  return "?";
-}
-const char* styleName(CompStyle c) {
-  switch (c) {
-    case CompStyle::kUnset: return "unset";
-    case CompStyle::kFanuc: return "fanuc";
-    case CompStyle::kYasnac: return "yasnac";
-  }
-  return "?";
-}
-const char* startupName(CompStartup c) {
-  switch (c) {
-    case CompStartup::kUnset: return "unset";
-    case CompStartup::kTypeA: return "type_a";
-    case CompStartup::kTypeB: return "type_b";
-  }
-  return "?";
-}
-const char* dwellName(DwellPWithoutDecimal d) {
-  switch (d) {
-    case DwellPWithoutDecimal::kUnset: return "unset";
-    case DwellPWithoutDecimal::kMilliseconds: return "milliseconds";
-    case DwellPWithoutDecimal::kSeconds: return "seconds";
-  }
-  return "?";
-}
-
-const char* shiftName(BoringShift v) {
-  switch (v) {
-    case BoringShift::kUnset: return "unset";
-    case BoringShift::kXPlus: return "x_plus";
-    case BoringShift::kXMinus: return "x_minus";
-    case BoringShift::kYPlus: return "y_plus";
-    case BoringShift::kYMinus: return "y_minus";
-  }
-  return "?";
-}
-
-const char* coordinateName(CoordinateSystemStyle v) {
-  switch (v) {
-    case CoordinateSystemStyle::kUnset: return "unset";
-    case CoordinateSystemStyle::kFanuc: return "fanuc";
-    case CoordinateSystemStyle::kHaas: return "haas";
-    case CoordinateSystemStyle::kYasnac: return "yasnac";
-  }
-  return "?";
-}
-
-std::string yesNoText(YesNoSetting v) {
-  return v == YesNoSetting::kUnset ? "\"unset\"" : v == YesNoSetting::kYes ? "true" : "false";
-}
-
-const char* onOffName(OnOffSetting v) {
-  switch (v) {
-    case OnOffSetting::kUnset: return "unset";
-    case OnOffSetting::kOff: return "off";
-    case OnOffSetting::kOn: return "on";
-  }
-  return "?";
-}
-
 std::string placeholdersText(const std::vector<Placeholder>& placeholders) {
   std::string o = "  \"placeholders\": [";
   for (std::size_t i = 0; i < placeholders.size(); ++i) {
@@ -154,9 +88,67 @@ std::string indent(const std::string& text, const std::string& pad) {
   return o;
 }
 
+std::string settingText(const controller::SettingValue& v) {
+  using K = controller::SettingValue::Kind;
+  switch (v.kind) {
+    case K::kUnset: return "\"unset\"";
+    case K::kBool: return boolean(v.boolean);
+    case K::kNumber: return number(v.number);
+    case K::kText: return quoted(v.text);
+  }
+  return "";
+}
+
+// A version 3 placeholder field as named in the version 4 file.
+std::string v4Field(const std::string& field) {
+  if (field == "controller") return "controller_profile";
+  if (field == "shop_rules.h_must_match_t") return "controller_settings.h_must_match_t";
+  const std::string prefix = "controller_profile";
+  if (field.rfind(prefix, 0) == 0 && (field.size() == prefix.size() || field[prefix.size()] == '.'))
+    return "controller_settings" + field.substr(prefix.size());
+  return field;
+}
+
 }  // namespace
 
-std::string writeMachineFile(const MachineFile& f) {
+namespace {
+
+// The version 4 form of a version 3 file, naming the profile `ref` (toVersion4 and the writer).
+MachineFile convert(const MachineFile& in, ControllerProfileRef ref) {
+  MachineFile f = in;
+  f.version = 4;
+  f.controllerProfileRef = std::move(ref);
+  f.controllerSettings = v3Settings(in);
+  f.loadedProfile.reset();
+  f.profileLoadError.clear();
+  f.rotary.clear();
+  for (const Link& l : f.machine.links)
+    if (l.joint.type == JointType::kRotary) f.rotary[l.address] = RotaryAxisOptions{};
+  f.rapidPath = RapidPath::kUnset;
+  for (Placeholder& p : f.placeholders) p.field = v4Field(p.field);
+  applyClassicSettingsView(f);
+  return f;
+}
+
+}  // namespace
+
+Result<MachineFile> toVersion4(const MachineFile& in, const std::string& profilePath) {
+  if (in.version != 3) return in;
+  if (in.machine.controller != ControllerFamily::kHaas)
+    return makeError(ErrorCode::kUnsupported, std::string("hsim.machine/3 means the Haas classic dialect; this file says '") +
+                                                  controllerFamilyName(in.machine.controller) +
+                                                  "'; convert it to /4 with a controller profile");
+  return convert(in, {profilePath, kHaasClassicProfileId});
+}
+
+std::string writeMachineFile(const MachineFile& in) {
+  if (in.version == 3) {
+    if (in.machine.controller == ControllerFamily::kHaas)
+      return writeMachineFile(convert(in, {kHaasClassicProfileFile, kHaasClassicProfileId}));
+    const std::string id = std::string("unconverted-") + controllerFamilyName(in.machine.controller);
+    return writeMachineFile(convert(in, {id + ".controller.json", id}));
+  }
+  const MachineFile& f = in;
   const MachineDefinition& m = f.machine;
   std::string o = "{\n";
   o += "  \"schema\": " + quoted(kMachineSchema) + ",\n";
@@ -164,7 +156,6 @@ std::string writeMachineFile(const MachineFile& f) {
   o += "  \"id\": " + quoted(f.id) + ",\n";
   o += "  \"name\": " + quoted(m.name) + ",\n";
   o += "  \"description\": " + quoted(f.description) + ",\n";
-  o += "  \"controller\": " + quoted(controllerFamilyName(m.controller)) + ",\n";
   o += "  \"max_spindle_rpm\": " + number(m.maxSpindleRpm) + ",\n";
   o += "  \"tool_capacity\": " + std::to_string(m.toolCapacity) + ",\n";
   const MachineCapabilities& c = m.capabilities;
@@ -202,43 +193,36 @@ std::string writeMachineFile(const MachineFile& f) {
     o += "    {\"name\": " + quoted(b.name) + ", \"link\": " + quoted(b.link) + ",\n     " + shapeText(b.shape) + "}";
   }
   o += f.bodies.empty() ? "],\n" : "\n  ],\n";
-  const ControllerProfile& p = f.profile;
-  o += "  \"controller_profile\": {\n";
-  o += "    \"control\": " + quoted(p.control) + ",\n";
-  o += "    \"power_up_units\": " + quoted(unitsName(p.powerUpUnits)) + ",\n";
-  o += "    \"d_offset_measure\": " + quoted(measureName(p.dOffsetMeasure)) + ",\n";
-  o += "    \"comp_startup\": " + quoted(startupName(p.compStartup)) + ",\n";
-  o += "    \"comp_style\": " + quoted(styleName(p.compStyle)) + ",\n";
-  o += "    \"g73_retract\": " + number(p.g73Retract) + ",\n";
-  o += "    \"g83_clearance\": " + number(p.g83Clearance) + ",\n";
-  o += "    \"g83_retract_above_r\": " + number(p.g83RetractAboveR) + ",\n";
-  o += "    \"arc_radius_tolerance\": " + number(p.arcRadiusTolerance) + ",\n";
-  o += "    \"block_delete\": " + (p.blockDeleteEither ? std::string("\"either\"") : boolean(p.blockDelete)) + ",\n";
-  o += "    \"max_subprogram_nesting\": " + std::to_string(p.maxSubprogramNesting) + ",\n";
-  o += "    \"comp_max_non_plane_blocks\": " + std::to_string(p.compMaxNonPlaneBlocks) + ",\n";
-  o += "    \"dwell_p_without_decimal\": " + quoted(dwellName(p.dwellPWithoutDecimal)) + ",\n";
-  o += "    \"skip_same_tool_change\": " + quoted(onOffName(p.skipSameToolChange)) + ",\n";
-  o += "    \"g76_g77_shift\": " + quoted(shiftName(p.g76G77Shift)) + ",\n";
-  o += "    \"coordinate_system\": " + quoted(coordinateName(p.coordinateSystem)) + ",\n";
-  o += "    \"g154_selects_work_offset\": " + yesNoText(p.g154SelectsWorkOffset) + ",\n";
-  o += "    \"optional_stop\": " + quoted(onOffName(p.optionalStop)) + ",\n";
-  o += "    \"g28_cancels_length_offset\": " + yesNoText(p.g28CancelsLengthOffset) + ",\n";
-  static const char* const kToolChangeXY[] = {"unset", "stay", "tool_change_position"};
-  o += "    \"tool_change_xy\": " + quoted(kToolChangeXY[static_cast<int>(p.toolChangeXY)]) + ",\n";
-  static const char* const kPocketPath[] = {"unset", "semicircle_lead_in"};
-  o += "    \"circular_pocket_path\": " + quoted(kPocketPath[static_cast<int>(p.circularPocketPath)]) + ",\n";
-  // Optional when reading (absent = unset); always written, so a placeholder can name it.
-  o += "    \"g53_ignores_length_offset\": " + yesNoText(p.g53IgnoresLengthOffset) + ",\n";
-  // Optional when reading (absent = unset); always written, so a placeholder can name it.
-  o += "    \"g72_first_hole\": " + quoted(g72FirstHoleName(p.g72FirstHole)) + "\n";
-  o += "  },\n";
+  if (!f.rotary.empty()) {
+    o += "  \"rotary\": {";
+    bool first = true;
+    for (const auto& [addr, r] : f.rotary) {
+      o += first ? "\n" : ",\n";
+      first = false;
+      o += "    " + quoted(addr) + ": {\"interpolation\": " + quoted(rotaryInterpolationName(r.interpolation)) +
+           ", \"wrap\": " + quoted(rotaryWrapName(r.wrap)) + "}";
+    }
+    o += "\n  },\n";
+    o += "  \"rapid_path\": " + quoted(rapidPathName(f.rapidPath)) + ",\n";
+  }
+  o += "  \"controller_profile\": {\"path\": " + quoted(f.controllerProfileRef.path) +
+       ", \"id\": " + quoted(f.controllerProfileRef.id) + "},\n";
+  o += "  \"controller_settings\": {";
+  {
+    bool first = true;
+    for (const auto& [name, v] : f.controllerSettings) {
+      o += first ? "\n" : ",\n";
+      first = false;
+      o += "    " + quoted(name) + ": " + settingText(v);
+    }
+    o += f.controllerSettings.empty() ? "},\n" : "\n  },\n";
+  }
   const MachineTiming& t = f.timing;
   o += "  \"timing\": {\"axis_acceleration\": " + vec(t.axisAcceleration) +
        ", \"tool_change_seconds\": " + number(t.toolChangeSeconds) +
        ", \"spindle_start_seconds\": " + number(t.spindleStartSeconds) +
        ", \"spindle_stop_seconds\": " + number(t.spindleStopSeconds) + "},\n";
-  o += "  \"shop_rules\": {\"h_must_match_t\": " + boolean(f.shopRules.hMustMatchT) +
-       ", \"d_must_match_t\": " + boolean(f.shopRules.dMustMatchT) +
+  o += "  \"shop_rules\": {\"d_must_match_t\": " + boolean(f.shopRules.dMustMatchT) +
        // Optional when reading (absent = unset); always written, so a placeholder can name it.
        ", \"positioning_feed\": " +
        (f.shopRules.positioningFeed ? number(*f.shopRules.positioningFeed) : quoted("unset")) + "},\n";
@@ -324,6 +308,16 @@ std::string writeJobFile(const JobFile& j) {
            (b.insertDirection ? number(radToDeg(*b.insertDirection)) : std::string("\"unset\"")) + "}";
     }
     o += "\n  ],\n";
+  }
+  // Optional key: written only when the pose is given (absent means "unset").
+  if (!j.workOffsetPose.empty()) {
+    o += "  \"work_offset_pose_deg\": {";
+    bool first = true;
+    for (const auto& [addr, rad] : j.workOffsetPose) {
+      o += (first ? "" : ", ") + quoted(addr) + ": " + number(radToDeg(rad));
+      first = false;
+    }
+    o += "},\n";
   }
   o += placeholdersText(placeholders);
   return o + "}\n";

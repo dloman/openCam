@@ -208,6 +208,7 @@ void expectSameJob(const JobFile& a, const JobFile& b) {
   }
 }
 
+// The writer writes version 4: a version 3 file comes back as its version 4 form (toVersion4).
 void machineRoundTrip(const std::string& text) {
   auto first = parseMachineFile(text);
   CAM_ASSERT(first.ok());
@@ -215,7 +216,15 @@ void machineRoundTrip(const std::string& text) {
   auto second = parseMachineFile(written);
   if (!second.ok()) testing::reportFailure(__FILE__, __LINE__, second.error().message + "\n" + written);
   CAM_ASSERT(second.ok());
-  expectSameMachine(first.value(), second.value());
+  CAM_EXPECT(second.value().version == 4);
+  auto converted = toVersion4(first.value(), kHaasClassicProfileFile);
+  CAM_ASSERT(converted.ok());
+  const MachineFile& expected = converted.value();
+  expectSameMachine(expected, second.value());
+  CAM_EXPECT(expected.controllerSettings == second.value().controllerSettings);
+  CAM_EXPECT(expected.controllerProfileRef.path == second.value().controllerProfileRef.path &&
+             expected.controllerProfileRef.id == second.value().controllerProfileRef.id);
+  CAM_EXPECT(expected.rotary.size() == second.value().rotary.size() && expected.rapidPath == second.value().rapidPath);
   CAM_EXPECT(writeMachineFile(second.value()) == written);  // writer is a fixed point
 }
 
@@ -246,7 +255,7 @@ CAM_TEST(HsimSetup, TestMachineLoads) {
   // x/y/z come from the joints addressed X/Y/Z.
   CAM_EXPECT(f.machine.x.min == -762.0 && f.machine.x.max == 0.0 && f.machine.x.rapidRate == 25400.0);
   CAM_EXPECT(f.machine.y.min == -406.0 && f.machine.z.min == -508.0 && f.machine.z.maxFeed == 16500.0);
-  CAM_EXPECT(f.profile.dOffsetMeasure == sim::DOffsetMeasure::kDiameter);
+  CAM_EXPECT(f.profile.dOffsetMeasure == sim::setup::DOffsetMeasure::kDiameter);
   CAM_EXPECT(f.profile.compStartup == sim::CompStartup::kTypeA);
   CAM_EXPECT(f.profile.g83Clearance == 1.0 && f.profile.g73Retract == 0.5);
   CAM_EXPECT(f.profile.dwellPWithoutDecimal == DwellPWithoutDecimal::kMilliseconds);
@@ -268,7 +277,7 @@ CAM_TEST(HsimSetup, ShopMachinePlaceholdersAndControlSettings) {
   // Settings read off the shop's control (photos of the settings pages, 2026-12-21), converted
   // from inch to mm.
   CAM_EXPECT(f.profile.powerUpUnits == Units::kInch);                      // Setting 9
-  CAM_EXPECT(f.profile.dOffsetMeasure == sim::DOffsetMeasure::kDiameter);  // Setting 40
+  CAM_EXPECT(f.profile.dOffsetMeasure == sim::setup::DOffsetMeasure::kDiameter);  // Setting 40
   CAM_EXPECT(f.profile.compStartup == sim::CompStartup::kTypeA);           // Setting 43
   CAM_EXPECT(f.profile.compStyle == CompStyle::kFanuc);                    // Setting 58
   CAM_EXPECT_NEAR(f.profile.g73Retract, 0.254, 1e-12);                     // Setting 22: 0.0100 in
@@ -369,7 +378,9 @@ CAM_TEST(HsimSetupErrors, MachineFile) {
   const std::string m = testMachineText();
   EXPECT_MACHINE_ERROR("[1, 2]", ErrorCode::kParse, "machine: expected a JSON object");
   EXPECT_MACHINE_ERROR("{", ErrorCode::kParse, "machine:");
-  EXPECT_MACHINE_ERROR(REPLACE(m, "hsim.machine/3", "hsim.machine/4"), ErrorCode::kUnsupported, "machine: schema");
+  EXPECT_MACHINE_ERROR(REPLACE(m, "hsim.machine/3", "hsim.machine/5"), ErrorCode::kUnsupported, "machine: schema");
+  // A /3 body under a /4 header: the /4 keys are missing (no file is read "mostly").
+  EXPECT_MACHINE_ERROR(REPLACE(m, "hsim.machine/3", "hsim.machine/4"), ErrorCode::kParse, "controller_profile.path: missing");
   // Versions 1 and 2 (no Setting 49 key / no Setting 27, 33, G154, optional stop and timing keys)
   // are refused, not read "mostly".
   EXPECT_MACHINE_ERROR(REPLACE(m, "hsim.machine/3", "hsim.machine/1"), ErrorCode::kUnsupported, "machine: schema");
@@ -933,8 +944,8 @@ CAM_TEST(HsimSetup, Version3ProfileAndTiming) {
   auto test = parseMachineFile(testMachineText());
   CAM_ASSERT(test.ok());
   const ControllerProfile& p = test.value().profile;
-  CAM_EXPECT(p.g76G77Shift == sim::BoringShift::kXMinus);
-  CAM_EXPECT(p.coordinateSystem == sim::CoordinateSystemStyle::kHaas);
+  CAM_EXPECT(p.g76G77Shift == sim::setup::BoringShift::kXMinus);
+  CAM_EXPECT(p.coordinateSystem == sim::setup::CoordinateSystemStyle::kHaas);
   CAM_EXPECT(p.g154SelectsWorkOffset == YesNoSetting::kYes);
   CAM_EXPECT(p.optionalStop == OnOffSetting::kOn);
   CAM_EXPECT(test.value().timing.axisAcceleration == (Vec3{2500, 2500, 2500}));
@@ -944,13 +955,13 @@ CAM_TEST(HsimSetup, Version3ProfileAndTiming) {
   // Shop: Setting 27 X-, Setting 33 HAAS, the rest unset (docs/hsim/shop-haas-settings.md).
   auto shop = parseMachineFile(shopMachineText());
   CAM_ASSERT(shop.ok());
-  CAM_EXPECT(shop.value().profile.g76G77Shift == sim::BoringShift::kXMinus);
-  CAM_EXPECT(shop.value().profile.coordinateSystem == sim::CoordinateSystemStyle::kHaas);
+  CAM_EXPECT(shop.value().profile.g76G77Shift == sim::setup::BoringShift::kXMinus);
+  CAM_EXPECT(shop.value().profile.coordinateSystem == sim::setup::CoordinateSystemStyle::kHaas);
   CAM_EXPECT(shop.value().profile.g154SelectsWorkOffset == YesNoSetting::kUnset);
   CAM_EXPECT(shop.value().profile.optionalStop == OnOffSetting::kUnset);
   // Fail-closed in-memory defaults.
   const ControllerProfile d;
-  CAM_EXPECT(d.g76G77Shift == sim::BoringShift::kUnset && d.coordinateSystem == sim::CoordinateSystemStyle::kUnset &&
+  CAM_EXPECT(d.g76G77Shift == sim::setup::BoringShift::kUnset && d.coordinateSystem == sim::setup::CoordinateSystemStyle::kUnset &&
              d.g154SelectsWorkOffset == YesNoSetting::kUnset && d.optionalStop == OnOffSetting::kUnset);
   // Round trips, every value of every new key.
   const std::string m = testMachineText();
@@ -971,13 +982,13 @@ CAM_TEST(HsimSetup, G28ToolChangeAndPocketPathKeys) {
   CAM_ASSERT(test.ok());
   CAM_EXPECT(test.value().profile.g28CancelsLengthOffset == YesNoSetting::kYes);
   CAM_EXPECT(test.value().profile.toolChangeXY == ToolChangeXYSetting::kStay);
-  CAM_EXPECT(test.value().profile.circularPocketPath == sim::CircularPocketPath::kAssumedSemicircleLeadIn);
+  CAM_EXPECT(test.value().profile.circularPocketPath == sim::setup::CircularPocketPath::kAssumedSemicircleLeadIn);
   auto shop = parseMachineFile(testdata::shopMachineText());
   CAM_ASSERT(shop.ok());
   CAM_EXPECT(shop.value().profile.g28CancelsLengthOffset == YesNoSetting::kUnset);
   // Answered by the machinist (2026-12-22): X and Y stay put at M06.
   CAM_EXPECT(shop.value().profile.toolChangeXY == ToolChangeXYSetting::kStay);
-  CAM_EXPECT(shop.value().profile.circularPocketPath == sim::CircularPocketPath::kUnset);
+  CAM_EXPECT(shop.value().profile.circularPocketPath == sim::setup::CircularPocketPath::kUnset);
   int listed = 0;
   for (const auto& p : shop.value().placeholders)
     listed += p.field == "controller_profile.g28_cancels_length_offset" || p.field == "controller_profile.tool_change_xy" ||
@@ -985,7 +996,7 @@ CAM_TEST(HsimSetup, G28ToolChangeAndPocketPathKeys) {
   CAM_EXPECT(listed == 2);
   const ControllerProfile d;
   CAM_EXPECT(d.g28CancelsLengthOffset == YesNoSetting::kUnset && d.toolChangeXY == ToolChangeXYSetting::kUnset &&
-             d.circularPocketPath == sim::CircularPocketPath::kUnset);
+             d.circularPocketPath == sim::setup::CircularPocketPath::kUnset);
   const std::string m = testMachineText();
   EXPECT_MACHINE_ERROR(REPLACE(m, R"("g28_cancels_length_offset": true,)", ""), ErrorCode::kParse,
                        "controller_profile.g28_cancels_length_offset: missing");
@@ -1166,19 +1177,19 @@ CAM_TEST(HsimSetup, G72FirstHoleKey) {
   const std::string m = testMachineText();
   auto absent = parseMachineFile(m);
   CAM_ASSERT(absent.ok());
-  CAM_EXPECT(absent.value().profile.g72FirstHole == sim::BoltLineFirstHole::kUnset);
+  CAM_EXPECT(absent.value().profile.g72FirstHole == sim::setup::BoltLineFirstHole::kUnset);
   CAM_EXPECT(writeMachineFile(absent.value()).find(R"("g72_first_hole": "unset")") != std::string::npos);
   auto shop = parseMachineFile(testdata::shopMachineText());
   CAM_ASSERT(shop.ok());
-  CAM_EXPECT(shop.value().profile.g72FirstHole == sim::BoltLineFirstHole::kUnset);
+  CAM_EXPECT(shop.value().profile.g72FirstHole == sim::setup::BoltLineFirstHole::kUnset);
   const std::string anchor = R"("circular_pocket_path": "semicircle_lead_in")";
   auto with = [&](const std::string& v) {
     return REPLACE(m, anchor, std::string(anchor) + ",\n    \"g72_first_hole\": " + v);
   };
-  const std::pair<const char*, sim::BoltLineFirstHole> values[] = {
-      {"\"unset\"", sim::BoltLineFirstHole::kUnset},
-      {"\"at_start_point\"", sim::BoltLineFirstHole::kAtStartPoint},
-      {"\"one_spacing_from_start\"", sim::BoltLineFirstHole::kOneSpacingFromStart}};
+  const std::pair<const char*, sim::setup::BoltLineFirstHole> values[] = {
+      {"\"unset\"", sim::setup::BoltLineFirstHole::kUnset},
+      {"\"at_start_point\"", sim::setup::BoltLineFirstHole::kAtStartPoint},
+      {"\"one_spacing_from_start\"", sim::setup::BoltLineFirstHole::kOneSpacingFromStart}};
   for (const auto& [text, value] : values) {
     auto f = parseMachineFile(with(text));
     CAM_ASSERT(f.ok());

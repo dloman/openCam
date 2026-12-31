@@ -1,6 +1,10 @@
-# hsim setup files: `hsim.machine/3` and `hsim.job/3`
+# hsim setup files: `hsim.machine/4` and `hsim.job/4` (and version 3)
 
-Status: version 3, written for tasks V7 and V4 (decisions 0007 and 0009). Version 2 (2026-12-21)
+Status: version 4 (2026-12-30, RFC 0011 card C5 together with RFC 0010 section 4) is written;
+versions 3 and 4 are read. What version 4 changes is in "Version 4" below; the rest of this
+document describes version 3, which version 4 keeps except where that section says otherwise.
+
+Version 3, written for tasks V7 and V4 (decisions 0007 and 0009). Version 2 (2026-12-21)
 added the job's `tool_length_reference`, `length_check_tolerance`, `placeholders`, and inch job
 files, and the machine profile's `skip_same_tool_change` (Setting 49). Version 3 (2026-12-21)
 added the machine profile's `g76_g77_shift` (Setting 27), `coordinate_system` (Setting 33),
@@ -19,8 +23,8 @@ hsim needs everything the control knows that the program does not say. It comes 
 
 | File | One per | Holds |
 | --- | --- | --- |
-| machine file, `hsim.machine/3` | machine | kinematics and travel (RFC 0007 `MachineDefinition`), machine bodies, controller profile, timing (cycle time), shop rules, placeholder markers |
-| job file, `hsim.job/3` | job | work offsets, H and D tables, how H was measured, the G52 shift left on the control, the tools in the machine, stock, workholding, subprogram files, placeholder markers |
+| machine file, `hsim.machine/4` | machine | kinematics and travel (RFC 0007 `MachineDefinition`), machine bodies, the controller profile it runs and that profile's setting values, rotary axis behaviour, timing (cycle time), shop rules, placeholder markers |
+| job file, `hsim.job/4` | job | work offsets, H and D tables, how H was measured, the G52 shift left on the control, the tools in the machine, stock, workholding, subprogram files, the rotary pose the work offsets were measured at, placeholder markers |
 
 ## Common rules
 
@@ -44,13 +48,65 @@ hsim needs everything the control knows that the program does not say. It comes 
 
 ### Version rules
 
-- `schema` names the format and its version: `hsim.machine/3`, `hsim.job/3`.
+- `schema` names the format and its version: `hsim.machine/4`, `hsim.job/4` (written), or
+  `hsim.machine/3`, `hsim.job/3` (still read).
 - Readers accept only the versions they know and refuse every other one (`kUnsupported`). A file
   is never read "mostly".
 - Because readers reject unknown keys, **any** change to a format (new key, new allowed value,
   changed meaning or unit) is a new version number. A reader may accept several versions; a
   writer writes the newest.
 - Changing the meaning of a key without a new version is never allowed.
+
+## Version 4
+
+Version 4 holds the changes of RFC 0011 (controller profiles) and RFC 0010 section 4 (rotary
+machines) in one new version. Readers accept 3 and 4; `writeMachineFile` and `writeJobFile` write 4.
+
+**Machine file (`hsim.machine/4`).** As version 3, except:
+
+| Key | Content |
+| --- | --- |
+| `controller` | removed (an unknown key in /4). The profile says what the control is |
+| `controller_profile` | `{"path": "...", "id": "..."}`: the controller profile file the machine runs (`docs/formats/hsim-controller.md`), `path` relative to the machine file, both non-empty. The reader does no I/O: the caller loads the file and calls `attachControllerProfile()`, which reads it and checks that its `id` is this `id`. The browser (`app/core_api/web`) cannot read files next to the machine file: it uses the profile shipped with hsim (`controllers/`) whose file name is the path's last component |
+| `controller_settings` | replaces version 3's `controller_profile` object: the values of the settings the profile declares, as `true` / `false`, a number, a string, or `"unset"`. The reader checks only that form; the keys must be exactly the ones the profile declares and each value must fit its declaration, which is checked when the dialect is compiled (pre-run check `controller_profile`, below) |
+| `shop_rules` | `h_must_match_t` is gone: H = T is the control's setting (Haas Setting 15), `controller_settings.h_must_match_t`. `d_must_match_t` and `positioning_feed` stay |
+| `rotary` | required when a link has a rotary joint, forbidden otherwise: one entry per rotary joint address, `{"interpolation": "unset" \| "joint_linear", "wrap": "unset" \| "not_continuous" \| "unwound" \| "shortest_path" \| "signed_direction"}`. `not_continuous` (or `unset`) for a limited joint; anything but `not_continuous` for a continuous one. `unset`: a move that needs it is "cannot verify" (RFC 0010 section 4) |
+| `rapid_path` | required with `rotary`, forbidden without: `unset`, `synchronized`, `independent_axes` (RFC 0010 2.3) |
+
+Until RFC 0011 card C6 moves them onto the dialect, the machine model, the pre-run scanner, the
+cycle-time model and the browser still read a few settings by name: the reader derives version 3's
+`controller_profile` fields from `controller_settings` keys of the same name
+(`applyClassicSettingsView()`). A setting the profile does not declare leaves its field unset
+(fail closed); without `block_delete` the pre-run scan reads `/` lines as if they run (the
+interpreter refuses them, the switch position being unknown).
+
+**What a version 3 machine file means.** A version 3 file names no profile: it means the Haas
+classic profile (`controllers/haas_classic.controller.json`, id `haas-classic-mill-9x`), and its
+`controller_profile` values are that profile's settings, key for key, except
+`coordinate_system: "haas"`, which becomes `"persistent_through_reset"` (the behaviour it stands
+for), and `shop_rules.h_must_match_t`, which becomes the setting `h_must_match_t`
+(`engine/sim/setup/v3_dialect.h`). Written, a version 3 file becomes its version 4 form
+(`toVersion4()`; placeholder fields are renamed to match). A version 3 file whose `controller` is
+not `haas` means no profile hsim has: `toVersion4()` refuses it ("hsim.machine/3 means the Haas
+classic dialect; this file says '<family>'; convert it to /4 with a controller profile"), the writer
+names the profile `unconverted-<family>` (which no profile is, so the file stays "cannot verify"),
+and the pre-run check refuses its runs (`unsupported_controller`). A version 3 Haas file with
+rotary joints reads, but its runs are "cannot verify" (`format_version`: version 3 cannot say how
+the rotary axes move).
+
+**Job file (`hsim.job/4`).** As version 3, except:
+
+| Key | Content |
+| --- | --- |
+| `work_offsets` | any register name (non-empty, no leading or trailing space), not only G54..G59 and G154 P1..P99; the pre-run check holds each against the profile's `registers.work_offsets` (`register_not_in_profile`). Order: G54..G59, G154 P1..P99, then other names sorted |
+| `length_offsets`, `diameter_offsets` | registers 1..9999; the pre-run check holds them against the profile's `registers.h` / `registers.d` |
+| `work_offset_pose_deg` | optional: `{"B": 0, "C": 0}` (degrees, addresses A, B, C, each -36000..36000) or `"unset"` (= absent): the rotary positions at which the work offsets were measured. A rotary machine without it is "cannot verify" (the machine model, `work_offset_pose unset`). The writer leaves the key out when it is not given |
+
+Not in version 4 yet (RFC 0010 section 4): `stock.shape` cylinder (the stock stays a box), and
+the profile settings `tool_length_at_m6`, `dynamic_work_offset`, `rotary_feed_g94`,
+`inverse_time` and `tcpc` (they belong in controller profiles, RFC 0011 section 6; no shipped
+profile declares them yet, so `rotary_feed_g94` stays unset and a G1 that turns a rotary axis is
+"cannot verify").
 
 ## Machine file (`hsim.machine/3`)
 
@@ -129,7 +185,7 @@ All keys are required except `description`, `tool_change_position` and `tool_cha
 | --- | --- |
 | `id` | non-empty; job files name it in `machine_id` |
 | `name` | non-empty; `MachineDefinition::name` |
-| `controller` | `fanuc`, `haas`, `linuxcnc`, `grbl`, `siemens`, `heidenhain`. Selects the G-code dialect hsim simulates. hsim implements only the dialects listed in `implementedDialects()` (`engine/sim/setup/prerun_check.h`, the one place that lists them): today `haas` (the Haas classic, Fanuc-style dialect). Any other value reads and writes, but the pre-run check refuses the run (`unsupported_controller`, cannot verify) until RFC 0011's controller profiles add its dialect |
+| `controller` | `fanuc`, `haas`, `linuxcnc`, `grbl`, `siemens`, `heidenhain`. Selects the G-code dialect hsim simulates. hsim implements only the dialects listed in `implementedDialects()` (`engine/sim/setup/prerun_check.h`, the one place that lists them): today `haas` (the Haas classic, Fanuc-style dialect). Any other value reads and writes, but the pre-run check refuses the run (`unsupported_controller`, cannot verify): a version 4 file names its controller profile instead (see "Version 4") |
 | `max_spindle_rpm` | > 0, <= 100 000 |
 | `tool_capacity` | integer 1..999; pockets in the tool changer |
 | `capabilities` | as `MachineCapabilities`; `max_arc_sweep_deg` 0..360, 0 = no limit. `cycles` are G codes as strings (`"G81"`): a **post** setting (which canned cycles the post may write). It never changes what hsim simulates (hsim runs whatever cycle the control's dialect implements, RFC 0011 decision 3), but it must be a subset of the dialect's cycles: a name the dialect does not list, compared exactly, is refused before the run (`cycle_not_in_dialect`, cannot verify). The Haas classic dialect implements G73 G74 G76 G77 G81 G82 G83 G84 G85 G86 G89 |
@@ -424,12 +480,15 @@ there are none (a warning blocks "verified" too).
 | `machine_mismatch` | error | `machine_id` is not the machine file's `id` |
 | `placeholder_data` | cannot verify | one per placeholder in the machine file and in the job file |
 | `unsupported_profile` | cannot verify | reserved: no profile value is refused before the run today (an inch control is modelled; a comp style the interpreter does not model is refused at the G41/G42 line) |
-| `unsupported_controller` | cannot verify | the machine file's `controller` has no dialect hsim implements (`implementedDialects()`; today only `haas`). The message names the controller and the implemented dialects (setup issue, line 0) |
-| `cycle_not_in_dialect` | cannot verify | one per `capabilities.cycles` entry the controller's dialect does not implement (exact name; setup issue, line 0). Not checked when the controller itself is `unsupported_controller` |
+| `unsupported_controller` | cannot verify | version 3: the machine file's `controller` has no dialect hsim implements (`implementedDialects()`; only `haas`, which means the Haas classic profile). The message names the controller and the implemented dialects (setup issue, line 0) |
+| `controller_profile` | cannot verify | version 4: the named controller profile did not load or compile with the file's `controller_settings`: "controller profile '<path>' did not load: <reason>", the reason being that the caller did not attach it, its text does not read, its `id` is another, or a setting is missing, extra, of the wrong type or out of range (named `controller_settings.<name>`). Replaces RFC 0010 card V19's "refuse every controller but haas" (setup issue, line 0) |
+| `format_version` | cannot verify | a version 3 Haas machine file with rotary joints: "rotary machine needs hsim.machine/4" (setup issue, line 0) |
+| `cycle_not_in_dialect` | cannot verify | version 3: one per `capabilities.cycles` entry the Haas classic dialect does not implement (exact name). Version 4: the first entry that is not a canned cycle of the profile (`controller::checkPostCycles`). Setup issue, line 0. Not checked when the controller is `unsupported_controller` or the profile did not load |
+| `register_not_in_profile` | error / cannot verify | a job `work_offsets` name that is not in the profile's `registers.work_offsets`, or a `length_offsets` / `diameter_offsets` register outside its `registers.h` / `registers.d` range (error); the profile leaves that register list unset, so the job's entries cannot be checked (cannot verify, once per list). Checked against the dialect the machine file means (a version 3 job on a Haas profile always passes). Setup issue, line 0 |
 | `tool_number_out_of_range` | error | a job tool number above the machine's `tool_capacity` |
 | `flute_length_missing` | error | a tool with no flute length (setups built in code) |
 | `tool_geometry_missing` | error | a tool without shank, overall length, stick-out, gauge length, or holder profile |
-| `work_offset_outside_travel` | error | a work offset's X or Y outside travel; or, for every work offset the program uses (G54 if it names none) and every H it uses, the gauge line at program Z0 outside Z travel. Reported on the line where the program first selects that work offset (X/Y), or where the offset and the H are first both in effect (Z: the later of the two lines in one program, else the H line); line 0 when the program never names the offset |
+| `work_offset_outside_travel` | error | a work offset's X or Y outside travel; or, for every work offset the program uses (the profile's power-up work offset if it names none: G54 on the Haas classic control; every work offset of the job when the profile leaves it unset) and every H it uses, the gauge line at program Z0 outside Z travel. Reported on the line where the program first selects that work offset (X/Y), or where the offset and the H are first both in effect (Z: the later of the two lines in one program, else the H line); line 0 when the program never names the offset |
 | `tool_length_mismatch` | error / cannot verify | for each H used with spindle tool T (once per pair, on its first line): H geometry + wear - S differs from T's `gauge_length` by more than `length_check_tolerance`; the message gives both numbers and which way the tip is off / the spindle tool is not known at that line |
 | `unknown_tool` | error | a T word with no tool in the job |
 | `missing_length_offset` | error | an H word whose register is not set or is zero (geometry + wear) |
@@ -449,16 +508,19 @@ tool).
 
 ## Simulation inputs (`buildSimulationInputs`)
 
-Builds `InterpOptions`: its dialect is the Haas classic controller profile
-(`controllers/haas_classic.controller.json`) compiled with the file's `controller_profile` values
-(`engine/sim/setup/v3_dialect.h`; RFC 0011 card C4), so every setting the interpreter reads (units,
+Builds `InterpOptions`: its dialect is, for a version 3 machine file, the Haas classic controller
+profile (`controllers/haas_classic.controller.json`) compiled with the file's `controller_profile`
+values (`engine/sim/setup/v3_dialect.h`; RFC 0011 card C4), and for a version 4 file the profile it
+names (attached by the caller) compiled with its `controller_settings` (`machineDialect()`; an
+error there is returned as "controller profile '<path>' did not load: ..."), so every setting the interpreter reads (units,
 peck clearances, arc tolerance, block delete position (`"either"` is refused, see `block_delete`),
 nesting limit, comp, dwell P units, Setting 27, Setting 33, G154, M01, G28, G53, G12/G13, G72) comes
 from the profile; a value the profile does not accept is an error naming the key. Values stay in
 mm. Also the D table (geometry + wear per register), the subprogram texts the caller loaded
 (exactly those listed in the job), and the tool assembly for every T number. `allowMachineCoordinateMoves` (G53) and
 `allowOffsetChanges` (G10, G52, G92) are always true: the machine model (V4,
-`engine/sim/machine/machine_sim.h`) places G53 moves and applies every offset change.
+`engine/sim/machine/machine_sim.h`) places G53 moves and applies every offset change. A version 4
+file's `rotary` and `rapid_path` become `InterpOptions::rotaryAxes` and `rapidPath`.
 
 ## Block delete `"either"`: two runs
 

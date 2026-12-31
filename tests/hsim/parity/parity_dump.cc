@@ -350,7 +350,9 @@ std::string interpOnly(ReadFile read) {
       o += Line("machine error").m(machine.error().message).str();
       continue;
     }
-    const su::Setup setup{std::move(machine).value(), su::JobFile{}};
+    su::MachineFile machineFile = std::move(machine).value();
+    attachProfile(read, path, machineFile);  // a /4 file's controller profile (fault_set.h)
+    const su::Setup setup{std::move(machineFile), su::JobFile{}};
     const bool split = setup.machine.profile.blockDeleteEither;
     const std::vector<su::BlockDeleteRun> runs =
         split ? std::vector<su::BlockDeleteRun>{su::BlockDeleteRun::kOn, su::BlockDeleteRun::kOff}

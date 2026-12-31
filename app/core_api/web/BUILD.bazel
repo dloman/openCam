@@ -15,6 +15,9 @@ cc_library(
         "hsim_scene.cc",
         "hsim_scene.h",
         "json_write.h",
+        "shipped_profiles.cc",
+        "shipped_profiles.h",
+        ":shipped_profiles_json",
     ],
     hdrs = [
         "hsim_api.h",
@@ -33,6 +36,17 @@ cc_library(
         "//engine/stock/heightmap:heightmap_stock",
         "//engine/types",
     ],
+)
+
+# controllers/*.controller.json as C++ raw strings (shipped_profiles.h), sorted by file name: the
+# profiles a version 4 machine file can name in the browser. tools/dev/smoke_build.sh runs the
+# same script.
+genrule(
+    name = "shipped_profiles_json",
+    srcs = ["//controllers:profiles"],
+    outs = ["shipped_profiles_json.cc"],
+    cmd = "$(location embed_profiles.sh) $@ $(SRCS)",
+    tools = ["embed_profiles.sh"],
 )
 
 cc_test(

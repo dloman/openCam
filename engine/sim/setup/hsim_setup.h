@@ -4,13 +4,30 @@
 // Package V7: shop setup for hsim (decision 0009). Two versioned JSON files, specified in
 // docs/formats/hsim-setup.md:
 //
-//   machine file "hsim.machine/3"  the machine (MachineDefinition, RFC 0007), its controller
-//                                  profile, timing for the cycle-time estimate, shop rules,
-//                                  and placeholder markers
-//   job file     "hsim.job/3"      work offsets, H and D tables, how H was measured (tool
+//   machine file "hsim.machine/4"  the machine (MachineDefinition, RFC 0007), the controller
+//                                  profile it runs (a reference to a controllers/*.controller.json
+//                                  file, RFC 0011) and that profile's setting values, the rotary
+//                                  axis behaviour (RFC 0010 section 4), timing for the cycle-time
+//                                  estimate, shop rules, and placeholder markers
+//   job file     "hsim.job/4"      work offsets, H and D tables, how H was measured (tool
 //                                  length reference), the G52 shift left on the control,
-//                                  tools (cam.tools/1 entries), stock, do-not-cut fixtures,
-//                                  and placeholder markers for one job
+//                                  tools (cam.tools/1 entries), stock, do-not-cut fixtures, the
+//                                  rotary pose the work offsets were measured at, and placeholder
+//                                  markers for one job
+//
+// Versions. Readers accept 3 and 4; writers write 4.
+//   - A version 3 machine file means the Haas classic controller profile
+//     (controllers/haas_classic.controller.json): its "controller_profile" values are that
+//     profile's settings (v3_dialect.h). A version 3 file whose "controller" is not "haas", or that
+//     has rotary joints, still reads; the pre-run check makes its runs "cannot verify".
+//   - A version 4 machine file names its profile ("controller_profile": {"path", "id"}) and gives
+//     the values of the settings the profile declares ("controller_settings"). The reader checks
+//     their JSON form only; which keys and values are allowed comes from the profile, so they are
+//     checked when the dialect is compiled (machineDialect(), v3_dialect.h), and an error there is
+//     "cannot verify" before the run.
+//   - Version 3 and 4 job files differ only in what they may say: /4 job files may give
+//     work_offset_pose_deg, and their work offset names and H / D register numbers are not fixed in
+//     the reader but checked against the machine's controller profile before the run.
 //
 // Contract
 //   - Readers are strict (fail closed): unknown keys, missing required fields, duplicate keys,
@@ -18,10 +35,13 @@
 //     "machine: links[2].joint.min: must not exceed max". No silent defaults for anything that
 //     decides where the tool or the machine goes.
 //   - Readers do no I/O. STL bodies are referenced by path; the caller loads them and calls
-//     attachBodyMesh(). Subprogram texts are passed by the caller to buildSimulationInputs().
+//     attachBodyMesh(). The controller profile of a /4 machine file is referenced by path; the
+//     caller loads it and calls attachControllerProfile(). Subprogram texts are passed by the
+//     caller to buildSimulationInputs().
 //   - Writers are deterministic. parse(write(x)) gives x back exactly, except angles written in
-//     degrees (rotary joint limits and rates, max arc sweep, tool tip angles), which come back
-//     within 1e-12 relative.
+//     degrees (rotary joint limits and rates, max arc sweep, tool tip angles, work offset pose),
+//     which come back within 1e-12 relative, and a version 3 machine file in memory, which is
+//     written as its version 4 form (toVersion4()).
 //   - Units: mm, mm/min in memory; angles are degrees in the files ("_deg" keys) and radians in
 //     memory. Machine files are mm. Job files may say "units": "inch" so values can be copied
 //     straight off an inch control's screens: the reader multiplies every length by 25.4 once,
@@ -29,11 +49,14 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "engine/sim/controller/controller_profile.h"
+#include "engine/sim/controller/dialect.h"
 #include "engine/sim/interp/gcode_interpreter.h"
 #include "engine/types/box.h"
 #include "engine/types/frame.h"
@@ -45,13 +68,21 @@
 
 namespace cam::sim::setup {
 
-inline constexpr const char* kMachineSchema = "hsim.machine/3";
-inline constexpr const char* kJobSchema = "hsim.job/3";
+inline constexpr const char* kMachineSchema = "hsim.machine/4";   // written
+inline constexpr const char* kJobSchema = "hsim.job/4";           // written
+inline constexpr const char* kMachineSchemaV3 = "hsim.machine/3";  // still read
+inline constexpr const char* kJobSchemaV3 = "hsim.job/3";          // still read
+// The profile a version 3 machine file means (RFC 0011 section 1), by id and by file name.
+inline constexpr const char* kHaasClassicProfileId = "haas-classic-mill-9x";
+inline constexpr const char* kHaasClassicProfileFile = "haas_classic.controller.json";
 // mm per inch: inch job files are converted with exactly this factor.
 inline constexpr double kMmPerInch = 25.4;
 
-// Highest H / D register number accepted (classic Haas control: 200 tool offsets).
+// Highest H / D register number a version 3 job file accepts (classic Haas control: 200 tool
+// offsets). Version 4 job files accept 1..kMaxOffsetRegisterV4; the machine's controller profile
+// gives the real range, checked before the run.
 inline constexpr int kMaxOffsetRegister = 200;
+inline constexpr int kMaxOffsetRegisterV4 = 9999;
 // Highest T number accepted by the reader; the machine's tool capacity is checked before a run.
 inline constexpr int kMaxToolNumber = 999;
 // Cylinders are tessellated as prisms on a regular polygon with this many sides, circumscribed
@@ -84,6 +115,23 @@ Result<Mesh> tessellate(const Shape& shape);
 // --- Machine file ---------------------------------------------------------------------------
 
 enum class Units { kMm, kInch };
+// Version 3 controller_profile values (Haas settings). The interpreter does not read these: it
+// reads the dialect's settings (v3_dialect.h maps a /3 file onto them; a /4 file gives them by
+// name in controller_settings).
+// D-register measure (Haas Setting 40).
+enum class DOffsetMeasure { kUnset, kRadius, kDiameter };
+// Comp start-up / cancel type (Haas Setting 43): sim::CompStartup (the comp geometry uses it).
+using CompStartup = ::cam::sim::CompStartup;
+// Haas Setting 27: direction G76/G77 shift the boring bar away from the wall.
+enum class BoringShift { kUnset, kXPlus, kXMinus, kYPlus, kYMinus };
+// Haas Setting 33: coordinate system style, which decides what G52 and G92 do (only HAAS is
+// modelled; /4 name "persistent_through_reset").
+enum class CoordinateSystemStyle { kUnset, kHaas, kFanuc, kYasnac };
+// G12/G13 tool path (circular_pocket_path; the only known value is an assumption, see
+// gcode_interpreter.cc doPocket).
+enum class CircularPocketPath { kUnset, kAssumedSemicircleLeadIn };
+// G72 (bolt holes along a line): where the first hole is.
+enum class BoltLineFirstHole { kUnset, kAtStartPoint, kOneSpacingFromStart };
 // Cutter compensation style (Haas Setting 58). The interpreter models only Fanuc-style comp.
 enum class CompStyle { kUnset, kFanuc, kYasnac };
 
@@ -104,8 +152,15 @@ enum class YesNoSetting { kUnset, kNo, kYes };
 // M06 (fail closed). kStay: only Z moves. kToolChangePosition: X and Y go to tool_change_position.
 enum class ToolChangeXYSetting { kUnset, kStay, kToolChangePosition };
 
-// Controller settings the program text does not show (Haas settings pages). Every field is
-// required in the file; "unset" values make the interpreter refuse the code that needs them.
+// Controller settings the program text does not show (Haas settings pages): the version 3
+// machine file's "controller_profile" object. Every field is required in a /3 file; "unset" values
+// make the interpreter refuse the code that needs them.
+//
+// For a version 4 file the reader derives these fields from "controller_settings" by setting name
+// (applyClassicSettingsView() below), because the machine model, the pre-run scanner, the cycle-time
+// model and the web API still read them here (RFC 0011 card C6 moves them to the dialect). A
+// setting the /4 file does not have leaves its field unset, block_delete false (a '/' line is
+// scanned as if it runs; the interpreter refuses it without a switch position), power_up_units mm.
 struct ControllerProfile {
   std::string control;                       // free text: control generation, software version
   Units powerUpUnits = Units::kMm;           // Setting 9 (dimensioning) at power-up
@@ -210,15 +265,43 @@ struct ToolChangerSpec {
   double undersideZ = 0.0;
 };
 
+// Version 4 "controller_profile": the profile file the machine runs. `path` is relative to the
+// machine file; `id` must equal the loaded profile's id.
+struct ControllerProfileRef {
+  std::string path;
+  std::string id;
+};
+
 struct MachineFile {
+  // The file version read (3 or 4). A MachineFile built in code is version 3 unless it says
+  // otherwise: its `profile` holds the settings of the Haas classic profile.
+  int version = 3;
   std::string id;                            // referenced by job files
   std::string description;
   // Kinematics, limits, and bodies. x/y/z equal the joints addressed X/Y/Z. Box and cylinder
   // bodies carry their tessellated mesh (identity placement); STL bodies carry an empty mesh
   // and their placement until attachBodyMesh().
   MachineDefinition machine;
+  // machine.controller (the /3 "controller" family) is not in a /4 file: the reader leaves the
+  // default there and nothing reads it for /4 (the profile says what the control is).
   std::vector<BodySpec> bodies;              // same order as machine.bodies
+  // Version 3: the file's controller_profile. Version 4: derived from controllerSettings (see
+  // ControllerProfile above); writers and the dialect use controllerSettings.
   ControllerProfile profile;
+  // Version 4 only. The setting values as written (true / false / a number / a string, or
+  // "unset"); compiled against the profile by machineDialect() (v3_dialect.h).
+  ControllerProfileRef controllerProfileRef;
+  controller::SettingValues controllerSettings;
+  // Version 4 only, set by attachControllerProfile(): the profile read from the file the caller
+  // loaded, or why it did not load (reported by the pre-run check as "cannot verify").
+  std::shared_ptr<const controller::ControllerProfile> loadedProfile;
+  std::string profileLoadError;
+  // RFC 0010 section 4 (version 4 only; a /3 file has none): per rotary joint address ("A", "B",
+  // "C") how feed moves interpolate it and how absolute words move it, and the path of rapids that
+  // move a rotary axis with another axis. Required in a /4 file exactly when a link has a rotary
+  // joint (one entry per rotary address); every value may be "unset" (fail closed).
+  std::map<std::string, RotaryAxisOptions> rotary;
+  RapidPath rapidPath = RapidPath::kUnset;
   MachineTiming timing;
   ShopRules shopRules;
   std::vector<Placeholder> placeholders;
@@ -232,7 +315,42 @@ struct MachineFile {
 bool isPlaceholder(const MachineFile& file, std::string_view field);
 
 Result<MachineFile> parseMachineFile(std::string_view json);
+// Writes version 4. A version 3 file is written as toVersion4(file, kHaasClassicProfileFile) (the
+// converter of card C5a passes the real relative path). A version 3 file whose controller is not
+// "haas" means no profile hsim has: it is written naming the profile "unconverted-<family>"
+// (path "unconverted-<family>.controller.json"), which no shipped profile is, so the written file
+// stays "cannot verify" (controller_profile) until someone names its real profile.
 std::string writeMachineFile(const MachineFile& file);
+
+// The version 4 form of a version 3 file: the Haas classic profile at `profilePath` (relative to
+// the machine file), its controller_profile values as controller_settings (coordinate_system
+// "haas" becomes "persistent_through_reset", shop_rules.h_must_match_t becomes the setting
+// h_must_match_t), "rotary" with every value unset for each rotary joint, and placeholder fields
+// renamed to match ("controller" -> "controller_profile", "controller_profile.<key>" ->
+// "controller_settings.<key>", "shop_rules.h_must_match_t" -> "controller_settings.h_must_match_t").
+// A version 4 file comes back unchanged. The meaning is the same: v3Dialect(file) equals
+// machineDialect() of the result once the Haas profile is attached (tested). kUnsupported for a
+// version 3 file whose controller is not "haas" (RFC 0011 section 1: "hsim.machine/3 means the
+// Haas classic dialect; this file says '<family>'; convert it to /4 with a controller profile").
+Result<MachineFile> toVersion4(const MachineFile& file, const std::string& profilePath);
+
+// Version 4: reads the controller profile text the caller loaded from controllerProfileRef.path,
+// checks its id, and keeps it (loadedProfile). On failure keeps the reason (profileLoadError, for
+// the pre-run check) and returns it. kUnsupported for a version 3 file (it is bound to the
+// Haas classic profile).
+Status attachControllerProfile(MachineFile& file, std::string_view profileText);
+
+// The path of a file named `relative` (as written in a file) from the file at `fromFile`: joined to
+// fromFile's directory, "." and ".." segments resolved ("fixtures/hsim/machines/a.json" +
+// "../../../controllers/x.json" -> "controllers/x.json"). An absolute `relative` comes back as is;
+// ".." above the start stays. For callers that load what a file names (controller profiles, STL
+// bodies); no I/O.
+std::string resolveRelativePath(std::string_view fromFile, std::string_view relative);
+
+// Version 4: the ControllerProfile fields derived from controller settings (see ControllerProfile),
+// and shop_rules.h_must_match_t from the setting h_must_match_t (false when absent or unset).
+// The reader calls it; exposed for callers that change controllerSettings.
+void applyClassicSettingsView(MachineFile& file);
 
 // Fills the mesh of STL body `name`. kNotFound if there is no such STL body; kInvalidArgument
 // if the mesh is empty or not structurally valid.
@@ -247,7 +365,9 @@ struct OffsetRegister {
 };
 
 struct WorkOffset {
-  std::string code;                          // "G54".."G59", "G154 P1".."G154 P99"
+  // /3: "G54".."G59", "G154 P1".."G154 P99". /4: any register name; the pre-run check holds it
+  // against the controller profile's registers.work_offsets.
+  std::string code;
   Vec3 value;                                // machine coordinates, mm
 };
 
@@ -322,7 +442,8 @@ struct SubprogramRef {
 struct JobFile {
   std::string description;
   std::string machineId;
-  std::vector<WorkOffset> workOffsets;       // canonical order: G54..G59, then G154 P1..P99
+  // Canonical order: G54..G59, then G154 P1..P99, then any other name (/4 files) by name.
+  std::vector<WorkOffset> workOffsets;
   std::map<int, OffsetRegister> lengthOffsets;    // H register -> value
   std::map<int, OffsetRegister> diameterOffsets;  // D register -> value (Setting 40 measure)
   std::vector<Tool> tools;                   // sorted by T number; unique numbers
@@ -348,6 +469,11 @@ struct JobFile {
   // Optional "boring_bars" key: tools that are boring bars (sorted by T number, unique). Empty
   // when the file does not have the key; the writer then leaves it out.
   std::vector<BoringBarSpec> boringBars;
+  // RFC 0010 section 4, version 4 only ("work_offset_pose_deg", optional): the rotary joint
+  // positions (radians in memory, degrees in the file; by address "A" / "B" / "C") at which the
+  // work offsets were measured. Empty: absent or "unset"; a rotary machine then cannot verify
+  // (machine_sim.h). The writer leaves the key out when empty.
+  std::map<std::string, double> workOffsetPose;
 };
 
 Result<JobFile> parseJobFile(std::string_view json);
@@ -365,5 +491,8 @@ const char* jointTypeName(JointType type);
 const char* toolChangerTypeName(ToolChangerType type);   // "umbrella"
 const char* controllerFamilyName(ControllerFamily family);  // machine file "controller": "haas", ...
 const char* g72FirstHoleName(BoltLineFirstHole value);      // "unset", "at_start_point", ...
+const char* rotaryInterpolationName(RotaryInterpolation v);  // "unset", "joint_linear"
+const char* rotaryWrapName(RotaryWrap v);                   // "unset", "not_continuous", ...
+const char* rapidPathName(RapidPath v);                     // "unset", "synchronized", ...
 
 }  // namespace cam::sim::setup

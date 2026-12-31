@@ -37,8 +37,13 @@ cc_test(
         "prerun_check_test.cc",
         "setup_test_data.cc",
         "setup_test_data.h",
+        "v4_setup_test.cc",
     ],
-    data = ["//fixtures/hsim:files"],
+    data = [
+        "//controllers:profiles",
+        "//fixtures/hsim:files",
+        "//fixtures/hsim:fusion",
+    ],
     deps = [
         ":setup",
         "//engine/sim/controller",
