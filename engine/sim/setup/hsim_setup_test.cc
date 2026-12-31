@@ -1346,7 +1346,7 @@ CAM_TEST(HsimSetup, ShopVacuumTemplateLoads) {
 // every published or guessed value is marked, and the file round-trips through the writer.
 // Loading is all it does: the machine model still refuses rotary joints.
 CAM_TEST(HsimSetup, InfimakerK1PlaceholderLoads) {
-  auto r = parseMachineFile(testing::readDataFile("fixtures/hsim/machines/infimaker_k1.machine.json"));
+  auto r = parseMachineFile(testing::readDataFile("fixtures/hsim/v3/infimaker_k1.machine.json"));
   if (!r.ok()) testing::reportFailure(__FILE__, __LINE__, r.error().message);
   CAM_ASSERT(r.ok());
   const MachineFile& f = r.value();

@@ -16,6 +16,7 @@
 namespace cam::sim::setup {
 namespace {
 
+using detail::degrees;
 using detail::number;
 using detail::quoted;
 using detail::remapToolField;
@@ -47,10 +48,10 @@ std::string jointText(const Joint& j) {
     if (j.continuous) {
       o += ", \"continuous\": true";
     } else {
-      o += ", \"min_deg\": " + number(radToDeg(j.min)) + ", \"max_deg\": " + number(radToDeg(j.max));
+      o += ", \"min_deg\": " + degrees(j.min) + ", \"max_deg\": " + degrees(j.max);
     }
-    o += ", \"max_feed_deg_per_min\": " + number(radToDeg(j.maxFeed)) +
-         ", \"rapid_rate_deg_per_min\": " + number(radToDeg(j.rapidRate));
+    o += ", \"max_feed_deg_per_min\": " + degrees(j.maxFeed) +
+         ", \"rapid_rate_deg_per_min\": " + degrees(j.rapidRate);
   }
   return o + "}";
 }
@@ -163,7 +164,7 @@ std::string writeMachineFile(const MachineFile& in) {
   for (std::size_t i = 0; i < c.cycles.size(); ++i) o += (i ? ", " : "") + quoted(c.cycles[i]);
   o += "], \"cutter_compensation\": " + boolean(c.cutterCompensation) +
        ", \"arcs_ijk_incremental\": " + boolean(c.arcsIJKIncremental) +
-       ",\n                   \"max_arc_sweep_deg\": " + number(radToDeg(c.maxArcSweepRad)) +
+       ",\n                   \"max_arc_sweep_deg\": " + degrees(c.maxArcSweepRad) +
        ", \"tilted_plane\": " + boolean(c.tiltedPlane) + ", \"tool_center_point\": " + boolean(c.toolCenterPoint) +
        ", \"inverse_time_feed\": " + boolean(c.inverseTimeFeed) + "},\n";
   o += "  \"links\": [";
@@ -305,7 +306,7 @@ std::string writeJobFile(const JobFile& j) {
       o += "    {\"tool\": " + std::to_string(b.tool) + ", \"bar_diameter\": " + number(b.barDiameter) +
            ", \"insert_reach\": " + number(b.insertReach) + ", \"insert_width\": " + number(b.insertWidth) +
            ", \"insert_height\": " + number(b.insertHeight) + ", \"insert_direction_deg\": " +
-           (b.insertDirection ? number(radToDeg(*b.insertDirection)) : std::string("\"unset\"")) + "}";
+           (b.insertDirection ? degrees(*b.insertDirection) : std::string("\"unset\"")) + "}";
     }
     o += "\n  ],\n";
   }
@@ -314,7 +315,7 @@ std::string writeJobFile(const JobFile& j) {
     o += "  \"work_offset_pose_deg\": {";
     bool first = true;
     for (const auto& [addr, rad] : j.workOffsetPose) {
-      o += (first ? "" : ", ") + quoted(addr) + ": " + number(radToDeg(rad));
+      o += (first ? "" : ", ") + quoted(addr) + ": " + degrees(rad);
       first = false;
     }
     o += "},\n";

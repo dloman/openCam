@@ -9729,7 +9729,7 @@ array "stock/1/indices" "u32" 7680 bf08dfeca7a22e10
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.arc_radius_tolerance is a PLACEHOLDER, not a measurement: arc end-point tolerance before the control alarms",
+      "message": msg"machine value controller_settings.arc_radius_tolerance is a PLACEHOLDER, not a measurement: arc end-point tolerance before the control alarms",
       "blockDelete": "both",
       "time": null,
       "position": null,
@@ -9741,7 +9741,7 @@ array "stock/1/indices" "u32" 7680 bf08dfeca7a22e10
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.max_subprogram_nesting is a PLACEHOLDER, not a measurement: M97/M98 nesting limit of the control",
+      "message": msg"machine value controller_settings.max_subprogram_nesting is a PLACEHOLDER, not a measurement: M97/M98 nesting limit of the control",
       "blockDelete": "both",
       "time": null,
       "position": null,
@@ -9753,7 +9753,7 @@ array "stock/1/indices" "u32" 7680 bf08dfeca7a22e10
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.comp_max_non_plane_blocks is a PLACEHOLDER, not a measurement: blocks without XY motion allowed in cutter comp",
+      "message": msg"machine value controller_settings.comp_max_non_plane_blocks is a PLACEHOLDER, not a measurement: blocks without XY motion allowed in cutter comp",
       "blockDelete": "both",
       "time": null,
       "position": null,
@@ -9825,7 +9825,7 @@ array "stock/1/indices" "u32" 7680 bf08dfeca7a22e10
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.g28_cancels_length_offset is a PLACEHOLDER, not a measurement: does G28 cancel G43 on this control (classic Haas, 1996-1998 era; the machinist will check a manual of that age)? Test: G43 H<n> active, G91 G28 Z0, then check whether the position page still shows the tool length offset (or MDI G90 G00 Z<safe> and see where Z goes)",
+      "message": msg"machine value controller_settings.g28_cancels_length_offset is a PLACEHOLDER, not a measurement: does G28 cancel G43 on this control (classic Haas, 1996-1998 era; the machinist will check a manual of that age)? Test: G43 H<n> active, G91 G28 Z0, then check whether the position page still shows the tool length offset (or MDI G90 G00 Z<safe> and see where Z goes)",
       "blockDelete": "both",
       "time": null,
       "position": null,
@@ -9837,7 +9837,7 @@ array "stock/1/indices" "u32" 7680 bf08dfeca7a22e10
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.g53_ignores_length_offset is a PLACEHOLDER, not a measurement: does G53 Z ignore the tool length offset while G43 is active (the Fusion post retracts with G53 G0 Z0. and no G49)? Test: G43 H<n> active (H not 0), MDI G53 G0 Z0. and check that the POS page in machine coordinates shows Z 0 (not Z = -H) - docs/hsim/shop-haas-settings.md question 9",
+      "message": msg"machine value controller_settings.g53_ignores_length_offset is a PLACEHOLDER, not a measurement: does G53 Z ignore the tool length offset while G43 is active (the Fusion post retracts with G53 G0 Z0. and no G49)? Test: G43 H<n> active (H not 0), MDI G53 G0 Z0. and check that the POS page in machine coordinates shows Z 0 (not Z = -H) - docs/hsim/shop-haas-settings.md question 9",
       "blockDelete": "both",
       "time": null,
       "position": null,
@@ -9945,7 +9945,7 @@ array "stock/1/indices" "u32" 7680 bf08dfeca7a22e10
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.circular_pocket_path is a PLACEHOLDER, not a measurement: G12/G13 lead-in path: run G13 I15. D0 F200. in graphics mode and compare with docs/hsim (half-circle lead-in from the centre to +X, full circle, half-circle back)",
+      "message": msg"machine value controller_settings.circular_pocket_path is a PLACEHOLDER, not a measurement: G12/G13 lead-in path: run G13 I15. D0 F200. in graphics mode and compare with docs/hsim (half-circle lead-in from the centre to +X, full circle, half-circle back)",
       "blockDelete": "both",
       "time": null,
       "position": null,
@@ -10313,15 +10313,15 @@ array "stock/1/indices" "u32" 7680 bf08dfeca7a22e10
         "note": msg"spindle head housing: as above"
       },
       {
-        "field": "controller_profile.arc_radius_tolerance",
+        "field": "controller_settings.arc_radius_tolerance",
         "note": msg"arc end-point tolerance before the control alarms"
       },
       {
-        "field": "controller_profile.max_subprogram_nesting",
+        "field": "controller_settings.max_subprogram_nesting",
         "note": msg"M97/M98 nesting limit of the control"
       },
       {
-        "field": "controller_profile.comp_max_non_plane_blocks",
+        "field": "controller_settings.comp_max_non_plane_blocks",
         "note": msg"blocks without XY motion allowed in cutter comp"
       },
       {
@@ -10345,11 +10345,11 @@ array "stock/1/indices" "u32" 7680 bf08dfeca7a22e10
         "note": msg"shop rule to confirm: is D always the tool number?"
       },
       {
-        "field": "controller_profile.g28_cancels_length_offset",
+        "field": "controller_settings.g28_cancels_length_offset",
         "note": msg"does G28 cancel G43 on this control (classic Haas, 1996-1998 era; the machinist will check a manual of that age)? Test: G43 H<n> active, G91 G28 Z0, then check whether the position page still shows the tool length offset (or MDI G90 G00 Z<safe> and see where Z goes)"
       },
       {
-        "field": "controller_profile.g53_ignores_length_offset",
+        "field": "controller_settings.g53_ignores_length_offset",
         "note": msg"does G53 Z ignore the tool length offset while G43 is active (the Fusion post retracts with G53 G0 Z0. and no G49)? Test: G43 H<n> active (H not 0), MDI G53 G0 Z0. and check that the POS page in machine coordinates shows Z 0 (not Z = -H) - docs/hsim/shop-haas-settings.md question 9"
       },
       {
@@ -10385,7 +10385,7 @@ array "stock/1/indices" "u32" 7680 bf08dfeca7a22e10
         "note": msg"P-Cool nozzle box: as above"
       },
       {
-        "field": "controller_profile.circular_pocket_path",
+        "field": "controller_settings.circular_pocket_path",
         "note": msg"G12/G13 lead-in path: run G13 I15. D0 F200. in graphics mode and compare with docs/hsim (half-circle lead-in from the centre to +X, full circle, half-circle back)"
       }
     ],
@@ -10542,15 +10542,15 @@ array "stock/1/indices" "u32" 7680 bf08dfeca7a22e10
         "note": msg"spindle head housing: as above"
       },
       {
-        "field": "controller_profile.arc_radius_tolerance",
+        "field": "controller_settings.arc_radius_tolerance",
         "note": msg"arc end-point tolerance before the control alarms"
       },
       {
-        "field": "controller_profile.max_subprogram_nesting",
+        "field": "controller_settings.max_subprogram_nesting",
         "note": msg"M97/M98 nesting limit of the control"
       },
       {
-        "field": "controller_profile.comp_max_non_plane_blocks",
+        "field": "controller_settings.comp_max_non_plane_blocks",
         "note": msg"blocks without XY motion allowed in cutter comp"
       },
       {
@@ -10574,11 +10574,11 @@ array "stock/1/indices" "u32" 7680 bf08dfeca7a22e10
         "note": msg"shop rule to confirm: is D always the tool number?"
       },
       {
-        "field": "controller_profile.g28_cancels_length_offset",
+        "field": "controller_settings.g28_cancels_length_offset",
         "note": msg"does G28 cancel G43 on this control (classic Haas, 1996-1998 era; the machinist will check a manual of that age)? Test: G43 H<n> active, G91 G28 Z0, then check whether the position page still shows the tool length offset (or MDI G90 G00 Z<safe> and see where Z goes)"
       },
       {
-        "field": "controller_profile.g53_ignores_length_offset",
+        "field": "controller_settings.g53_ignores_length_offset",
         "note": msg"does G53 Z ignore the tool length offset while G43 is active (the Fusion post retracts with G53 G0 Z0. and no G49)? Test: G43 H<n> active (H not 0), MDI G53 G0 Z0. and check that the POS page in machine coordinates shows Z 0 (not Z = -H) - docs/hsim/shop-haas-settings.md question 9"
       },
       {
@@ -10614,7 +10614,7 @@ array "stock/1/indices" "u32" 7680 bf08dfeca7a22e10
         "note": msg"P-Cool nozzle box: as above"
       },
       {
-        "field": "controller_profile.circular_pocket_path",
+        "field": "controller_settings.circular_pocket_path",
         "note": msg"G12/G13 lead-in path: run G13 I15. D0 F200. in graphics mode and compare with docs/hsim (half-circle lead-in from the centre to +X, full circle, half-circle back)"
       }
     ],
@@ -11683,7 +11683,7 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.arc_radius_tolerance is a PLACEHOLDER, not a measurement: arc end-point tolerance before the control alarms",
+      "message": msg"machine value controller_settings.arc_radius_tolerance is a PLACEHOLDER, not a measurement: arc end-point tolerance before the control alarms",
       "blockDelete": "both",
       "time": null,
       "position": null,
@@ -11695,7 +11695,7 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.max_subprogram_nesting is a PLACEHOLDER, not a measurement: M97/M98 nesting limit of the control",
+      "message": msg"machine value controller_settings.max_subprogram_nesting is a PLACEHOLDER, not a measurement: M97/M98 nesting limit of the control",
       "blockDelete": "both",
       "time": null,
       "position": null,
@@ -11707,7 +11707,7 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.comp_max_non_plane_blocks is a PLACEHOLDER, not a measurement: blocks without XY motion allowed in cutter comp",
+      "message": msg"machine value controller_settings.comp_max_non_plane_blocks is a PLACEHOLDER, not a measurement: blocks without XY motion allowed in cutter comp",
       "blockDelete": "both",
       "time": null,
       "position": null,
@@ -11779,7 +11779,7 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.g28_cancels_length_offset is a PLACEHOLDER, not a measurement: does G28 cancel G43 on this control (classic Haas, 1996-1998 era; the machinist will check a manual of that age)? Test: G43 H<n> active, G91 G28 Z0, then check whether the position page still shows the tool length offset (or MDI G90 G00 Z<safe> and see where Z goes)",
+      "message": msg"machine value controller_settings.g28_cancels_length_offset is a PLACEHOLDER, not a measurement: does G28 cancel G43 on this control (classic Haas, 1996-1998 era; the machinist will check a manual of that age)? Test: G43 H<n> active, G91 G28 Z0, then check whether the position page still shows the tool length offset (or MDI G90 G00 Z<safe> and see where Z goes)",
       "blockDelete": "both",
       "time": null,
       "position": null,
@@ -11791,7 +11791,7 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.g53_ignores_length_offset is a PLACEHOLDER, not a measurement: does G53 Z ignore the tool length offset while G43 is active (the Fusion post retracts with G53 G0 Z0. and no G49)? Test: G43 H<n> active (H not 0), MDI G53 G0 Z0. and check that the POS page in machine coordinates shows Z 0 (not Z = -H) - docs/hsim/shop-haas-settings.md question 9",
+      "message": msg"machine value controller_settings.g53_ignores_length_offset is a PLACEHOLDER, not a measurement: does G53 Z ignore the tool length offset while G43 is active (the Fusion post retracts with G53 G0 Z0. and no G49)? Test: G43 H<n> active (H not 0), MDI G53 G0 Z0. and check that the POS page in machine coordinates shows Z 0 (not Z = -H) - docs/hsim/shop-haas-settings.md question 9",
       "blockDelete": "both",
       "time": null,
       "position": null,
@@ -11899,7 +11899,7 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.circular_pocket_path is a PLACEHOLDER, not a measurement: G12/G13 lead-in path: run G13 I15. D0 F200. in graphics mode and compare with docs/hsim (half-circle lead-in from the centre to +X, full circle, half-circle back)",
+      "message": msg"machine value controller_settings.circular_pocket_path is a PLACEHOLDER, not a measurement: G12/G13 lead-in path: run G13 I15. D0 F200. in graphics mode and compare with docs/hsim (half-circle lead-in from the centre to +X, full circle, half-circle back)",
       "blockDelete": "both",
       "time": null,
       "position": null,
@@ -12279,15 +12279,15 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"spindle head housing: as above"
       },
       {
-        "field": "controller_profile.arc_radius_tolerance",
+        "field": "controller_settings.arc_radius_tolerance",
         "note": msg"arc end-point tolerance before the control alarms"
       },
       {
-        "field": "controller_profile.max_subprogram_nesting",
+        "field": "controller_settings.max_subprogram_nesting",
         "note": msg"M97/M98 nesting limit of the control"
       },
       {
-        "field": "controller_profile.comp_max_non_plane_blocks",
+        "field": "controller_settings.comp_max_non_plane_blocks",
         "note": msg"blocks without XY motion allowed in cutter comp"
       },
       {
@@ -12311,11 +12311,11 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"shop rule to confirm: is D always the tool number?"
       },
       {
-        "field": "controller_profile.g28_cancels_length_offset",
+        "field": "controller_settings.g28_cancels_length_offset",
         "note": msg"does G28 cancel G43 on this control (classic Haas, 1996-1998 era; the machinist will check a manual of that age)? Test: G43 H<n> active, G91 G28 Z0, then check whether the position page still shows the tool length offset (or MDI G90 G00 Z<safe> and see where Z goes)"
       },
       {
-        "field": "controller_profile.g53_ignores_length_offset",
+        "field": "controller_settings.g53_ignores_length_offset",
         "note": msg"does G53 Z ignore the tool length offset while G43 is active (the Fusion post retracts with G53 G0 Z0. and no G49)? Test: G43 H<n> active (H not 0), MDI G53 G0 Z0. and check that the POS page in machine coordinates shows Z 0 (not Z = -H) - docs/hsim/shop-haas-settings.md question 9"
       },
       {
@@ -12351,7 +12351,7 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"P-Cool nozzle box: as above"
       },
       {
-        "field": "controller_profile.circular_pocket_path",
+        "field": "controller_settings.circular_pocket_path",
         "note": msg"G12/G13 lead-in path: run G13 I15. D0 F200. in graphics mode and compare with docs/hsim (half-circle lead-in from the centre to +X, full circle, half-circle back)"
       }
     ],
@@ -12487,15 +12487,15 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"spindle head housing: as above"
       },
       {
-        "field": "controller_profile.arc_radius_tolerance",
+        "field": "controller_settings.arc_radius_tolerance",
         "note": msg"arc end-point tolerance before the control alarms"
       },
       {
-        "field": "controller_profile.max_subprogram_nesting",
+        "field": "controller_settings.max_subprogram_nesting",
         "note": msg"M97/M98 nesting limit of the control"
       },
       {
-        "field": "controller_profile.comp_max_non_plane_blocks",
+        "field": "controller_settings.comp_max_non_plane_blocks",
         "note": msg"blocks without XY motion allowed in cutter comp"
       },
       {
@@ -12519,11 +12519,11 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"shop rule to confirm: is D always the tool number?"
       },
       {
-        "field": "controller_profile.g28_cancels_length_offset",
+        "field": "controller_settings.g28_cancels_length_offset",
         "note": msg"does G28 cancel G43 on this control (classic Haas, 1996-1998 era; the machinist will check a manual of that age)? Test: G43 H<n> active, G91 G28 Z0, then check whether the position page still shows the tool length offset (or MDI G90 G00 Z<safe> and see where Z goes)"
       },
       {
-        "field": "controller_profile.g53_ignores_length_offset",
+        "field": "controller_settings.g53_ignores_length_offset",
         "note": msg"does G53 Z ignore the tool length offset while G43 is active (the Fusion post retracts with G53 G0 Z0. and no G49)? Test: G43 H<n> active (H not 0), MDI G53 G0 Z0. and check that the POS page in machine coordinates shows Z 0 (not Z = -H) - docs/hsim/shop-haas-settings.md question 9"
       },
       {
@@ -12559,7 +12559,7 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"P-Cool nozzle box: as above"
       },
       {
-        "field": "controller_profile.circular_pocket_path",
+        "field": "controller_settings.circular_pocket_path",
         "note": msg"G12/G13 lead-in path: run G13 I15. D0 F200. in graphics mode and compare with docs/hsim (half-circle lead-in from the centre to +X, full circle, half-circle back)"
       }
     ],
@@ -13241,12 +13241,12 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
   "apiVersion": 3,
   "apiRevision": 4,
   "status": "cannot verify",
-  "summary": msg"PLACEHOLDER machine file: 63 value(s) are not measurements, so no program can be verified with it. NOT verified: 69 pre-run issue(s), 5 error(s), 67 item(s) that could not be checked (see the list)",
-  "programNumber": "1001",
+  "summary": msg"PLACEHOLDER machine file: 57 value(s) are not measurements, so no program can be verified with it. NOT verified: 66 pre-run issue(s), 5 error(s), 62 item(s) that could not be checked (see the list)",
+  "programNumber": "",
   "programs": [""],
-  "motionCount": 17,
+  "motionCount": 0,
   "simulatedMotions": 0,
-  "engineStatus": "cannot_verify",
+  "engineStatus": "not_run",
   "blockDelete": {
     "setting": "off",
     "blockDeleteLines": 0,
@@ -13255,9 +13255,9 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
       {
         "position": "off",
         "status": "cannot verify",
-        "motionCount": 17,
+        "motionCount": 0,
         "simulatedMotions": 0,
-        "cycleSeconds": 29.293215395379335,
+        "cycleSeconds": null,
         "shown": true
       }
     ]
@@ -13291,7 +13291,51 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller is a PLACEHOLDER, not a measurement: controller family unknown; 'fanuc' is a guess from the claim 'standard G-code'. hsim implements no dialect for it, so the pre-run check refuses this machine (unsupported_controller, cannot verify) until an RFC 0011 controller profile exists",
+      "message": msg"machine value controller_profile is a PLACEHOLDER, not a measurement: controller, firmware and version unknown (ask InfiMaker); the placeholder profile declares no settings and leaves every behaviour unset, so every run is cannot verify. Replace it with the real controller's profile and its settings (power-up units, canned cycle retracts, arc tolerance, block delete, subprograms, cutter comp)",
+      "time": null,
+      "position": null,
+      "positionWcs": null
+    },
+    {
+      "stage": "prerun",
+      "kind": "placeholder_data",
+      "severity": "cannot_verify",
+      "program": "",
+      "line": 0,
+      "message": msg"machine value controller_settings is a PLACEHOLDER, not a measurement: the K1 may apply tool length at M6 with no H word (as MASSO-style controls do), and H = T is then the control's setting, not a shop rule: declare it in the real profile",
+      "time": null,
+      "position": null,
+      "positionWcs": null
+    },
+    {
+      "stage": "prerun",
+      "kind": "placeholder_data",
+      "severity": "cannot_verify",
+      "program": "",
+      "line": 0,
+      "message": msg"machine value rotary.B is a PLACEHOLDER, not a measurement: how B interpolates and wraps: unknown (InfiMaker question)",
+      "time": null,
+      "position": null,
+      "positionWcs": null
+    },
+    {
+      "stage": "prerun",
+      "kind": "placeholder_data",
+      "severity": "cannot_verify",
+      "program": "",
+      "line": 0,
+      "message": msg"machine value rotary.C is a PLACEHOLDER, not a measurement: how C interpolates and wraps (unwound, shortest path, signed direction): unknown (InfiMaker question)",
+      "time": null,
+      "position": null,
+      "positionWcs": null
+    },
+    {
+      "stage": "prerun",
+      "kind": "placeholder_data",
+      "severity": "cannot_verify",
+      "program": "",
+      "line": 0,
+      "message": msg"machine value rapid_path is a PLACEHOLDER, not a measurement: whether rapids move the axes together or each at its own rate: unknown; watch a long G0 on the machine",
       "time": null,
       "position": null,
       "positionWcs": null
@@ -13852,116 +13896,6 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine value controller_profile.control is a PLACEHOLDER, not a measurement: controller, firmware and version: ask InfiMaker",
-      "time": null,
-      "position": null,
-      "positionWcs": null
-    },
-    {
-      "stage": "prerun",
-      "kind": "placeholder_data",
-      "severity": "cannot_verify",
-      "program": "",
-      "line": 0,
-      "message": msg"machine value controller_profile.power_up_units is a PLACEHOLDER, not a measurement: power-up units unknown",
-      "time": null,
-      "position": null,
-      "positionWcs": null
-    },
-    {
-      "stage": "prerun",
-      "kind": "placeholder_data",
-      "severity": "cannot_verify",
-      "program": "",
-      "line": 0,
-      "message": msg"machine value controller_profile.g73_retract is a PLACEHOLDER, not a measurement: G73 retract: unknown, guess",
-      "time": null,
-      "position": null,
-      "positionWcs": null
-    },
-    {
-      "stage": "prerun",
-      "kind": "placeholder_data",
-      "severity": "cannot_verify",
-      "program": "",
-      "line": 0,
-      "message": msg"machine value controller_profile.g83_clearance is a PLACEHOLDER, not a measurement: G83 clearance: unknown, guess",
-      "time": null,
-      "position": null,
-      "positionWcs": null
-    },
-    {
-      "stage": "prerun",
-      "kind": "placeholder_data",
-      "severity": "cannot_verify",
-      "program": "",
-      "line": 0,
-      "message": msg"machine value controller_profile.g83_retract_above_r is a PLACEHOLDER, not a measurement: G83 retract above R: unknown, guess",
-      "time": null,
-      "position": null,
-      "positionWcs": null
-    },
-    {
-      "stage": "prerun",
-      "kind": "placeholder_data",
-      "severity": "cannot_verify",
-      "program": "",
-      "line": 0,
-      "message": msg"machine value controller_profile.arc_radius_tolerance is a PLACEHOLDER, not a measurement: arc end-point tolerance: unknown, guess",
-      "time": null,
-      "position": null,
-      "positionWcs": null
-    },
-    {
-      "stage": "prerun",
-      "kind": "placeholder_data",
-      "severity": "cannot_verify",
-      "program": "",
-      "line": 0,
-      "message": msg"machine value controller_profile.block_delete is a PLACEHOLDER, not a measurement: block delete behaviour unknown",
-      "time": null,
-      "position": null,
-      "positionWcs": null
-    },
-    {
-      "stage": "prerun",
-      "kind": "placeholder_data",
-      "severity": "cannot_verify",
-      "program": "",
-      "line": 0,
-      "message": msg"machine value controller_profile.max_subprogram_nesting is a PLACEHOLDER, not a measurement: subprogram support unknown",
-      "time": null,
-      "position": null,
-      "positionWcs": null
-    },
-    {
-      "stage": "prerun",
-      "kind": "placeholder_data",
-      "severity": "cannot_verify",
-      "program": "",
-      "line": 0,
-      "message": msg"machine value controller_profile.comp_max_non_plane_blocks is a PLACEHOLDER, not a measurement: cutter comp behaviour unknown",
-      "time": null,
-      "position": null,
-      "positionWcs": null
-    },
-    {
-      "stage": "prerun",
-      "kind": "placeholder_data",
-      "severity": "cannot_verify",
-      "program": "",
-      "line": 0,
-      "message": msg"machine value shop_rules.h_must_match_t is a PLACEHOLDER, not a measurement: the K1 may apply tool length at M6 with no H word (as MASSO-style controls do); shop rule to decide",
-      "time": null,
-      "position": null,
-      "positionWcs": null
-    },
-    {
-      "stage": "prerun",
-      "kind": "placeholder_data",
-      "severity": "cannot_verify",
-      "program": "",
-      "line": 0,
       "message": msg"machine value shop_rules.d_must_match_t is a PLACEHOLDER, not a measurement: shop rule to decide",
       "time": null,
       "position": null,
@@ -13969,11 +13903,44 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
     },
     {
       "stage": "prerun",
-      "kind": "unsupported_controller",
+      "kind": "cycle_not_in_dialect",
       "severity": "cannot_verify",
       "program": "",
       "line": 0,
-      "message": msg"machine controller \"fanuc\": hsim implements no G-code dialect for this controller, so it cannot tell what the control will do with the program (implemented: \"haas\" (Haas classic (Fanuc-style) dialect))",
+      "message": msg"capabilities.cycles[0]: G81 is not a canned cycle of controller profile 'infimaker-k1-unknown' (the post may write only cycles the control runs); the post could write a cycle the control would refuse",
+      "time": null,
+      "position": null,
+      "positionWcs": null
+    },
+    {
+      "stage": "prerun",
+      "kind": "register_not_in_profile",
+      "severity": "cannot_verify",
+      "program": "",
+      "line": 0,
+      "message": msg"the controller profile \"infimaker-k1-unknown\" does not say which work offsets the control has (registers.work_offsets unset), so the job's work offsets cannot be checked",
+      "time": null,
+      "position": null,
+      "positionWcs": null
+    },
+    {
+      "stage": "prerun",
+      "kind": "register_not_in_profile",
+      "severity": "cannot_verify",
+      "program": "",
+      "line": 0,
+      "message": msg"the controller profile \"infimaker-k1-unknown\" does not give the control's H register range (registers.h unset), so length_offsets cannot be checked",
+      "time": null,
+      "position": null,
+      "positionWcs": null
+    },
+    {
+      "stage": "prerun",
+      "kind": "register_not_in_profile",
+      "severity": "cannot_verify",
+      "program": "",
+      "line": 0,
+      "message": msg"the controller profile \"infimaker-k1-unknown\" does not give the control's D register range (registers.d unset), so diameter_offsets cannot be checked",
       "time": null,
       "position": null,
       "positionWcs": null
@@ -14024,86 +13991,17 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
     },
     {
       "stage": "simulation",
-      "kind": "cannot_verify",
+      "kind": "interpreter",
       "severity": "cannot_verify",
       "program": "",
-      "line": 0,
-      "message": msg"the machine file has 63 placeholder value(s) that are not measurements (first: name)",
-      "motion": -1,
-      "bodies": [],
-      "roles": [],
-      "distance": 0,
-      "axes": {},
-      "axis": "",
-      "value": 0,
-      "limit": 0,
-      "tool": 0,
-      "workOffset": "",
-      "workOffsetValue": [0, 0, 0],
-      "lengthOffset": -1,
-      "lengthOffsetValue": 0,
-      "stockSnapshot": "",
-      "contact": null,
-      "time": null,
-      "position": null,
-      "positionWcs": null
-    },
-    {
-      "stage": "simulation",
-      "kind": "cannot_verify",
-      "severity": "cannot_verify",
-      "program": "",
-      "line": 0,
-      "message": msg"the job is for machine 'test-vmc-synthetic', not 'infimaker-k1'",
-      "motion": -1,
-      "bodies": [],
-      "roles": [],
-      "distance": 0,
-      "axes": {},
-      "axis": "",
-      "value": 0,
-      "limit": 0,
-      "tool": 0,
-      "workOffset": "",
-      "workOffsetValue": [0, 0, 0],
-      "lengthOffset": -1,
-      "lengthOffsetValue": 0,
-      "stockSnapshot": "",
-      "contact": null,
-      "time": null,
-      "position": null,
-      "positionWcs": null
-    },
-    {
-      "stage": "simulation",
-      "kind": "cannot_verify",
-      "severity": "cannot_verify",
-      "program": "",
-      "line": 0,
-      "message": msg"the machine's rotary axes (BC) are not the rotary axes the program was interpreted with (none)",
-      "motion": -1,
-      "bodies": [],
-      "roles": [],
-      "distance": 0,
-      "axes": {},
-      "axis": "",
-      "value": 0,
-      "limit": 0,
-      "tool": 0,
-      "workOffset": "",
-      "workOffsetValue": [0, 0, 0],
-      "lengthOffset": -1,
-      "lengthOffsetValue": 0,
-      "stockSnapshot": "",
-      "contact": null,
+      "line": 1,
+      "message": msg"line 1: power-up modes not set in controller profile 'infimaker-k1-unknown': motion, plane, distance, feed_mode, cycle_return, comp, length, work_offset, units (cannot verify)",
       "time": null,
       "position": null,
       "positionWcs": null
     }
   ],
   "assumptions": [msg"Block delete switch OFF as the machine file sets it: block-delete lines (\"/\") are run; the program has 0 block-delete line(s) (\"/\")."],
-  "stockChecks": [],
-  "toolChangeMoves": 0,
   "setup": {
     "machineId": "infimaker-k1",
     "machineName": "InfiMaker K1 desktop 5-axis (PLACEHOLDER)",
@@ -14116,8 +14014,24 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"model name as on the machine's plate"
       },
       {
-        "field": "controller",
-        "note": msg"controller family unknown; 'fanuc' is a guess from the claim 'standard G-code'. hsim implements no dialect for it, so the pre-run check refuses this machine (unsupported_controller, cannot verify) until an RFC 0011 controller profile exists"
+        "field": "controller_profile",
+        "note": msg"controller, firmware and version unknown (ask InfiMaker); the placeholder profile declares no settings and leaves every behaviour unset, so every run is cannot verify. Replace it with the real controller's profile and its settings (power-up units, canned cycle retracts, arc tolerance, block delete, subprograms, cutter comp)"
+      },
+      {
+        "field": "controller_settings",
+        "note": msg"the K1 may apply tool length at M6 with no H word (as MASSO-style controls do), and H = T is then the control's setting, not a shop rule: declare it in the real profile"
+      },
+      {
+        "field": "rotary.B",
+        "note": msg"how B interpolates and wraps: unknown (InfiMaker question)"
+      },
+      {
+        "field": "rotary.C",
+        "note": msg"how C interpolates and wraps (unwound, shortest path, signed direction): unknown (InfiMaker question)"
+      },
+      {
+        "field": "rapid_path",
+        "note": msg"whether rapids move the axes together or each at its own rate: unknown; watch a long G0 on the machine"
       },
       {
         "field": "max_spindle_rpm",
@@ -14318,46 +14232,6 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
       {
         "field": "bodies[3].max",
         "note": msg"spindle head housing: as above"
-      },
-      {
-        "field": "controller_profile.control",
-        "note": msg"controller, firmware and version: ask InfiMaker"
-      },
-      {
-        "field": "controller_profile.power_up_units",
-        "note": msg"power-up units unknown"
-      },
-      {
-        "field": "controller_profile.g73_retract",
-        "note": msg"G73 retract: unknown, guess"
-      },
-      {
-        "field": "controller_profile.g83_clearance",
-        "note": msg"G83 clearance: unknown, guess"
-      },
-      {
-        "field": "controller_profile.g83_retract_above_r",
-        "note": msg"G83 retract above R: unknown, guess"
-      },
-      {
-        "field": "controller_profile.arc_radius_tolerance",
-        "note": msg"arc end-point tolerance: unknown, guess"
-      },
-      {
-        "field": "controller_profile.block_delete",
-        "note": msg"block delete behaviour unknown"
-      },
-      {
-        "field": "controller_profile.max_subprogram_nesting",
-        "note": msg"subprogram support unknown"
-      },
-      {
-        "field": "controller_profile.comp_max_non_plane_blocks",
-        "note": msg"cutter comp behaviour unknown"
-      },
-      {
-        "field": "shop_rules.h_must_match_t",
-        "note": msg"the K1 may apply tool length at M6 with no H word (as MASSO-style controls do); shop rule to decide"
       },
       {
         "field": "shop_rules.d_must_match_t",
@@ -14427,8 +14301,24 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"model name as on the machine's plate"
       },
       {
-        "field": "controller",
-        "note": msg"controller family unknown; 'fanuc' is a guess from the claim 'standard G-code'. hsim implements no dialect for it, so the pre-run check refuses this machine (unsupported_controller, cannot verify) until an RFC 0011 controller profile exists"
+        "field": "controller_profile",
+        "note": msg"controller, firmware and version unknown (ask InfiMaker); the placeholder profile declares no settings and leaves every behaviour unset, so every run is cannot verify. Replace it with the real controller's profile and its settings (power-up units, canned cycle retracts, arc tolerance, block delete, subprograms, cutter comp)"
+      },
+      {
+        "field": "controller_settings",
+        "note": msg"the K1 may apply tool length at M6 with no H word (as MASSO-style controls do), and H = T is then the control's setting, not a shop rule: declare it in the real profile"
+      },
+      {
+        "field": "rotary.B",
+        "note": msg"how B interpolates and wraps: unknown (InfiMaker question)"
+      },
+      {
+        "field": "rotary.C",
+        "note": msg"how C interpolates and wraps (unwound, shortest path, signed direction): unknown (InfiMaker question)"
+      },
+      {
+        "field": "rapid_path",
+        "note": msg"whether rapids move the axes together or each at its own rate: unknown; watch a long G0 on the machine"
       },
       {
         "field": "max_spindle_rpm",
@@ -14629,46 +14519,6 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
       {
         "field": "bodies[3].max",
         "note": msg"spindle head housing: as above"
-      },
-      {
-        "field": "controller_profile.control",
-        "note": msg"controller, firmware and version: ask InfiMaker"
-      },
-      {
-        "field": "controller_profile.power_up_units",
-        "note": msg"power-up units unknown"
-      },
-      {
-        "field": "controller_profile.g73_retract",
-        "note": msg"G73 retract: unknown, guess"
-      },
-      {
-        "field": "controller_profile.g83_clearance",
-        "note": msg"G83 clearance: unknown, guess"
-      },
-      {
-        "field": "controller_profile.g83_retract_above_r",
-        "note": msg"G83 retract above R: unknown, guess"
-      },
-      {
-        "field": "controller_profile.arc_radius_tolerance",
-        "note": msg"arc end-point tolerance: unknown, guess"
-      },
-      {
-        "field": "controller_profile.block_delete",
-        "note": msg"block delete behaviour unknown"
-      },
-      {
-        "field": "controller_profile.max_subprogram_nesting",
-        "note": msg"subprogram support unknown"
-      },
-      {
-        "field": "controller_profile.comp_max_non_plane_blocks",
-        "note": msg"cutter comp behaviour unknown"
-      },
-      {
-        "field": "shop_rules.h_must_match_t",
-        "note": msg"the K1 may apply tool length at M6 with no H word (as MASSO-style controls do); shop rule to decide"
       },
       {
         "field": "shop_rules.d_must_match_t",
@@ -14818,124 +14668,6 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
     "min": [0, 0, -20],
     "max": [100, 60, 0]
   },
-  "cycleTime": {
-    "available": true,
-    "source": "V8 cycle-time estimate (engine/sim/cycle_time; docs/hsim/cycle-time.md)",
-    "events": "interpreter",
-    "rapidOverride": 1,
-    "feedOverride": 1,
-    "totalSeconds": 29.293215395379335,
-    "breakdown": {
-      "cutting": 20.013444490192345,
-      "rapid": 3.079770905186989,
-      "toolChange": 4.2,
-      "dwell": 0,
-      "other": 2
-    },
-    "perTool": [
-      {
-        "tool": 1,
-        "totalSeconds": 29.293215395379335,
-        "breakdown": {
-          "cutting": 20.013444490192345,
-          "rapid": 3.079770905186989,
-          "toolChange": 4.2,
-          "dwell": 0,
-          "other": 2
-        }
-      }
-    ],
-    "toolChanges": 1,
-    "programStops": 0,
-    "optionalStops": 0,
-    "stubsUsed": [
-      {
-        "field": "axes.x.accel",
-        "value": 2500,
-        "unit": "mm/s^2",
-        "note": msg"x accel not measured"
-      },
-      {
-        "field": "axes.x.max_feed",
-        "value": 12700,
-        "unit": "mm/min",
-        "note": msg"x max_feed not measured"
-      },
-      {
-        "field": "axes.x.rapid_rate",
-        "value": 25400,
-        "unit": "mm/min",
-        "note": msg"x rapid_rate not measured"
-      },
-      {
-        "field": "axes.y.accel",
-        "value": 2500,
-        "unit": "mm/s^2",
-        "note": msg"y accel not measured"
-      },
-      {
-        "field": "axes.y.max_feed",
-        "value": 12700,
-        "unit": "mm/min",
-        "note": msg"y max_feed not measured"
-      },
-      {
-        "field": "axes.y.rapid_rate",
-        "value": 25400,
-        "unit": "mm/min",
-        "note": msg"y rapid_rate not measured"
-      },
-      {
-        "field": "axes.z.accel",
-        "value": 2500,
-        "unit": "mm/s^2",
-        "note": msg"z accel not measured"
-      },
-      {
-        "field": "axes.z.max_feed",
-        "value": 12700,
-        "unit": "mm/min",
-        "note": msg"z max_feed not measured"
-      },
-      {
-        "field": "axes.z.rapid_rate",
-        "value": 25400,
-        "unit": "mm/min",
-        "note": msg"z rapid_rate not measured"
-      },
-      {
-        "field": "coolant_on_seconds",
-        "value": 0,
-        "unit": "s",
-        "note": msg"coolant delay not measured"
-      },
-      {
-        "field": "setting_10_limit_rapid_50",
-        "value": 0,
-        "unit": "on/off",
-        "note": msg"Setting 10 (limit rapid to 50 %) is not in the machine file: the shop value is assumed"
-      },
-      {
-        "field": "setting_85_max_corner_rounding",
-        "value": 0.254,
-        "unit": "mm",
-        "note": msg"Setting 85 (max corner rounding) is not in the machine file: the shop value is assumed"
-      },
-      {
-        "field": "spindle_start_seconds",
-        "value": 2,
-        "unit": "s",
-        "note": msg"spindle run-up not measured"
-      },
-      {
-        "field": "tool_change_seconds",
-        "value": 4.2,
-        "unit": "s",
-        "note": msg"M06 time not measured"
-      }
-    ],
-    "notes": [msg"Settings 10, 44, 57 and 85 are not in the machine file: the shop values are assumed (listed as stubs where the estimate uses them)"]
-  },
   "machine": {
     "drawn": false,
     "links": [
@@ -15055,9 +14787,9 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
   "tools": [],
   "toolChanges": [],
   "timing": {
-    "model": "V8 cycle-time estimate (see cycleTime): motion start and duration; the machine timeline is spread within each motion and the M06 moves within V8's tool-change time",
-    "v8": true,
-    "totalSeconds": 29.293215395379335,
+    "model": "display pacing: feed moves at the programmed feed, rapids at each axis's rapid rate, a fixed tool-change time; the V8 cycle-time estimate is not available (see cycleTime)",
+    "v8": false,
+    "totalSeconds": 0,
     "toolChangeSeconds": 4.2,
     "toolChangeSecondsIsPlaceholder": true,
     "fallbackRapid": 15000
@@ -15067,245 +14799,126 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
   "offsetChanges": [],
   "displayNotes": [msg"only machines whose moving joints are linear X, Y and Z are drawn moving so far"],
   "binary": {
-    "byteLength": 7024,
+    "byteLength": 5136,
     "arrays": [
-      {
-        "name": "motion/kind",
-        "type": "u8",
-        "offset": 0,
-        "length": 17
-      },
-      {
-        "name": "motion/flags",
-        "type": "u8",
-        "offset": 24,
-        "length": 17
-      },
-      {
-        "name": "motion/plane",
-        "type": "u8",
-        "offset": 48,
-        "length": 17
-      },
-      {
-        "name": "motion/line",
-        "type": "i32",
-        "offset": 72,
-        "length": 17
-      },
-      {
-        "name": "motion/program",
-        "type": "i32",
-        "offset": 144,
-        "length": 17
-      },
-      {
-        "name": "motion/tool",
-        "type": "i32",
-        "offset": 216,
-        "length": 17
-      },
-      {
-        "name": "motion/wcs",
-        "type": "i32",
-        "offset": 288,
-        "length": 17
-      },
-      {
-        "name": "motion/feed",
-        "type": "f32",
-        "offset": 360,
-        "length": 17
-      },
-      {
-        "name": "motion/rpm",
-        "type": "f32",
-        "offset": 432,
-        "length": 17
-      },
-      {
-        "name": "motion/from",
-        "type": "f32",
-        "offset": 504,
-        "length": 51
-      },
-      {
-        "name": "motion/to",
-        "type": "f32",
-        "offset": 712,
-        "length": 51
-      },
-      {
-        "name": "motion/center",
-        "type": "f32",
-        "offset": 920,
-        "length": 51
-      },
-      {
-        "name": "motion/t0",
-        "type": "f64",
-        "offset": 1128,
-        "length": 17
-      },
-      {
-        "name": "motion/t1",
-        "type": "f64",
-        "offset": 1264,
-        "length": 17
-      },
-      {
-        "name": "motion/machineTo",
-        "type": "f32",
-        "offset": 1400,
-        "length": 51
-      },
-      {
-        "name": "motion/localShift",
-        "type": "f32",
-        "offset": 1608,
-        "length": 51
-      },
-      {
-        "name": "motion/hRegister",
-        "type": "i32",
-        "offset": 1816,
-        "length": 17
-      },
       {
         "name": "machinePath/positions",
         "type": "f32",
-        "offset": 1888,
+        "offset": 0,
         "length": 0
       },
       {
         "name": "machinePath/t0",
         "type": "f64",
-        "offset": 1888,
+        "offset": 0,
         "length": 0
       },
       {
         "name": "machinePath/motion",
         "type": "i32",
-        "offset": 1888,
+        "offset": 0,
         "length": 0
       },
       {
         "name": "machinePath/kind",
         "type": "u8",
-        "offset": 1888,
+        "offset": 0,
         "length": 0
       },
       {
         "name": "timeline/t0",
         "type": "f64",
-        "offset": 1888,
+        "offset": 0,
         "length": 0
       },
       {
         "name": "timeline/t1",
         "type": "f64",
-        "offset": 1888,
+        "offset": 0,
         "length": 0
       },
       {
         "name": "timeline/from",
         "type": "f32",
-        "offset": 1888,
+        "offset": 0,
         "length": 0
       },
       {
         "name": "timeline/to",
         "type": "f32",
-        "offset": 1888,
+        "offset": 0,
         "length": 0
       },
       {
         "name": "timeline/motion",
         "type": "i32",
-        "offset": 1888,
+        "offset": 0,
         "length": 0
       },
       {
         "name": "timeline/tool",
         "type": "i32",
-        "offset": 1888,
+        "offset": 0,
         "length": 0
       },
       {
         "name": "timeline/kind",
         "type": "u8",
-        "offset": 1888,
+        "offset": 0,
         "length": 0
       },
       {
         "name": "body/0/positions",
         "type": "f32",
-        "offset": 1888,
+        "offset": 0,
         "length": 198
       },
       {
         "name": "body/0/indices",
         "type": "u32",
-        "offset": 2680,
+        "offset": 792,
         "length": 384
       },
       {
         "name": "body/1/positions",
         "type": "f32",
-        "offset": 4216,
+        "offset": 2328,
         "length": 24
       },
       {
         "name": "body/1/indices",
         "type": "u32",
-        "offset": 4312,
+        "offset": 2424,
         "length": 36
       },
       {
         "name": "body/2/positions",
         "type": "f32",
-        "offset": 4456,
+        "offset": 2568,
         "length": 198
       },
       {
         "name": "body/2/indices",
         "type": "u32",
-        "offset": 5248,
+        "offset": 3360,
         "length": 384
       },
       {
         "name": "body/3/positions",
         "type": "f32",
-        "offset": 6784,
+        "offset": 4896,
         "length": 24
       },
       {
         "name": "body/3/indices",
         "type": "u32",
-        "offset": 6880,
+        "offset": 4992,
         "length": 36
       }
     ]
   }
 }
--- blob bytes 7024 fnv1a64 a59405ea2dba12b2
-array "motion/kind" "u8" 17 eac36c8048da78a0
-array "motion/flags" "u8" 17 07cb863f981a2f59
-array "motion/plane" "u8" 17 4dfa4cffd1f7979f
-array "motion/line" "i32" 17 dd52d63d4de60d3d
-array "motion/program" "i32" 17 e7d16c6b24f5c8f5
-array "motion/tool" "i32" 17 173102dbf43a1fe4
-array "motion/wcs" "i32" 17 e7d16c6b24f5c8f5
-array "motion/feed" "f32" 17 861cd433d2c5db94
-array "motion/rpm" "f32" 17 1364aebbe8ce89de
-array "motion/from" "f32" 51 4d5414c5dd48b352
-array "motion/to" "f32" 51 087563751cffd655
-array "motion/center" "f32" 51 03fead06c9259c18
-array "motion/t0" "f64" 17 2b27e4c9146b52d2
-array "motion/t1" "f64" 17 739af6e3d052655a
-array "motion/machineTo" "f32" 51 83b1f1d96760a148
-array "motion/localShift" "f32" 51 b14747087aa06395
-array "motion/hRegister" "i32" 17 862db119dbbce5d1
+-- blob bytes 5136 fnv1a64 a9a2d80ae3bb0219
 array "machinePath/positions" "f32" 0 cbf29ce484222325
 array "machinePath/t0" "f64" 0 cbf29ce484222325
 array "machinePath/motion" "i32" 0 cbf29ce484222325
@@ -39884,15 +39497,15 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"spindle head housing: as above"
       },
       {
-        "field": "controller_profile.arc_radius_tolerance",
+        "field": "controller_settings.arc_radius_tolerance",
         "note": msg"arc end-point tolerance before the control alarms"
       },
       {
-        "field": "controller_profile.max_subprogram_nesting",
+        "field": "controller_settings.max_subprogram_nesting",
         "note": msg"M97/M98 nesting limit of the control"
       },
       {
-        "field": "controller_profile.comp_max_non_plane_blocks",
+        "field": "controller_settings.comp_max_non_plane_blocks",
         "note": msg"blocks without XY motion allowed in cutter comp"
       },
       {
@@ -39916,11 +39529,11 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"shop rule to confirm: is D always the tool number?"
       },
       {
-        "field": "controller_profile.g28_cancels_length_offset",
+        "field": "controller_settings.g28_cancels_length_offset",
         "note": msg"does G28 cancel G43 on this control (classic Haas, 1996-1998 era; the machinist will check a manual of that age)? Test: G43 H<n> active, G91 G28 Z0, then check whether the position page still shows the tool length offset (or MDI G90 G00 Z<safe> and see where Z goes)"
       },
       {
-        "field": "controller_profile.g53_ignores_length_offset",
+        "field": "controller_settings.g53_ignores_length_offset",
         "note": msg"does G53 Z ignore the tool length offset while G43 is active (the Fusion post retracts with G53 G0 Z0. and no G49)? Test: G43 H<n> active (H not 0), MDI G53 G0 Z0. and check that the POS page in machine coordinates shows Z 0 (not Z = -H) - docs/hsim/shop-haas-settings.md question 9"
       },
       {
@@ -39956,7 +39569,7 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"P-Cool nozzle box: as above"
       },
       {
-        "field": "controller_profile.circular_pocket_path",
+        "field": "controller_settings.circular_pocket_path",
         "note": msg"G12/G13 lead-in path: run G13 I15. D0 F200. in graphics mode and compare with docs/hsim (half-circle lead-in from the centre to +X, full circle, half-circle back)"
       }
     ],
@@ -40119,15 +39732,15 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"spindle head housing: as above"
       },
       {
-        "field": "controller_profile.arc_radius_tolerance",
+        "field": "controller_settings.arc_radius_tolerance",
         "note": msg"arc end-point tolerance before the control alarms"
       },
       {
-        "field": "controller_profile.max_subprogram_nesting",
+        "field": "controller_settings.max_subprogram_nesting",
         "note": msg"M97/M98 nesting limit of the control"
       },
       {
-        "field": "controller_profile.comp_max_non_plane_blocks",
+        "field": "controller_settings.comp_max_non_plane_blocks",
         "note": msg"blocks without XY motion allowed in cutter comp"
       },
       {
@@ -40151,11 +39764,11 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"shop rule to confirm: is D always the tool number?"
       },
       {
-        "field": "controller_profile.g28_cancels_length_offset",
+        "field": "controller_settings.g28_cancels_length_offset",
         "note": msg"does G28 cancel G43 on this control (classic Haas, 1996-1998 era; the machinist will check a manual of that age)? Test: G43 H<n> active, G91 G28 Z0, then check whether the position page still shows the tool length offset (or MDI G90 G00 Z<safe> and see where Z goes)"
       },
       {
-        "field": "controller_profile.g53_ignores_length_offset",
+        "field": "controller_settings.g53_ignores_length_offset",
         "note": msg"does G53 Z ignore the tool length offset while G43 is active (the Fusion post retracts with G53 G0 Z0. and no G49)? Test: G43 H<n> active (H not 0), MDI G53 G0 Z0. and check that the POS page in machine coordinates shows Z 0 (not Z = -H) - docs/hsim/shop-haas-settings.md question 9"
       },
       {
@@ -40191,7 +39804,7 @@ array "stock/0/indices" "u32" 36 896bfbc096e48385
         "note": msg"P-Cool nozzle box: as above"
       },
       {
-        "field": "controller_profile.circular_pocket_path",
+        "field": "controller_settings.circular_pocket_path",
         "note": msg"G12/G13 lead-in path: run G13 I15. D0 F200. in graphics mode and compare with docs/hsim (half-circle lead-in from the centre to +X, full circle, half-circle back)"
       }
     ],
@@ -40393,8 +40006,24 @@ setup object
         "note": msg"model name as on the machine's plate"
       },
       {
-        "field": "controller",
-        "note": msg"controller family unknown; 'fanuc' is a guess from the claim 'standard G-code'. hsim implements no dialect for it, so the pre-run check refuses this machine (unsupported_controller, cannot verify) until an RFC 0011 controller profile exists"
+        "field": "controller_profile",
+        "note": msg"controller, firmware and version unknown (ask InfiMaker); the placeholder profile declares no settings and leaves every behaviour unset, so every run is cannot verify. Replace it with the real controller's profile and its settings (power-up units, canned cycle retracts, arc tolerance, block delete, subprograms, cutter comp)"
+      },
+      {
+        "field": "controller_settings",
+        "note": msg"the K1 may apply tool length at M6 with no H word (as MASSO-style controls do), and H = T is then the control's setting, not a shop rule: declare it in the real profile"
+      },
+      {
+        "field": "rotary.B",
+        "note": msg"how B interpolates and wraps: unknown (InfiMaker question)"
+      },
+      {
+        "field": "rotary.C",
+        "note": msg"how C interpolates and wraps (unwound, shortest path, signed direction): unknown (InfiMaker question)"
+      },
+      {
+        "field": "rapid_path",
+        "note": msg"whether rapids move the axes together or each at its own rate: unknown; watch a long G0 on the machine"
       },
       {
         "field": "max_spindle_rpm",
@@ -40595,46 +40224,6 @@ setup object
       {
         "field": "bodies[3].max",
         "note": msg"spindle head housing: as above"
-      },
-      {
-        "field": "controller_profile.control",
-        "note": msg"controller, firmware and version: ask InfiMaker"
-      },
-      {
-        "field": "controller_profile.power_up_units",
-        "note": msg"power-up units unknown"
-      },
-      {
-        "field": "controller_profile.g73_retract",
-        "note": msg"G73 retract: unknown, guess"
-      },
-      {
-        "field": "controller_profile.g83_clearance",
-        "note": msg"G83 clearance: unknown, guess"
-      },
-      {
-        "field": "controller_profile.g83_retract_above_r",
-        "note": msg"G83 retract above R: unknown, guess"
-      },
-      {
-        "field": "controller_profile.arc_radius_tolerance",
-        "note": msg"arc end-point tolerance: unknown, guess"
-      },
-      {
-        "field": "controller_profile.block_delete",
-        "note": msg"block delete behaviour unknown"
-      },
-      {
-        "field": "controller_profile.max_subprogram_nesting",
-        "note": msg"subprogram support unknown"
-      },
-      {
-        "field": "controller_profile.comp_max_non_plane_blocks",
-        "note": msg"cutter comp behaviour unknown"
-      },
-      {
-        "field": "shop_rules.h_must_match_t",
-        "note": msg"the K1 may apply tool length at M6 with no H word (as MASSO-style controls do); shop rule to decide"
       },
       {
         "field": "shop_rules.d_must_match_t",
@@ -40704,8 +40293,24 @@ setup object
         "note": msg"model name as on the machine's plate"
       },
       {
-        "field": "controller",
-        "note": msg"controller family unknown; 'fanuc' is a guess from the claim 'standard G-code'. hsim implements no dialect for it, so the pre-run check refuses this machine (unsupported_controller, cannot verify) until an RFC 0011 controller profile exists"
+        "field": "controller_profile",
+        "note": msg"controller, firmware and version unknown (ask InfiMaker); the placeholder profile declares no settings and leaves every behaviour unset, so every run is cannot verify. Replace it with the real controller's profile and its settings (power-up units, canned cycle retracts, arc tolerance, block delete, subprograms, cutter comp)"
+      },
+      {
+        "field": "controller_settings",
+        "note": msg"the K1 may apply tool length at M6 with no H word (as MASSO-style controls do), and H = T is then the control's setting, not a shop rule: declare it in the real profile"
+      },
+      {
+        "field": "rotary.B",
+        "note": msg"how B interpolates and wraps: unknown (InfiMaker question)"
+      },
+      {
+        "field": "rotary.C",
+        "note": msg"how C interpolates and wraps (unwound, shortest path, signed direction): unknown (InfiMaker question)"
+      },
+      {
+        "field": "rapid_path",
+        "note": msg"whether rapids move the axes together or each at its own rate: unknown; watch a long G0 on the machine"
       },
       {
         "field": "max_spindle_rpm",
@@ -40906,46 +40511,6 @@ setup object
       {
         "field": "bodies[3].max",
         "note": msg"spindle head housing: as above"
-      },
-      {
-        "field": "controller_profile.control",
-        "note": msg"controller, firmware and version: ask InfiMaker"
-      },
-      {
-        "field": "controller_profile.power_up_units",
-        "note": msg"power-up units unknown"
-      },
-      {
-        "field": "controller_profile.g73_retract",
-        "note": msg"G73 retract: unknown, guess"
-      },
-      {
-        "field": "controller_profile.g83_clearance",
-        "note": msg"G83 clearance: unknown, guess"
-      },
-      {
-        "field": "controller_profile.g83_retract_above_r",
-        "note": msg"G83 retract above R: unknown, guess"
-      },
-      {
-        "field": "controller_profile.arc_radius_tolerance",
-        "note": msg"arc end-point tolerance: unknown, guess"
-      },
-      {
-        "field": "controller_profile.block_delete",
-        "note": msg"block delete behaviour unknown"
-      },
-      {
-        "field": "controller_profile.max_subprogram_nesting",
-        "note": msg"subprogram support unknown"
-      },
-      {
-        "field": "controller_profile.comp_max_non_plane_blocks",
-        "note": msg"cutter comp behaviour unknown"
-      },
-      {
-        "field": "shop_rules.h_must_match_t",
-        "note": msg"the K1 may apply tool length at M6 with no H word (as MASSO-style controls do); shop rule to decide"
       },
       {
         "field": "shop_rules.d_must_match_t",

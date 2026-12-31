@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/3",
+  "schema": "hsim.job/4",
   "units": "mm",
   "description": "vise_basic with a tall post beside the vise (work X-150..-110, Y100..140, up to Z300; a test fixture, invented) standing under the tool changer's slide path when the table is at machine X0 Y0. Test data, not a measurement.",
   "machine_id": "test-vmc-synthetic",

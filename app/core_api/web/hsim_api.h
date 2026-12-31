@@ -267,6 +267,21 @@ void hsim_forget(void);
  * a file that reads may still hold placeholders, and the run reports them. */
 const char* hsim_validate_setup(const char* machine_json, const char* job_json);
 
+/* Revision 4 (RFC 0011 card C5a). Converts a version 3 machine or job file to version 4 with the
+ * engine's converter (engine/sim/setup/convert_v3.h, as tools/hsim:convert_v3_to_v4), which proves
+ * the conversion before returning it: the /4 machine file means the same controller dialect, the
+ * /4 job file reads to the same job. The kind is the file's schema. A machine file names the
+ * shipped Haas classic profile as "haas_classic.controller.json" (a path relative to the machine
+ * file: keep a copy of controllers/haas_classic.controller.json next to it; the browser uses its
+ * shipped copy). Only a caller's explicit request converts: hsim_run and hsim_validate_setup read
+ * a version 3 file as it is. NULL counts as an empty file. Returns
+ *   {"apiVersion": 3, "apiRevision": 4, "ok": bool, "kind": "machine" | "job" | "",
+ *    "converted": bool (false: the file was already version 4, "text" is the input),
+ *    "text": the version 4 file (when ok), "error": the reason (when not ok, e.g. a machine file
+ *    whose controller is not haas: "machine: hsim.machine/3 means the Haas classic dialect; ...")}
+ * The string is owned by the library and valid until the next hsim_convert_setup() call. */
+const char* hsim_convert_setup(const char* file_json);
+
 /* Revision 1. Progress during hsim_run(), for the UI only (it changes no result). `fn` is called on
  * the caller's thread as the run moves through its stages:
  *   1 setup files and pre-run checks, 2 interpreter, 3 cycle-time estimate,

@@ -44,7 +44,7 @@ async function main() {
   const { createPlayback } = await imp("playback.js");
   // The exact call sequence of app/web/worker.js (C API version 3, pointer arrays for subprograms,
   // blob copied out of the wasm heap).
-  const { callHsimRun, callHsimRetime, callHsimValidate } = await imp("hsim_call.js");
+  const { callHsimRun, callHsimRetime, callHsimValidate, callHsimConvert } = await imp("hsim_call.js");
   const se = await imp("setup_editor.js");
   const op = await imp("offset_page.js");
 
@@ -518,7 +518,7 @@ async function main() {
     const groups = se.groupsOf(job).map((g) => g.id);
     assert.deepEqual(groups, ["work_offsets", "g52", "tool_offsets", "length_reference", "tools", "boring_bars", "stock_fixtures"]);
     assert.equal(se.findEntry(job, "length_offsets.2").group, "tool_offsets");
-    assert.equal(se.findEntry(machine, "controller_profile.g28_cancels_length_offset").group, "behaviour");
+    assert.equal(se.findEntry(machine, "controller_settings.g28_cancels_length_offset").group, "behaviour");
     assert.equal(se.findEntry(machine, "links[1].joint.min").group, "travels");
     // Tool changer (umbrella): placeholder lengths in their own group, shown in inch.
     assert.equal(se.findEntry(machine, "tool_changer.diameter").group, "tool_changer");
@@ -541,9 +541,9 @@ async function main() {
     assert.equal(se.findLeaf(machine, "links[2].joint.rapid_rate").unit, "in/min");
     assert.equal(leafText(machine, "links[2].joint.rapid_rate"), "710.0");
     // tool_change_xy was answered (stay); g28_cancels_length_offset is still a placeholder.
-    assert.deepEqual(se.findLeaf(machine, "controller_profile.g28_cancels_length_offset").options, ["unset", "true", "false"]);
-    assert.deepEqual(se.findLeaf(machine, "controller_profile.g53_ignores_length_offset").options, ["unset", "true", "false"]);
-    assert.equal(se.findLeaf(machine, "controller_profile.max_subprogram_nesting").kind, "integer");  // tool_capacity answered (20)
+    assert.deepEqual(se.findLeaf(machine, "controller_settings.g28_cancels_length_offset").options, ["unset", "true", "false"]);
+    assert.deepEqual(se.findLeaf(machine, "controller_settings.g53_ignores_length_offset").options, ["unset", "true", "false"]);
+    assert.equal(se.findLeaf(machine, "controller_settings.max_subprogram_nesting").kind, "integer");  // tool_capacity answered (20)
     // shop_rules.positioning_feed: confirmed in the shop file, so not listed; as a placeholder it
     // is a feed (in/min on an inch entry) or "unset".
     assert.equal(se.findEntry(machine, "shop_rules.positioning_feed"), null);
@@ -590,8 +590,8 @@ async function main() {
     se.setConfirmed(job, "tool_length_reference.gauge_length", true);
     se.setLeafText(machine, "links[1].joint.min", "-16.0000");
     se.setConfirmed(machine, "links[1].joint.min", true);
-    se.setLeafText(machine, "controller_profile.g28_cancels_length_offset", "true");
-    se.setConfirmed(machine, "controller_profile.g28_cancels_length_offset", true);
+    se.setLeafText(machine, "controller_settings.g28_cancels_length_offset", "true");
+    se.setConfirmed(machine, "controller_settings.g28_cancels_length_offset", true);
     se.setLeafText(machine, "links[1].joint.rapid_rate", "710");
     se.setConfirmed(machine, "links[1].joint.rapid_rate", true);
     const jb = se.buildFile(job);
@@ -609,7 +609,7 @@ async function main() {
     const md = JSON.parse(mb.text);
     assert.equal(md.links[1].joint.min, -406.4);
     assert.equal(md.links[1].joint.rapid_rate, 18034);
-    assert.equal(md.controller_profile.g28_cancels_length_offset, true);
+    assert.equal(md.controller_settings.g28_cancels_length_offset, true);
     assert.equal(md.links[2].joint.min, -1016);   // untouched value kept exactly
     const v = callHsimValidate(mod, mb.text, jb.text);
     assert.equal(v.apiRevision, 4);
@@ -765,18 +765,69 @@ async function main() {
 
   test("setup editor: block_delete offers true, false and either", () => {
     const d = JSON.parse(testMachine);
-    d.placeholders.push({ field: "controller_profile.block_delete", note: "test: block delete switch" });
+    d.placeholders.push({ field: "controller_settings.block_delete", note: "test: block delete switch" });
     const ed = se.createEditor(JSON.stringify(d, null, 2), "machine");
-    assert.deepEqual(se.findLeaf(ed, "controller_profile.block_delete").options, ["true", "false", "either"]);
-    se.setLeafText(ed, "controller_profile.block_delete", "either");
-    se.setConfirmed(ed, "controller_profile.block_delete", true);
+    assert.deepEqual(se.findLeaf(ed, "controller_settings.block_delete").options, ["true", "false", "either"]);
+    se.setLeafText(ed, "controller_settings.block_delete", "either");
+    se.setConfirmed(ed, "controller_settings.block_delete", true);
     const built = se.buildFile(ed);
     assert.deepEqual(built.errors, []);
     const doc = JSON.parse(built.text);
-    assert.equal(doc.controller_profile.block_delete, "either");
-    assert.ok(!doc.placeholders.some((p) => p.field === "controller_profile.block_delete"));
+    assert.equal(doc.controller_settings.block_delete, "either");
+    assert.ok(!doc.placeholders.some((p) => p.field === "controller_settings.block_delete"));
     const v = callHsimValidate(mod, built.text, viseJob);
     assert.deepEqual(v.machine, { ok: true });
+  });
+
+  // ---- RFC 0011 card C5a: version 3 files in the editor, converted only on request ----
+
+  test("setup editor: a version 3 machine file is edited as version 3 and converted only by the engine", () => {
+    const v3Shop = read("fixtures/hsim/v3/shop_haas_vmc.machine.json");
+    const ed = se.createEditor(v3Shop, "machine", { entryUnits: "inch" });
+    assert.equal(se.fileVersion(ed), 3);
+    assert.equal(se.fileVersion(se.createEditor(shopMachine, "machine")), 4);
+    // The /3 setting fields keep their /3 names and groups.
+    assert.equal(se.findEntry(ed, "controller_profile.g28_cancels_length_offset").group, "behaviour");
+    assert.equal(se.findEntry(ed, "controller_profile.arc_radius_tolerance").group, "control");
+    assert.equal(ed.entryUnits, "inch");
+    se.setLeafText(ed, "controller_profile.g28_cancels_length_offset", "true");
+    se.setConfirmed(ed, "controller_profile.g28_cancels_length_offset", true);
+    const built = se.buildFile(ed);
+    assert.deepEqual(built.errors, []);
+    assert.equal(JSON.parse(built.text).schema, "hsim.machine/3");   // buildFile does not convert
+    // The download's conversion: the engine's, proved, with the setting carried over.
+    const c = callHsimConvert(mod, built.text);
+    assert.equal(c.ok, true);
+    assert.equal(c.kind, "machine");
+    assert.equal(c.converted, true);
+    const d = JSON.parse(c.text);
+    assert.equal(d.schema, "hsim.machine/4");
+    assert.deepEqual(d.controller_profile, { path: "haas_classic.controller.json", id: "haas-classic-mill-9x" });
+    assert.equal(d.controller_settings.g28_cancels_length_offset, true);
+    assert.equal(d.controller_settings.coordinate_system, "persistent_through_reset");
+    assert.ok(!d.placeholders.some((p) => p.field === "controller_profile.g28_cancels_length_offset"));
+    assert.ok(d.placeholders.some((p) => p.field === "controller_settings.arc_radius_tolerance"));
+    assert.deepEqual(callHsimValidate(mod, c.text, shopJob).machine, { ok: true });
+    // A /4 file comes back unchanged; a /3 job only changes its schema; the K1's /3 file is refused.
+    const same = callHsimConvert(mod, shopMachine);
+    assert.equal(same.converted, false);
+    assert.equal(same.text, shopMachine);
+    const v3Job = read("fixtures/hsim/v3/shop_template.job.json");
+    const j = callHsimConvert(mod, v3Job);
+    assert.equal(j.ok && j.kind === "job" && j.converted, true);
+    assert.equal(j.text, v3Job.replace('"schema": "hsim.job/3"', '"schema": "hsim.job/4"'));
+    const k1 = callHsimConvert(mod, read("fixtures/hsim/v3/infimaker_k1.machine.json"));
+    assert.equal(k1.ok, false);
+    assert.ok(k1.error.startsWith("machine: hsim.machine/3 means the Haas classic dialect"));
+  });
+
+  test("setup editor: the K1 placeholder (version 4) lists its rotary placeholders", () => {
+    const ed = se.createEditor(read("fixtures/hsim/machines/infimaker_k1.machine.json"), "machine");
+    assert.equal(se.findEntry(ed, "rotary.B").group, "rotary");
+    assert.equal(se.findEntry(ed, "rapid_path").group, "rotary");
+    assert.deepEqual(se.findLeaf(ed, "rotary.C.wrap").options, ["unset", "not_continuous", "unwound", "shortest_path", "signed_direction"]);
+    assert.deepEqual(se.findLeaf(ed, "rapid_path").options, ["unset", "synchronized", "independent_axes"]);
+    assert.equal(se.findEntry(ed, "controller_profile").group, "control");
   });
 
   // ---- Offset pages (app/web/offset_page.js): TOOL OFFSET and WORK ZERO OFFSET entry ----

@@ -119,6 +119,7 @@ cc_test(
     size = "medium",
     srcs = ["machine_fast_path_hsim_test.cc"],
     data = [
+        "//controllers:profiles",
         "//fixtures/hsim:files",
         "//fixtures/hsim:fusion",
         "//tests/hsim:assets",
@@ -193,6 +194,7 @@ cc_binary(
     testonly = True,
     srcs = ["machine_result_dump.cc"],
     data = [
+        "//controllers:profiles",
         "//fixtures/hsim:files",
         "//tests/hsim:assets",
     ],

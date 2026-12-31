@@ -5,6 +5,8 @@
 #include <charconv>
 #include <system_error>
 
+#include "engine/types/units.h"
+
 namespace cam::sim::setup::detail {
 
 std::string number(double d) {
@@ -13,6 +15,20 @@ std::string number(double d) {
   const auto r = std::to_chars(buf, buf + sizeof(buf), d);
   if (r.ec != std::errc()) return "0";  // unreachable for finite doubles
   return std::string(buf, r.ptr);
+}
+
+std::string degrees(double rad) {
+  if (rad == 0.0) return "0";
+  char buf[64];
+  for (int precision = 1; precision <= 17; ++precision) {
+    const auto r = std::to_chars(buf, buf + sizeof(buf), radToDeg(rad), std::chars_format::general, precision);
+    if (r.ec != std::errc()) break;
+    double back = 0.0;
+    const auto p = std::from_chars(buf, r.ptr, back);
+    // number(back), not buf: buf may be in exponent form ("-9e+01" at precision 1).
+    if (p.ec == std::errc() && degToRad(back) == rad) return number(back);
+  }
+  return number(radToDeg(rad));  // no decimal reads back exactly: the nearest degrees
 }
 
 std::string quoted(const std::string& s) {

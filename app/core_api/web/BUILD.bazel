@@ -57,6 +57,7 @@ cc_test(
         "//app/web:examples",
         "//fixtures:gcode",
         "//fixtures/hsim:files",
+        "//fixtures/hsim:v3",
     ],
     deps = [
         ":hsim_api",

@@ -3,6 +3,8 @@
 Status: version 4 (2026-12-30, RFC 0011 card C5 together with RFC 0010 section 4) is written;
 versions 3 and 4 are read. What version 4 changes is in "Version 4" below; the rest of this
 document describes version 3, which version 4 keeps except where that section says otherwise.
+The fixtures are version 4 (card C5a, 2026-12-31); their version 3 originals are kept in
+`fixtures/hsim/v3/` ("Converting version 3 files" below).
 
 Version 3, written for tasks V7 and V4 (decisions 0007 and 0009). Version 2 (2026-12-21)
 added the job's `tool_length_reference`, `length_check_tolerance`, `placeholders`, and inch job
@@ -93,6 +95,27 @@ names the profile `unconverted-<family>` (which no profile is, so the file stays
 and the pre-run check refuses its runs (`unsupported_controller`). A version 3 Haas file with
 rotary joints reads, but its runs are "cannot verify" (`format_version`: version 3 cannot say how
 the rotary axes move).
+
+**Converting version 3 files** (card C5a). Only an explicit request converts; every reader takes
+a version 3 file as it is.
+
+- Command line: `bazel run //tools/hsim:convert_v3_to_v4 -- [--profile PATH] [--check] FILE...`
+  rewrites each file in place (kind from its `schema`). A machine file names the profile at `PATH`
+  (default `controllers/haas_classic.controller.json`), written relative to the machine file. A
+  version 4 file is left alone; `--check` writes nothing and exits 3 when a file would change.
+- Browser: the setup editor shows a version 3 file as it is and downloads it as version 4,
+  saying so (`hsim_convert_setup`, `app/core_api/web/hsim_api.h`); the machine file then names
+  `haas_classic.controller.json` next to it.
+
+Both use `engine/sim/setup/convert_v3.h`, which proves each conversion before it returns it: a
+machine file is converted with `toVersion4()` and written by the writer; the result is read back,
+the profile attached, and its dialect must equal the version 3 file's, and it must write back to
+the same text. A job file changes only its `schema` line (version 4 job files only allow more),
+keeping its layout and units, and must read to the same job. Angles are written as the shortest
+decimal degrees that read back to the same radians (`-30`, not `-29.999999999999996`).
+`tests/hsim/parity:parity_v4_test` checks that every converted fixture is the converter's output
+of its original in `fixtures/hsim/v3/`, and that the parity goldens come out the same from the
+originals (placeholder fields renamed `controller_profile.<key>` -> `controller_settings.<key>`).
 
 **Job file (`hsim.job/4`).** As version 3, except:
 

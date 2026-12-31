@@ -40,6 +40,7 @@ cc_test(
     timeout = "long",
     srcs = ["fault_set_test.cc"],
     data = [
+        "//controllers:profiles",
         ":assets",
         "//fixtures/hsim:files",
         "//fixtures/hsim:fusion",
@@ -56,6 +57,7 @@ cc_test(
     size = "medium",
     srcs = ["fusion_post_test.cc"],
     data = [
+        "//controllers:profiles",
         ":assets",
         "//fixtures/hsim:fusion",
     ],
@@ -84,6 +86,7 @@ cc_test(
     timeout = "long",
     srcs = ["large_program_test.cc"],
     data = [
+        "//controllers:profiles",
         ":assets",
         "//fixtures/hsim:fusion",
     ],

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The cam contributors
 //
 // Offset pages model: the job file's `length_offsets`, `diameter_offsets`, `work_offsets` and
-// `g52_at_start` (hsim.job/3, docs/formats/hsim-setup.md) as the Haas control's TOOL OFFSET page
+// `g52_at_start` (hsim.job/4 and /3, docs/formats/hsim-setup.md) as the Haas control's TOOL OFFSET page
 // (one row per tool number 1..tool_capacity: H geometry, H wear, D geometry, D wear) and WORK
 // ZERO OFFSET page (G52, G54..G59: X, Y, Z), for typing them in from photos of the control.
 // Pure functions, no DOM: used by offset_page_view.js and the Node.js tests
@@ -66,7 +66,7 @@ const isBlank = (text) => String(text).trim() === "";
 // ---- Page ----
 
 // Builds the page from the job file text and (optionally) the machine file text (rows:
-// tool_capacity; D column label: controller_profile.d_offset_measure). Returns
+// tool_capacity; D column label: controller_settings.d_offset_measure, controller_profile in version 3). Returns
 // {error, text, doc, units, digits, capacity, dMeasure, rows, work, g52, otherWork, groups}.
 // `rows`: [{num, groups: {length_offsets, diameter_offsets}}]; `work`: [{code, group}];
 // `g52`: group. A group: {field, cells: [{id, text, initialText, hint}], placeholder (a
@@ -101,7 +101,8 @@ export function createOffsetPage(jobText, machineText) {
   } else {
     page.machineNote = "No readable machine file: showing 20 tool rows.";
   }
-  const dm = machine && machine.controller_profile && machine.controller_profile.d_offset_measure;
+  const settings = machine && (machine.controller_settings || machine.controller_profile);   // version 4 or 3
+  const dm = settings && settings.d_offset_measure;
   page.dMeasure = dm === "radius" ? "radius" : "diameter";
 
   const placeholders = Array.isArray(doc.placeholders) ? doc.placeholders.filter((p) => p && typeof p.field === "string").map((p) => p.field) : [];

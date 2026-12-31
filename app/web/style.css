@@ -122,6 +122,7 @@ dialog.editor::backdrop { background: rgba(0, 0, 0, .6); }
 .editor-head h2 { margin: 0; font-size: 16px; }
 .editor-head form { margin: 0; }
 dialog.editor > p.muted { margin: 6px 12px; }
+.editor-note { margin: 4px 0 8px; padding: 6px 8px; border-left: 3px solid var(--muted); font-size: 12px; }
 .editor-status { margin: 0 12px 6px; padding: 6px 8px; border-radius: 4px; background: #252a31; font-size: 13px; }
 .editor-status.bad-status { background: #4a1f1f; }
 .editor-status.ok-status { background: #1d3b2a; }

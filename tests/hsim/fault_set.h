@@ -195,6 +195,12 @@ Result<Manifest> loadManifest(const FileReader& readFile);
 // pre-run check reports it. loadSetup calls it.
 void attachProfile(const FileReader& readFile, const std::string& machinePath, sim::setup::MachineFile& machine);
 
+// For tests that change a setting through the classic view (machine.profile, shop_rules): copies
+// the view back into a version 4 file's controller_settings (the Haas classic setting names,
+// v3_dialect.h), so the dialect compiled from them sees the change. Only settings the file
+// already has are written. A version 3 file is left as it is (its dialect is the view).
+void settingsFromClassicView(sim::setup::MachineFile& machine);
+
 Result<sim::setup::Setup> loadSetup(const FileReader& readFile, const std::string& machinePath,
                                     const std::string& jobPath);
 // The case's setup with its `overrides` applied to the parsed job: workOffsets (code -> [x, y, z])

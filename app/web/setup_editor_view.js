@@ -15,6 +15,7 @@ import {
   buildFile,
   checklist,
   createEditor,
+  fileVersion,
   findLeaf,
   groupsOf,
   isEdited,
@@ -37,8 +38,11 @@ function el(tag, attrs = {}, ...children) {
 
 // `getFiles()` -> {machine: {name, text} | null, job: {name, text} | null}
 // `validate(machineText, jobText)` -> Promise of hsim_validate_setup's JSON
+// `convert(text)` -> Promise of hsim_convert_setup's JSON: a version 3 file is downloaded as
+//   version 4, converted by the engine (which proves it means the same) and said so in the form
+//   and the status line. "Use in simulator" runs the edited file in its own version.
 // `onUse({machine, job})`: the edited files ({name, text}), already read by the engine
-export function createSetupEditorView({ dialog, getFiles, validate, onUse }) {
+export function createSetupEditorView({ dialog, getFiles, validate, convert, onUse }) {
   const $ = (sel) => dialog.querySelector(sel);
   let editors = { machine: null, job: null };
   let sources = { machine: null, job: null };   // texts the editors were made from
@@ -141,6 +145,11 @@ export function createSetupEditorView({ dialog, getFiles, validate, onUse }) {
       ? `Values in ${ed.fileUnits === "inch" ? "inch (4 decimals, as the control shows)" : "mm"}; the file stays in ${ed.fileUnits}.`
       : `Lengths and feeds in ${ed.entryUnits === "inch" ? "inch and in/min (4 decimals, as the control shows); written to the file in mm" : "mm and mm/min"}. Other values in the unit shown.`;
     sec.append(el("p", { class: "muted" }, units));
+    if (fileVersion(ed) === 3) {
+      sec.append(el("p", { class: "editor-note" }, kind === "machine"
+        ? "Version 3 machine file: Download writes it as version 4 (hsim.machine/4), converted by the engine. The version 4 file names its controller profile, haas_classic.controller.json: keep a copy of that file (controllers/ in hsim) next to the machine file."
+        : "Version 3 job file: Download writes it as version 4 (hsim.job/4), converted by the engine; nothing else in the file changes."));
+    }
     if (!ed.entries.length) sec.append(el("p", {}, "No placeholders: every value of this file is marked as read off the control."));
     for (const g of groupsOf(ed)) {
       sec.append(el("fieldset", {}, el("legend", {}, g.title), ...g.entries.map((e) => entryBox(kind, e))));
@@ -230,13 +239,33 @@ export function createSetupEditorView({ dialog, getFiles, validate, onUse }) {
     if (!built || !built[kind]) return;
     if (!(await check(built, [kind]))) return;
     const name = getFiles()[kind].name.replace(/ \(example\)$/, "");
-    const url = URL.createObjectURL(new Blob([built[kind].text], { type: "application/json" }));
+    // A version 3 file is written as version 4: the engine converts it (and refuses what has no
+    // version 4 form, such as a machine file whose controller is not haas).
+    let text = built[kind].text;
+    let converted = false;
+    if (fileVersion(editors[kind]) === 3) {
+      let c;
+      try {
+        c = await convert(text);
+      } catch (err) {
+        status(`The engine could not convert the file to version 4: ${err.message || err}`, "bad-status");
+        return;
+      }
+      if (!c.ok) {
+        status([el("strong", {}, `${kind} file not written: `), `it has no version 4 form: ${c.error}`], "bad-status");
+        return;
+      }
+      text = c.text;
+      converted = c.converted;
+    }
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     const a = el("a", { href: url, download: name });
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    status(`Downloaded ${name}: the engine reads it; ${summary(built[kind])}.`, "ok-status");
+    status(`Downloaded ${name}: the engine reads it; ${summary(built[kind])}.` +
+      (converted ? ` Written as version 4 (converted from version 3 by the engine)${kind === "machine" ? "; keep haas_classic.controller.json next to it" : ""}.` : ""), "ok-status");
   }
 
   async function useInSimulator() {

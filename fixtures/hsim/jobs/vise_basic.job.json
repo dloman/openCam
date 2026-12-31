@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/3",
+  "schema": "hsim.job/4",
   "units": "mm",
   "description": "100 x 60 x 20 part in a 6 inch vise on 10 mm parallels. Jaws clamp in Y; jaw tops 5 mm below the part top. Converted from tests/hsim/setups/vise_basic.json (V9); all G-code and numbers are test data, not measurements of the shop's machine.",
   "machine_id": "test-vmc-synthetic",

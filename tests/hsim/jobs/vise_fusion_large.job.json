@@ -1,5 +1,5 @@
 {
-  "schema": "hsim.job/3",
+  "schema": "hsim.job/4",
   "units": "inch",
   "description": "fixtures/hsim/fusion/vise_fusion.job.json (4 x 2.5 x 0.75 in plate in a vise) with a 1/4 in ball end mill added as T7, for the generated large Fusion-style programs (tests/hsim/large_program.h). Every value entered in inch; H = gauge length (tool_length reference). Test data, not measurements of the shop's machine.",
   "machine_id": "test-vmc-synthetic",

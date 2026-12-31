@@ -314,6 +314,10 @@ struct MachineFile {
 // ("tool_changer") is listed in the machine file's placeholders: the value is not a measurement.
 bool isPlaceholder(const MachineFile& file, std::string_view field);
 
+// The file field of controller setting `name`: "controller_profile.<name>" in a version 3 file,
+// "controller_settings.<name>" in a version 4 file (for isPlaceholder and messages).
+std::string settingField(const MachineFile& file, std::string_view name);
+
 Result<MachineFile> parseMachineFile(std::string_view json);
 // Writes version 4. A version 3 file is written as toVersion4(file, kHaasClassicProfileFile) (the
 // converter of card C5a passes the real relative path). A version 3 file whose controller is not

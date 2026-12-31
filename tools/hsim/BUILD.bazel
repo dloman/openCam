@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The cam contributors
+package(default_visibility = ["//visibility:public"])
+
+# RFC 0011 card C5a: hsim setup files from version 3 to version 4 (engine/sim/setup/convert_v3.h
+# does and proves the conversion; this binary reads and writes the files).
+#   bazel run //tools/hsim:convert_v3_to_v4 -- [--profile PATH] [--check] FILE...
+cc_binary(
+    name = "convert_v3_to_v4",
+    srcs = ["convert_v3_to_v4.cc"],
+    deps = ["//engine/sim/setup"],
+)

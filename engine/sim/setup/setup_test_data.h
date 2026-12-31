@@ -9,9 +9,9 @@
 
 namespace cam::sim::setup::testdata {
 
-std::string testMachineText();     // fixtures/hsim/machines/test_vmc.machine.json
-std::string shopMachineText();     // fixtures/hsim/machines/shop_haas_vmc.machine.json
-std::string jobText(const std::string& name);  // fixtures/hsim/jobs/<name>.job.json
+std::string testMachineText();     // fixtures/hsim/v3/test_vmc.machine.json (the /3 original)
+std::string shopMachineText();     // fixtures/hsim/v3/shop_haas_vmc.machine.json (the /3 original)
+std::string jobText(const std::string& name);  // fixtures/hsim/v3/<name>.job.json (the /3 original)
 
 // `text` with the single occurrence of `from` replaced by `to`. Reports a test failure (and
 // returns `text` unchanged) unless `from` occurs exactly once.

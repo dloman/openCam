@@ -44,6 +44,7 @@
 #include "engine/adapters/fcl/fcl_collision_world.h"
 #include "engine/sim/interp/gcode_interpreter.h"
 #include "engine/sim/machine/machine_sim.h"
+#include "engine/sim/setup/convert_v3.h"
 #include "engine/sim/setup/hsim_setup.h"
 #include "engine/sim/setup/prerun_check.h"
 
@@ -844,6 +845,10 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
     in.mainText = program;
     const sm::CollisionWorldFactory factory = [] { return adapters::makeFclCollisionWorld(); };
     sm::SimOptions simOptions;
+    // Rotary axes: the same machine file's behaviour as the interpreter's (rotary, rapid_path of a
+    // version 4 file; empty and unset otherwise). The simulator refuses a run where they differ.
+    simOptions.rotaryAxes = r.options.rotaryAxes;
+    simOptions.rapidPath = r.options.rapidPath;
     // Progress within V4 (UI only): V4 reports every motion; pass on at most ~1000 steps a run, so
     // the callback (a call out of WebAssembly) stays cheap on million-motion programs.
     std::size_t lastPermille = 0;
@@ -1059,6 +1064,42 @@ std::string validateImpl(std::string_view machineJson, std::string_view jobJson)
   return o;
 }
 
+// hsim_convert_setup (revision 4, card C5a): the engine's proved /3 -> /4 conversion.
+std::string convertImpl(std::string_view text) {
+  std::string o = "{\"apiVersion\":" + std::to_string(HSIM_API_VERSION) +
+                  ",\"apiRevision\":" + std::to_string(HSIM_API_REVISION);
+  const bool machine = text.find("\"hsim.machine/") != std::string_view::npos;
+  const bool job = !machine && text.find("\"hsim.job/") != std::string_view::npos;
+  Result<std::string> out = makeError(ErrorCode::kInvalidArgument, "not an hsim machine or job file (no hsim schema)");
+  if (machine) {
+    const ShippedProfile* profile = findShippedProfile(su::kHaasClassicProfileFile);
+    out = profile ? su::convertMachineText(text, su::kHaasClassicProfileFile, profile->text)
+                  : Result<std::string>(makeError(ErrorCode::kInternal, "the Haas classic profile is not shipped"));
+  } else if (job) {
+    out = su::convertJobText(text);
+  }
+  o += ",\"ok\":";
+  o += out.ok() ? "true" : "false";
+  o += ",\"kind\":";
+  str(o, machine ? "machine" : job ? "job" : "");
+  if (out.ok()) {
+    o += ",\"converted\":";
+    o += out.value() != text ? "true" : "false";
+    o += ",\"text\":";
+    str(o, out.value());
+  } else {
+    o += ",\"converted\":false,\"error\":";
+    str(o, out.error().message);
+  }
+  o += '}';
+  return o;
+}
+
+std::string& convertStore() {
+  static std::string s;
+  return s;
+}
+
 std::string& validateStore() {
   static std::string s;
   return s;
@@ -1128,6 +1169,22 @@ const char* hsim_validate_setup(const char* machine_json, const char* job_json) 
   }
 #else
   out = cam::hsim::validateImpl(m, j);
+#endif
+  return out.c_str();
+}
+
+const char* hsim_convert_setup(const char* file_json) {
+  std::string& out = cam::hsim::convertStore();
+  const char* f = file_json ? file_json : "";
+#if defined(__cpp_exceptions)
+  try {
+    out = cam::hsim::convertImpl(f);
+  } catch (...) {
+    out = "{\"apiVersion\":" + std::to_string(HSIM_API_VERSION) +
+          ",\"ok\":false,\"kind\":\"\",\"converted\":false,\"error\":\"internal error\"}";
+  }
+#else
+  out = cam::hsim::convertImpl(f);
 #endif
   return out.c_str();
 }

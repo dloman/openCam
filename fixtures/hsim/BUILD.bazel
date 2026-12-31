@@ -3,13 +3,22 @@
 package(default_visibility = ["//visibility:public"])
 
 # hsim setup fixtures (task V7): machine files and job files in the formats of
-# docs/formats/hsim-setup.md. None of these numbers are measurements; see README.md.
+# docs/formats/hsim-setup.md (version 4), and in v3/ the version 3 originals they were converted
+# from (RFC 0011 card C5a; reader tests and the conversion proof). None of these numbers are
+# measurements; see README.md.
 filegroup(
     name = "files",
     srcs = glob([
         "machines/*.json",
         "jobs/*.json",
     ]),
+)
+
+# The version 3 originals of the converted fixtures (RFC 0011 card C5a): the version 3 reader
+# tests and the conversion proof (tests/hsim/parity:parity_v4_test). Not served by the web app.
+filegroup(
+    name = "v3",
+    srcs = glob(["v3/*.json"]),
 )
 
 # Hand-written programs in the style of the shop's Fusion 360 Haas post, with their test machine

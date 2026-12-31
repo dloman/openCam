@@ -370,13 +370,20 @@ std::string interpOnly(ReadFile read) {
         o += Line("== corpus").t(p).str();
         dumpInterp(o, read(p), options);
       }
-      // A rotary axis cannot come from an hsim.machine/3 file (RFC 0010 /4): an A axis is added to
-      // the file's options for the rotary probe.
+      // The file's options, and the same with an A axis added for the rotary probe (a 3-axis file
+      // has no rotary axes; a rotary /4 file's axes stay, labelled "3-axis" all the same).
       sim::InterpOptions rotary = options;
       rotary.rotaryAxes["A"] = sim::RotaryAxisOptions{};
       o += "== probe: G0-G999.9, M0-M999 and letters alone in a block; generic refusals not listed\n";
       for (const auto& [label, opts] : {std::pair<std::string, const sim::InterpOptions*>{"3-axis", &options},
                                         std::pair<std::string, const sim::InterpOptions*>{"rotary A", &rotary}}) {
+        // Options the interpreter refuses before any block (the K1's placeholder profile: power-up
+        // modes unset) refuse every probe the same way: one line, not one per probe.
+        sim::InterpFailure before;
+        if (auto empty = sim::interpret("\n", *opts, &before); !empty.ok()) {
+          o += Line("probe").t(label).t("(every block)").t(sim::refusalKindName(before.kind)).m(empty.error().message).str();
+          continue;
+        }
         for (int g = 0; g < 10000; ++g) probe(o, label, "G" + fmtCode(g), *opts, "unsupported G code G" + fmtCode(g));
         for (int m = 0; m < 1000; ++m)
           probe(o, label, "M" + std::to_string(m), *opts, "unsupported M code M" + std::to_string(m));

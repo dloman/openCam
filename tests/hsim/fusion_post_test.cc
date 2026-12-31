@@ -62,6 +62,7 @@ void expectClean(const std::string& name, bool blockDelete) {
   auto setup = loadSetup(&readWorkspaceFile, kMachine, kJob);
   if (!setup.ok()) return fail(name + ": " + setup.error().message);
   setup.value().machine.profile.blockDelete = blockDelete;
+  settingsFromClassicView(setup.value().machine);
   const std::string text = program(name);
   const std::vector<Finding> f = runToday(text, setup.value());
   std::printf("  %s block delete %s: %s\n", name.c_str(), blockDelete ? "on " : "off",
@@ -89,6 +90,8 @@ CAM_TEST(FusionPostPrograms, BlockDeleteSwitchRunsTheToolCheck) {
   auto count = [&](bool blockDelete, sim::EventKind kind, const std::string& noteText = "") {
     auto s = setup.value();
     s.machine.profile.blockDelete = blockDelete;
+    s.machine.profile.blockDeleteEither = false;
+    settingsFromClassicView(s.machine);
     auto inputs = sim::setup::buildSimulationInputs(s, {});
     if (!inputs.ok()) return -1;
     auto r = sim::interpret(text, inputs.value().options);
@@ -154,6 +157,7 @@ CAM_TEST(FusionPostPrograms, UnmodelledCodesAreRefusedOnTheirLine) {
     auto setup = loadSetup(&readWorkspaceFile, kMachine, kJob);
     if (!setup.ok()) { fail(std::string(c.program) + ": " + setup.error().message); continue; }
     if (!c.g154Software) setup.value().machine.profile.g154SelectsWorkOffset = sim::setup::YesNoSetting::kNo;
+    settingsFromClassicView(setup.value().machine);
     const std::string text = program(c.program);
     const int line = lineOf(text, c.lineText);
     if (line == 0) { fail(std::string(c.program) + ": no line with " + c.lineText); continue; }
@@ -236,6 +240,7 @@ CAM_TEST(FusionPostPrograms, BlockDeleteEitherChecksBothPositions) {
   CAM_ASSERT(setup.ok());
   sim::setup::Setup either = setup.value();
   either.machine.profile.blockDeleteEither = true;
+  settingsFromClassicView(either.machine);
   for (const char* name : {"fusion_01_pocket_drill_tap.nc", "fusion_02_face_bore_peck_tap.nc",
                            "fusion_03_g28_retract_g0_rapids.nc"}) {
     const std::string text = program(name);
@@ -260,6 +265,7 @@ CAM_TEST(FusionPostPrograms, BlockDeleteEitherChecksBothPositions) {
   if (!onLine) fail("expected a blocking finding with block delete off on line " + std::to_string(plungeLine) + ": " + describe(p));
   auto fixedOn = setup.value();
   fixedOn.machine.profile.blockDelete = true;
+  settingsFromClassicView(fixedOn.machine);
   CAM_EXPECT(!hasBlocking(runToday(plunge, fixedOn)));  // one position (ON) would miss it
 
   // ON only: the retract after the pocket is block-deleted; the next positioning move (G1 F300.,

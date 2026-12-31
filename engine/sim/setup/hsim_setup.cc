@@ -1115,6 +1115,10 @@ Status attachControllerProfile(MachineFile& f, std::string_view text) {
   return Status::Ok();
 }
 
+std::string settingField(const MachineFile& file, std::string_view name) {
+  return (file.version == 3 ? "controller_profile." : "controller_settings.") + std::string(name);
+}
+
 bool isPlaceholder(const MachineFile& file, std::string_view field) {
   for (const auto& p : file.placeholders) {
     if (p.field == field) return true;

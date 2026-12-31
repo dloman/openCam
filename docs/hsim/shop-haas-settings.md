@@ -5,7 +5,10 @@ Status: read from photos of the control's settings pages, 2026-12-21 (task H5, f
 To collect the open values in one session at the machine, print
 [machine-day-checklist.md](machine-day-checklist.md).
 
-Applies to: `fixtures/hsim/machines/shop_haas_vmc.machine.json`.
+Applies to: `fixtures/hsim/machines/shop_haas_vmc.machine.json` (`hsim.machine/4`). The values
+below are its `controller_settings`, the settings of the Haas classic controller profile
+(`controllers/haas_classic.controller.json`); in the version 3 original
+(`fixtures/hsim/v3/`) they were `controller_profile`, with H & T agreement in `shop_rules`.
 
 The control is a classic Haas control (CRT, settings numbered up to 118). **It is set to inch
 (Setting 9).** Everything in the hsim setup files is in mm, so the inch values on the screen
@@ -21,7 +24,7 @@ The parameter pages (travel limits, rapid and feed rates) and the offset pages a
 | Setting | Screen value | In the machine file | Effect in hsim |
 | --- | --- | --- | --- |
 | 9 Dimensioning | INCH | `power_up_units: inch` | Programs start in inch. G20 is accepted, and G21 is "cannot verify" at its line, because the control would read its offsets in different units than the program |
-| 15 H & T code agreement | ON | `shop_rules.h_must_match_t: true` | The control alarms when H differs from T, so hsim reports an H that is not the tool number as an error |
+| 15 H & T code agreement | ON | `h_must_match_t: true` | The control alarms when H differs from T, so hsim reports an H that is not the tool number as an error |
 | 22 Can cycle delta Z | 0.0100 in | `g73_retract: 0.254`, `g83_clearance: 0.254` | G73 retracts 0.254 mm after each peck. G83 rapids back down to 0.254 mm above the last peck (Haas Mill Programming Workbook, 2005, p. 75) |
 | 28 Can cycle act w/o X/Y | ON | (interpreter behaviour) | A G81–G89 block without X/Y drills at the current position. The interpreter already does this |
 | 29 G91 non-modal | OFF | (interpreter behaviour) | G91 stays active until G90, which is what the interpreter does |
@@ -78,7 +81,7 @@ are deliberately not recorded here.
 | --- | --- | --- |
 | Model | VF-3 (plate says "3"; confirmed by the founder 2026-12-22) | travel and rapid placeholders use the VF-3 catalogue (40 x 20 x 25 in, 710 in/min rapid, 500 in/min feed) until the parameter pages arrive |
 | Built | 3/97 | the control is a classic Haas of that era: 1996-1998 manuals are the authority |
-| Software | 9.24F; MON30 12-16-96; floppy 1.09; MoCon ROM 6.08 | `controller_profile.control` (answers question 3) |
+| Software | 9.24F; MON30 12-16-96; floppy 1.09; MoCon ROM 6.08 | `controller_settings.control` (answers question 3) |
 | Spindle | CAT40 (founder, 2026-12-22; the checklist was misread as 50 taper / BT at first); 10,000 rpm (10K option, confirmed by the founder); 15/20 hp | `max_spindle_rpm` 10000; holders are CAT40 (template), spindle nose body still to measure |
 | Tool changer | 20 pockets, umbrella (carousel) type, parks on the -X (left) side of the spindle and slides toward it at M06 (founder, 2026-12-22) | `tool_capacity` 20; `tool_changer` (umbrella, 20 pockets), geometry from photos, still placeholders (question 15) |
 | Options | brushless servos, rigid tap, macros, coordinate rotation/scaling, through-spindle coolant, programmable coolant, quick code, 1000 blocks/s, floppy, 1 MB memory; no high-speed machining (so no G187 smoothing); a 4th-axis drive is fitted but no 4th axis is enabled; not probe ready (all confirmed by the founder 2026-12-22) | rigid tap: G84 is modelled as rigid; macros: the shop's touch-off macro (question 1). Macro programs (#variables, G65) are refused by hsim today. hsim models 3 axes: any A or B word is refused ("cannot verify") |

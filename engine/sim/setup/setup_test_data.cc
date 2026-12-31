@@ -7,9 +7,9 @@
 
 namespace cam::sim::setup::testdata {
 
-std::string testMachineText() { return testing::readDataFile("fixtures/hsim/machines/test_vmc.machine.json"); }
-std::string shopMachineText() { return testing::readDataFile("fixtures/hsim/machines/shop_haas_vmc.machine.json"); }
-std::string jobText(const std::string& name) { return testing::readDataFile("fixtures/hsim/jobs/" + name + ".job.json"); }
+std::string testMachineText() { return testing::readDataFile("fixtures/hsim/v3/test_vmc.machine.json"); }
+std::string shopMachineText() { return testing::readDataFile("fixtures/hsim/v3/shop_haas_vmc.machine.json"); }
+std::string jobText(const std::string& name) { return testing::readDataFile("fixtures/hsim/v3/" + name + ".job.json"); }
 
 std::string replaceOnce(const std::string& text, const std::string& from, const std::string& to, int line) {
   const std::size_t at = text.find(from);

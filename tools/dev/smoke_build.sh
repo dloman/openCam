@@ -91,12 +91,14 @@ build heights_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/fakes/fake_
 CAD_IMPORT=(app/cad_import/bundle.cc app/cad_import/face_naming.cc)
 build cad_import_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" engine/fakes/fake_geometry_kernel.cc \
   engine/tools/json_doc.cc "${CAD_IMPORT[@]}" app/cad_import/cad_import_test.cc
-SETUP=(engine/sim/setup/hsim_setup.cc engine/sim/setup/hsim_setup_writer.cc engine/sim/setup/json_text.cc
-       engine/sim/setup/prerun_check.cc engine/sim/setup/v3_dialect.cc engine/tools/json_doc.cc
-       engine/tools/tool_library_file.cc)
+SETUP=(engine/sim/setup/convert_v3.cc engine/sim/setup/hsim_setup.cc engine/sim/setup/hsim_setup_writer.cc
+       engine/sim/setup/json_text.cc engine/sim/setup/prerun_check.cc engine/sim/setup/v3_dialect.cc
+       engine/tools/json_doc.cc engine/tools/tool_library_file.cc)
 build setup_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${INTERP[@]}" "${SETUP[@]}" \
   engine/sim/setup/setup_test_data.cc engine/sim/setup/hsim_setup_test.cc engine/sim/setup/prerun_check_test.cc \
   engine/sim/setup/v4_setup_test.cc
+# The version 3 -> 4 converter (RFC 0011, card C5a): built, not run (it rewrites files).
+build convert_v3_to_v4 "${TYPES[@]}" "${INTERP[@]}" "${SETUP[@]}" tools/hsim/convert_v3_to_v4.cc
 # Controller profiles (RFC 0011, card C2).
 CONTROLLER=("${CONTROLLER_LIB[@]}" "${JSON_DOC[@]}")
 build controller_test "${TYPES[@]}" "${TESTING[@]}" "${MAIN[@]}" "${CONTROLLER[@]}" \

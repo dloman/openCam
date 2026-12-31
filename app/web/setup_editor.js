@@ -2,8 +2,10 @@
 // Copyright (C) 2026 The cam contributors
 //
 // Setup editor model (task A4): turns the `placeholders` lists of an hsim machine file
-// (hsim.machine/3) and job file (hsim.job/3) into form fields grouped by the control screen the
-// value is read from, applies what the machinist typed, and writes the edited file. Also the rows
+// (hsim.machine/4 or /3) and job file (hsim.job/4 or /3) into form fields grouped by the control
+// screen the value is read from, applies what the machinist typed, and writes the edited file in
+// its own version (a version 3 file becomes version 4 only when the view asks the engine to
+// convert it on download: fileVersion, hsim_convert_setup; nothing here converts). Also the rows
 // of the printable "data to collect at the machine" checklist. Pure functions, no DOM, no network:
 // used by app.js and the Node.js tests (tools/wasm/hsim_wasm_test.js).
 //
@@ -69,10 +71,14 @@ const kJobGroups = [
   { id: "job_other", title: "Other job values", test: () => true },
 ];
 const kBehaviourKeys = ["g28_cancels_length_offset", "g53_ignores_length_offset", "tool_change_xy", "circular_pocket_path"];
+// A control setting's field: "controller_settings.<key>" (version 4) or "controller_profile.<key>"
+// (version 3, where controller_profile held the setting values).
+const isSetting = (f, k) => f === `controller_settings.${k}` || f === `controller_profile.${k}`;
 const kMachineGroups = [
-  { id: "behaviour", title: "Machine behaviour to test at the control (G28, G53, M06, G12/G13)", test: (f) => kBehaviourKeys.some((k) => f === `controller_profile.${k}`) },
+  { id: "behaviour", title: "Machine behaviour to test at the control (G28, G53, M06, G12/G13)", test: (f) => kBehaviourKeys.some((k) => isSetting(f, k)) },
   { id: "travels", title: "Travels and rates (jog to the limits; POSITION page in machine coordinates)", test: (f) => f.startsWith("links") },
-  { id: "control", title: "Control settings and software version", test: (f) => f.startsWith("controller_profile") },
+  { id: "control", title: "Control settings and software version", test: (f) => f.startsWith("controller_profile") || f.startsWith("controller_settings") },
+  { id: "rotary", title: "Rotary axes (how the control moves them: ask the maker, or watch a move on the machine)", test: (f) => f.startsWith("rotary") || f === "rapid_path" },
   { id: "identity", title: "Machine model, spindle, tool changer, canned cycles, shop rules", test: (f) => /^(name|max_spindle_rpm|tool_capacity|capabilities|shop_rules|controller|id)\b/.test(f) },
   { id: "tool_changer", title: "Tool changer (umbrella carousel: tape measure, Z at the tool-change position)", test: (f) => f.startsWith("tool_changer") },
   { id: "geometry", title: "Machine geometry (table, spindle nose and head, tool change position)", test: (f) => /^(bodies|spindle|tool_change_position)\b/.test(f) },
@@ -92,7 +98,7 @@ const kEnums = {
   comp_style: ["unset", "fanuc", "yasnac"],
   dwell_p_without_decimal: ["unset", "milliseconds", "seconds"],
   g76_g77_shift: ["unset", "x_plus", "x_minus", "y_plus", "y_minus"],
-  coordinate_system: ["unset", "fanuc", "haas", "yasnac"],
+  coordinate_system: ["unset", "persistent_through_reset", "fanuc", "haas", "yasnac"],   // "haas": version 3 only
   g154_selects_work_offset: ["unset", true, false],
   optional_stop: ["unset", "off", "on"],
   g28_cancels_length_offset: ["unset", true, false],
@@ -103,6 +109,12 @@ const kEnums = {
   // ways: hsim checks the program in both positions).
   block_delete: [true, false, "either"],
   skip_same_tool_change: ["unset", "off", "on"],
+  g72_first_hole: ["unset", "at_start_point", "one_spacing_from_start"],
+  h_must_match_t: [true, false],
+  // Rotary axes (version 4): rotary.<address>.interpolation / .wrap, rapid_path.
+  interpolation: ["unset", "joint_linear"],
+  wrap: ["unset", "not_continuous", "unwound", "shortest_path", "signed_direction"],
+  rapid_path: ["unset", "synchronized", "independent_axes"],
   kind: ["vise_jaw", "vise_body", "parallel", "clamp", "plate", "table"],
 };
 // Structural keys: shown, not editable here (changing them changes which other keys exist).
@@ -166,6 +178,13 @@ function leafLabel(keys, baseLen) {
 
 // ---- Editor ----
 
+// The file's format version from its "schema" ("hsim.machine/4" -> 4), 0 when it has none.
+export function fileVersion(editor) {
+  const schema = editor && editor.doc && typeof editor.doc.schema === "string" ? editor.doc.schema : "";
+  const m = /^hsim\.(machine|job)\/(\d+)$/.exec(schema);
+  return m ? Number(m[2]) : 0;
+}
+
 // Creates the editor for one file. `text`: the file as loaded. `fileKind`: "job" | "machine".
 // `entryUnits`: "inch" | "mm", the units values are typed in (default: the job file's own units;
 // for a machine file, the control's Setting 9 power_up_units).
@@ -186,7 +205,8 @@ export function createEditor(text, fileKind, { entryUnits } = {}) {
   }
   editor.doc = doc;
   editor.fileUnits = doc.units === "inch" ? "inch" : "mm";
-  const profileUnits = doc.controller_profile && doc.controller_profile.power_up_units;
+  const settings = doc.controller_settings || doc.controller_profile;   // version 4 or 3
+  const profileUnits = settings && settings.power_up_units;
   editor.entryUnits = entryUnits === "inch" || entryUnits === "mm" ? entryUnits
     : fileKind === "job" ? editor.fileUnits : profileUnits === "inch" ? "inch" : "mm";
   const groups = fileKind === "job" ? kJobGroups : kMachineGroups;
