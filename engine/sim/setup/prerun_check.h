@@ -8,8 +8,7 @@
 // or alarm, or the setup is wrong) or "cannot verify" (the check could not decide). A run may be
 // reported "verified" only when prerunCheck() returns no issues.
 //
-//   ProgramUsage usage = scanProgramUsage(mainText, "O1001", profile.blockDelete);
-//   mergeUsage(usage, scanProgramUsage(subText, "O1000", profile.blockDelete));
+//   ProgramUsage usage = scanRun(setup, mainText, "O1001", {{1000, subText}});
 //   std::vector<Issue> issues = prerunCheck(setup, usage);
 //   auto inputs = buildSimulationInputs(setup, subprogramTexts);
 #pragma once
@@ -19,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/sim/controller/dialect.h"
 #include "engine/sim/interp/gcode_interpreter.h"
 #include "engine/sim/setup/hsim_setup.h"
 #include "engine/types/result.h"
@@ -52,8 +52,9 @@ struct ScanProblem {
   std::string reason;
 };
 
-// A block that starts the spindle: M03 / M04, or a canned cycle that turns it (G74 / G84 tapping
-// drive the spindle; G76 / G77 restart it after the oriented stop).
+// A block that starts the spindle: the dialect's spindle.cw / spindle.ccw (M03 / M04), or a canned
+// cycle that turns it: cycle.tap_rigid drives the spindle (G74 / G84), cycle.fine_bore and
+// cycle.back_bore restart it after the oriented stop (G76 / G77).
 struct SpindleStart {
   std::string program;
   int line = 0;
@@ -83,16 +84,30 @@ struct ProgramUsage {
 };
 
 // Token-level scan of NC text for T, H, D and work offset words, tokenized as the interpreter
-// does (comments in parentheses or after ';', '%' lines, block delete per `blockDelete`). The
-// tool in the spindle follows T ... M6 in file order (an M06 acts before an M03 / M04 or cycle in
-// the same block). It is unknown (0) at the start of every
-// text (the control keeps whatever tool the last program left), again after M30, M2, or M99,
-// because blocks after those run only from M97 / M98 calls, and after every M97 / M98 block,
-// because the call may change the tool. Macro syntax (#, [ ]), G154 without
-// P1..P99, and non-integer work offset codes are recorded as problems. G110-G129 are recorded as
-// G154 P1-P20. G10 is not a problem: the machine model applies offset changes (machine_sim.h).
-ProgramUsage scanProgramUsage(std::string_view text, const std::string& program, bool blockDelete);
+// does (comments in parentheses or after ';', '%' lines, block delete per `blockDelete`). What a
+// G or M code means comes from `dialect` (RFC 0011 card C6; the names below are its behaviours,
+// with the Haas classic codes in brackets): a code the dialect does not list, or lists as "unset"
+// or "refuse", means nothing here (the interpreter refuses it). Without a dialect no code is read.
+// The tool in the spindle follows T ... tool.change [M6] in file order (a tool change acts before a
+// spindle start in the same block). It is unknown (0) at the start of every text (the control keeps
+// whatever tool the last program left), again after program.end [M30, M2] or call.return [M99],
+// because blocks after those run only from calls, and after every call.program / call.local_label
+// [M98, M97] block, because the call may change the tool. Work offsets: wcs.select [G54-G59] its
+// register, wcs.select_indexed [G154 P] its register for the word's value (outside the range: a
+// problem, "G154 needs P1..P99"), wcs.alias_range [G110-G129] the register it names (G154 P1-P20).
+// Macro syntax (#, [ ]) is a problem, and so is a decimal code the dialect does not list whose
+// whole number is a work offset code it lists (G55.5). Offset changes [G10] are not: the machine
+// model applies them (machine_sim.h).
+ProgramUsage scanProgramUsage(std::string_view text, const std::string& program, bool blockDelete,
+                              const controller::Dialect* dialect);
 void mergeUsage(ProgramUsage& into, const ProgramUsage& more);
+
+// Every text of a run: `mainText` named `mainName` and each subprogram "O<n>", scanned with the
+// block delete switch of setup.machine.profile and the dialect the machine file means
+// (machineDialect). When that dialect does not compile, no code is read; prerunCheck then reports
+// controller_profile ("cannot verify").
+ProgramUsage scanRun(const Setup& setup, std::string_view mainText, const std::string& mainName,
+                     const std::map<int, std::string>& subprograms);
 
 // --- Block delete positions -----------------------------------------------------------------
 

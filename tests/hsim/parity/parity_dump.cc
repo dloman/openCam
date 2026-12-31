@@ -152,7 +152,7 @@ void dumpFindings(std::string& o, const std::vector<Finding>& findings) {
 
 // Pre-run issues, simulation inputs and the interpreter for one block delete position.
 void dumpPrerunAndInterp(std::string& o, std::string_view program, const su::Setup& setup) {
-  const su::ProgramUsage usage = su::scanProgramUsage(program, "", setup.machine.profile.blockDelete);
+  const su::ProgramUsage usage = su::scanRun(setup, program, "", {});
   for (const su::Issue& i : su::prerunCheck(setup, usage))
     o += Line("prerun").t(su::issueKindName(i.kind)).t(su::severityName(i.severity)).t(i.program).i(i.line)
              .m(i.message).str();
@@ -173,7 +173,7 @@ void dumpPipeline(std::string& o, std::string_view program, const Result<su::Set
   }
   const su::Setup& s = setup.value();
   std::vector<su::BlockDeleteRun> runs = {su::BlockDeleteRun::kBoth};
-  if (s.machine.profile.blockDeleteEither) runs = su::blockDeleteRuns(s.machine.profile, su::scanProgramUsage(program, "", true));
+  if (s.machine.profile.blockDeleteEither) runs = su::blockDeleteRuns(s.machine.profile, su::scanProgramUsage(program, "", true, nullptr));
   for (su::BlockDeleteRun run : runs) {
     const bool split = s.machine.profile.blockDeleteEither;
     o += Line("-- prerun+interp").k("blockDelete").t(split ? su::blockDeleteRunName(run) : "fixed").str();

@@ -1293,6 +1293,7 @@ class Machine {
         if (literalListHas(c, "off_stops", "through_spindle")) tsc_ = false;
         e.kind = EventKind::kCoolant;
         e.text = literalText(c, "event_text");
+        e.behaviour = c.entry->behaviour;
         addEvent(e);
         break;
       case Op::kSpindleOrient:

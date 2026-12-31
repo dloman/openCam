@@ -112,7 +112,36 @@ std::string travel(const LinearAxisLimits& a) { return "[" + fmt(a.min) + ", " +
 
 }  // namespace
 
-ProgramUsage scanProgramUsage(std::string_view text, const std::string& program, bool blockDelete) {
+namespace {
+
+// A code as programs write it, for messages: "M03", "G84".
+std::string codeLabel(char letter, double value) {
+  const long long n = std::llround(value);
+  return std::string(1, letter) + (letter == 'M' && n >= 0 && n < 10 ? "0" : "") + std::to_string(n);
+}
+
+// Behaviours that turn the spindle (SpindleStart).
+bool startsSpindle(const std::string& b) {
+  return b == "spindle.cw" || b == "spindle.ccw" || b == "cycle.tap_rigid" || b == "cycle.fine_bore" ||
+         b == "cycle.back_bore";
+}
+
+const controller::Resolved* param(const controller::DialectCode& c, const char* name) {
+  auto it = c.params.find(name);
+  return it == c.params.end() ? nullptr : &it->second;
+}
+
+// "G154 P{n}" with n.
+std::string withN(std::string pattern, long long n) {
+  const std::size_t at = pattern.find("{n}");
+  if (at != std::string::npos) pattern.replace(at, 3, std::to_string(n));
+  return pattern;
+}
+
+}  // namespace
+
+ProgramUsage scanProgramUsage(std::string_view text, const std::string& program, bool blockDelete,
+                              const controller::Dialect* dialect) {
   ProgramUsage u;
   int line = 0;
   int pendingTool = 0;
@@ -136,21 +165,42 @@ ProgramUsage scanProgramUsage(std::string_view text, const std::string& program,
       u.problems.push_back({program, line, reason});
       continue;
     }
-    std::vector<int> mCodes;
-    std::optional<int> t, h, d, p;
-    std::vector<double> gCodes;
+    // The block's codes with what the dialect says they do, G codes first (as written).
+    struct BlockCode {
+      char letter;
+      double value;
+      const controller::DialectCode* entry;
+    };
+    std::vector<BlockCode> codes;
+    std::map<char, double> wordValue;  // first value of each other letter
+    std::optional<int> t, h, d;
+    for (char letter : {'G', 'M'})
+      for (const Word& w : *ws) {
+        if (w.letter != letter || !dialect) continue;
+        if (const controller::DialectCode* c = dialect->find(letter, w.value)) {
+          codes.push_back({letter, w.value, c});
+        } else if (!isInteger(w.value)) {
+          // A decimal variant the dialect does not list of a work offset code it does (G55.5):
+          // which offset it selects is not known.
+          const controller::DialectCode* whole = dialect->find(letter, std::trunc(w.value));
+          if (whole && whole->family == "wcs")
+            u.problems.push_back({program, line, "work offset code " + std::string(1, letter) + fmt(w.value) +
+                                                     " is not in the controller profile: which offset it selects is not known"});
+        }
+      }
     for (const Word& w : *ws) {
+      if (w.letter != 'G' && w.letter != 'M') wordValue.emplace(w.letter, w.value);
       switch (w.letter) {
         case 'T': t = static_cast<int>(w.value); if (!isInteger(w.value) || w.value < 0) t = -1; break;
         case 'H': h = isInteger(w.value) && w.value >= 0 ? static_cast<int>(w.value) : -1; break;
         case 'D': d = isInteger(w.value) && w.value >= 0 ? static_cast<int>(w.value) : -1; break;
-        case 'P': p = isInteger(w.value) ? static_cast<int>(w.value) : -1; break;
-        case 'M': if (isInteger(w.value)) mCodes.push_back(static_cast<int>(std::round(w.value))); break;
-        case 'G': gCodes.push_back(w.value); break;
         case 'S': u.spindleSpeeds.push_back({program, line, w.value}); break;
         default: break;
       }
     }
+    auto any = [&codes](const char* behaviour) {
+      return std::any_of(codes.begin(), codes.end(), [behaviour](const BlockCode& c) { return c.entry->behaviour == behaviour; });
+    };
     if (t) {
       if (*t < 0) u.problems.push_back({program, line, "T word is not a whole number"});
       else {
@@ -158,19 +208,18 @@ ProgramUsage scanProgramUsage(std::string_view text, const std::string& program,
         pendingTool = *t;
       }
     }
-    for (int m : mCodes)
-      if (m == 6) {
+    for (const BlockCode& c : codes)
+      if (c.entry->behaviour == "tool.change") {
         activeTool = pendingTool;
         toolChangeLine = line;
         u.toolChanges.push_back({program, line, activeTool, activeTool});
       }
-    for (int m : mCodes)
-      if (m == 3 || m == 4)
-        u.spindleStarts.push_back({program, line, m == 3 ? "M03" : "M04", activeTool, activeTool ? toolChangeLine : 0});
-    for (double g : gCodes)
-      if (g == 74.0 || g == 76.0 || g == 77.0 || g == 84.0)
-        u.spindleStarts.push_back(
-            {program, line, "G" + std::to_string(static_cast<int>(g)), activeTool, activeTool ? toolChangeLine : 0});
+    // Spindle starts after the block's tool change: M codes first, then cycles (as written before).
+    for (char letter : {'M', 'G'})
+      for (const BlockCode& c : codes)
+        if (c.letter == letter && startsSpindle(c.entry->behaviour))
+          u.spindleStarts.push_back({program, line, codeLabel(c.letter, c.value), activeTool,
+                                     activeTool ? toolChangeLine : 0});
     if (h && *h != 0) {
       if (*h < 0) u.problems.push_back({program, line, "H word is not a whole number"});
       else u.lengthOffsets.push_back({program, line, *h, activeTool});
@@ -179,29 +228,50 @@ ProgramUsage scanProgramUsage(std::string_view text, const std::string& program,
       if (*d < 0) u.problems.push_back({program, line, "D word is not a whole number"});
       else u.diameterOffsets.push_back({program, line, *d, activeTool});
     }
-    for (double g : gCodes) {
-      // G10 (offset changes) is modelled: the interpreter records each change and the machine
+    for (const BlockCode& c : codes) {
+      // Offset changes (G10) are modelled: the interpreter records each change and the machine
       // model applies it (machine_sim.h). Offsets the program selects must still be in the job.
-      if (isInteger(g) && g >= 54.0 && g <= 59.0) {
-        u.workOffsets.push_back({program, line, "G" + std::to_string(static_cast<int>(g))});
-      } else if (g == 154.0) {
-        if (p && *p >= 1 && *p <= 99) u.workOffsets.push_back({program, line, "G154 P" + std::to_string(*p)});
-        else u.problems.push_back({program, line, "G154 needs P1..P99"});
-      } else if (isInteger(g) && g >= 110.0 && g <= 129.0) {
-        // G110-G129 are G154 P1-P20 (Haas).
-        u.workOffsets.push_back({program, line, "G154 P" + std::to_string(static_cast<int>(g) - 109)});
-      } else if (g > 54.0 && g < 60.0 && !isInteger(g)) {
-        u.problems.push_back({program, line, "work offset code G" + fmt(g) + " is not modelled (use G54-G59 or G154 P)"});
+      const std::string& b = c.entry->behaviour;
+      if (b == "wcs.select") {
+        if (const controller::Resolved* r = param(*c.entry, "register"); r && r->value.kind == controller::ParamValue::Kind::kText)
+          u.workOffsets.push_back({program, line, r->value.text});
+      } else if (b == "wcs.select_indexed") {
+        const controller::Resolved* word = param(*c.entry, "word");
+        const controller::Resolved* range = param(*c.entry, "range");
+        const controller::Resolved* reg = param(*c.entry, "register");
+        if (!word || !range || !reg || word->value.text.size() != 1 ||
+            range->value.kind != controller::ParamValue::Kind::kIntRange)
+          continue;  // an incomplete entry: the interpreter refuses the code
+        const char letter = word->value.text[0];
+        auto v = wordValue.find(letter);
+        const bool ok = v != wordValue.end() && isInteger(v->second) && v->second >= static_cast<double>(range->value.lo) &&
+                        v->second <= static_cast<double>(range->value.hi);
+        if (ok) u.workOffsets.push_back({program, line, withN(reg->value.text, std::llround(v->second))});
+        else
+          u.problems.push_back({program, line, c.entry->code + " needs " + letter + std::to_string(range->value.lo) + ".." +
+                                                   letter + std::to_string(range->value.hi)});
+      } else if (b == "wcs.alias_range" && !c.entry->aliasRegister.empty()) {
+        u.workOffsets.push_back({program, line, c.entry->aliasRegister});
       }
     }
-    for (int m : mCodes)
-      if (m == 30 || m == 2 || m == 99) activeTool = toolChangeLine = 0;  // what follows runs from calls: tool unknown
-    // A subprogram (M98) or local subroutine (M97) may hold an M06 (or end with a T word and an
-    // M06 after it): the spindle tool after the call is not known by file order.
-    for (int m : mCodes)
-      if (m == 97 || m == 98) activeTool = toolChangeLine = 0;
+    // What follows runs from calls: tool unknown.
+    if (any("program.end") || any("call.return")) activeTool = toolChangeLine = 0;
+    // A subprogram or local subroutine call may hold a tool change (or end with a T word and a
+    // tool change after it): the spindle tool after the call is not known by file order.
+    if (any("call.program") || any("call.local_label")) activeTool = toolChangeLine = 0;
   }
   return u;
+}
+
+ProgramUsage scanRun(const Setup& setup, std::string_view mainText, const std::string& mainName,
+                     const std::map<int, std::string>& subprograms) {
+  auto dialect = machineDialect(setup.machine);
+  const controller::Dialect* d = dialect.ok() ? dialect.value().get() : nullptr;
+  const bool blockDelete = setup.machine.profile.blockDelete;
+  ProgramUsage usage = scanProgramUsage(mainText, mainName, blockDelete, d);
+  for (const auto& [n, text] : subprograms)
+    mergeUsage(usage, scanProgramUsage(text, "O" + std::to_string(n), blockDelete, d));
+  return usage;
 }
 
 void mergeUsage(ProgramUsage& into, const ProgramUsage& more) {

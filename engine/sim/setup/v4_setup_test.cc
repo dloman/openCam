@@ -59,7 +59,7 @@ const Issue* findIssue(const std::vector<Issue>& issues, IssueKind kind) {
 
 std::vector<Issue> check(const MachineFile& machine, const JobFile& job, const std::string& program = "G54\nM30\n") {
   const Setup s{machine, job};
-  return prerunCheck(s, scanProgramUsage(program, "", machine.profile.blockDelete));
+  return prerunCheck(s, scanRun(s, program, "", {}));
 }
 
 JobFile job(const std::string& name) {
@@ -553,4 +553,65 @@ CAM_TEST(ConvertV3, JobFileKeepsItsLayoutAndUnits) {
   CAM_ASSERT(!odd.ok());
   CAM_EXPECT(odd.error().code == ErrorCode::kUnsupported);
   CAM_EXPECT(!convertJobText("{}").ok());
+}
+
+// --- card C6: the pre-run scanner reads codes through the dialect ------------------------------------
+
+namespace {
+
+// The shop machine (version 4) with the Haas classic profile relabelled: the tool change is M106,
+// the work offset G54 is G354 (same register name), and M6 / G54 are not listed.
+std::shared_ptr<const ctl::Dialect> relabelledShop() {
+  std::string profile = haasProfileText();
+  profile = REPLACE(profile, "\"M6\": {\"behaviour\": \"tool.change\"", "\"M106\": {\"behaviour\": \"tool.change\"");
+  profile = REPLACE(profile, "\"G54\": {\"behaviour\": \"wcs.select\"", "\"G354\": {\"behaviour\": \"wcs.select\"");
+  auto m = parseMachineFile(testing::readDataFile("fixtures/hsim/machines/shop_haas_vmc.machine.json"));
+  if (!m.ok()) return nullptr;
+  MachineFile f = std::move(m).value();
+  if (Status st = attachControllerProfile(f, profile); !st.ok()) {
+    testing::reportFailure(__FILE__, __LINE__, st.error().message);
+    return nullptr;
+  }
+  auto d = machineDialect(f);
+  if (!d.ok()) {
+    testing::reportFailure(__FILE__, __LINE__, d.error().message);
+    return nullptr;
+  }
+  return d.value();
+}
+
+}  // namespace
+
+CAM_TEST(ProgramScanC6, CodesFollowTheDialect) {
+  const auto d = relabelledShop();
+  CAM_ASSERT(d != nullptr);
+  const std::string program = "T2 M106\nG354 G43 H2 M03 S1000\nT3 M6\nG54 H3\nM30\n";
+  const ProgramUsage u = scanProgramUsage(program, "", true, d.get());
+  CAM_ASSERT(u.toolChanges.size() == 1);   // M106 is the tool change; M6 means nothing here
+  CAM_EXPECT(u.toolChanges[0].line == 1 && u.toolChanges[0].value == 2);
+  CAM_ASSERT(u.workOffsets.size() == 1);   // G354 selects G54; G54 is not a code of this dialect
+  CAM_EXPECT(u.workOffsets[0].code == "G54" && u.workOffsets[0].line == 2);
+  CAM_ASSERT(u.spindleStarts.size() == 1);
+  CAM_EXPECT(u.spindleStarts[0].code == "M03" && u.spindleStarts[0].activeTool == 2 &&
+             u.spindleStarts[0].toolChangeLine == 1);
+  CAM_ASSERT(u.lengthOffsets.size() == 2);
+  CAM_EXPECT(u.lengthOffsets[0].activeTool == 2);
+  CAM_EXPECT(u.lengthOffsets[1].activeTool == 2);   // "T3 M6" changed nothing
+  // Without a dialect no code is read (words and block-delete lines still are).
+  const ProgramUsage none = scanProgramUsage(program, "", true, nullptr);
+  CAM_EXPECT(none.toolChanges.empty() && none.workOffsets.empty() && none.spindleStarts.empty());
+  CAM_EXPECT(none.toolCalls.size() == 2 && none.lengthOffsets.size() == 2);
+}
+
+CAM_TEST(ProgramScanC6, WorkOffsetCodesFromTheDialect) {
+  const auto d = machineDialect(v4Of(testMachineText()));
+  CAM_ASSERT(d.ok());
+  const ProgramUsage u = scanProgramUsage("G154 P7\nG154 P0\nG112\nG55.5\nG54.1 P1\n", "O1", true, d.value().get());
+  CAM_ASSERT(u.workOffsets.size() == 2);
+  CAM_EXPECT(u.workOffsets[0].code == "G154 P7" && u.workOffsets[1].code == "G154 P3");
+  CAM_ASSERT(u.problems.size() == 3);
+  CAM_EXPECT(u.problems[0].line == 2 && u.problems[0].reason == "G154 needs P1..P99");
+  CAM_EXPECT(u.problems[1].line == 4 &&
+             u.problems[1].reason == "work offset code G55.5 is not in the controller profile: which offset it selects is not known");
+  CAM_EXPECT(u.problems[2].line == 5);
 }

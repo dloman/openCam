@@ -124,4 +124,20 @@ Result<std::shared_ptr<const ctl::Dialect>> machineDialect(const MachineFile& ma
   return std::make_shared<const ctl::Dialect>(std::move(d).value());
 }
 
+const controller::Resolved* codeParam(const controller::Dialect& dialect, std::string_view behaviour,
+                                      std::string_view name) {
+  for (const auto* table : {&dialect.gCodes, &dialect.mCodes})
+    for (const auto& [x10, c] : *table)
+      if (c.behaviour == behaviour) {
+        auto it = c.params.find(std::string(name));
+        return it == c.params.end() ? nullptr : &it->second;
+      }
+  return nullptr;
+}
+
+std::string codeParamText(const controller::Dialect& dialect, std::string_view behaviour, std::string_view name) {
+  const controller::Resolved* r = codeParam(dialect, behaviour, name);
+  return r && r->value.kind == controller::ParamValue::Kind::kText ? r->value.text : std::string();
+}
+
 }  // namespace cam::sim::setup

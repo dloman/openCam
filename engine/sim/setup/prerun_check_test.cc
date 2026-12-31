@@ -64,7 +64,18 @@ M30
 %
 )";
 
-ProgramUsage scan(const std::string& text) { return scanProgramUsage(text, "O1", /*blockDelete=*/true); }
+// The Haas classic dialect the test machine (a version 3 file) means: what the scan reads codes with.
+const sim::controller::Dialect* haas() {
+  static const std::shared_ptr<const sim::controller::Dialect> d = [] {
+    auto m = parseMachineFile(testdata::testMachineText());
+    auto r = machineDialect(m.value());
+    if (!r.ok()) testing::reportFailure(__FILE__, __LINE__, r.error().message);
+    return r.value();
+  }();
+  return d.get();
+}
+
+ProgramUsage scan(const std::string& text) { return scanProgramUsage(text, "O1", /*blockDelete=*/true, haas()); }
 
 std::vector<Issue> check(const Setup& s, const std::string& program) { return prerunCheck(s, scan(program)); }
 
@@ -124,7 +135,7 @@ CAM_TEST(ProgramScan, ToolTrackingAndBlockDelete) {
       "G154 P12 G43 H5\n"  // 6
       "M30\n"           // 7
       "N100 G43 H5\n";  // 8: after M30 (subroutine body): tool unknown
-  const ProgramUsage on = scanProgramUsage(program, "O1", true);
+  const ProgramUsage on = scanProgramUsage(program, "O1", true, haas());
   CAM_ASSERT(on.lengthOffsets.size() == 4);
   CAM_EXPECT(on.lengthOffsets[0].activeTool == 0);
   CAM_EXPECT(on.lengthOffsets[1].activeTool == 5);
@@ -133,7 +144,7 @@ CAM_TEST(ProgramScan, ToolTrackingAndBlockDelete) {
   CAM_ASSERT(on.workOffsets.size() == 1);
   CAM_EXPECT(on.workOffsets[0].code == "G154 P12");
   CAM_EXPECT(on.toolCalls.size() == 1);
-  const ProgramUsage off = scanProgramUsage(program, "O1", false);
+  const ProgramUsage off = scanProgramUsage(program, "O1", false, haas());
   CAM_ASSERT(off.toolCalls.size() == 2);
   CAM_EXPECT(off.lengthOffsets[2].activeTool == 7);
   // The block-delete line is listed whichever way the switch is.
@@ -148,9 +159,9 @@ CAM_TEST(ProgramScan, ToolTrackingAndBlockDelete) {
 // it a block-delete line (the interpreter strips comments first); a slash later in the line does not.
 CAM_TEST(ProgramScan, BlockDeleteRuns) {
   ControllerProfile p;
-  ProgramUsage none = scanProgramUsage("G0 X0\n(a / comment)\nG1 X1 F100. ; / note\n", "", true);
+  ProgramUsage none = scanProgramUsage("G0 X0\n(a / comment)\nG1 X1 F100. ; / note\n", "", true, haas());
   CAM_EXPECT(none.blockDeleteLines.empty());
-  ProgramUsage sub = scanProgramUsage("O1000\n  (check) / M0\nM99\n", "O1000", true);
+  ProgramUsage sub = scanProgramUsage("O1000\n  (check) / M0\nM99\n", "O1000", true, haas());
   CAM_ASSERT(sub.blockDeleteLines.size() == 1);
   CAM_EXPECT(sub.blockDeleteLines[0].line == 2);
   p.blockDelete = true;
@@ -827,7 +838,7 @@ CAM_TEST(PrerunCheck, ReferenceToolLoadedWithoutSpindleIsAWarning) {
   // A subprogram does not know its spindle tool by file order: its spindle start cannot be
   // verified (the machine model checks the tool it follows on motions).
   ProgramUsage u = scan("T2 M06\nM98 P1000\nM30\n");
-  mergeUsage(u, scanProgramUsage("M03\nM99\n", "O1000", true));
+  mergeUsage(u, scanProgramUsage("M03\nM99\n", "O1000", true, haas()));
   const auto sub = onlyKind(prerunCheck(referenceToolSetup(), u), IssueKind::kReferenceToolInSpindle);
   CAM_ASSERT(sub.size() == 1);
   CAM_EXPECT(sub[0].severity == Severity::kCannotVerify && sub[0].program == "O1000" && sub[0].line == 1);

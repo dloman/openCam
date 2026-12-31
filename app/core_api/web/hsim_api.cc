@@ -720,8 +720,10 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
   //    may run it on or off) is a run with the switch ON and one with it OFF when any text that
   //    runs has a block-delete line; without one both positions run the same blocks: one run.
   const su::ControllerProfile& profile = setup.machine.profile;
-  su::ProgramUsage slashes = su::scanProgramUsage(program, "", true);
-  for (const auto& [n, text] : subTexts) su::mergeUsage(slashes, su::scanProgramUsage(text, "O" + std::to_string(n), true));
+  //    (Block-delete lines need no code meanings: no dialect.)
+  su::ProgramUsage slashes = su::scanProgramUsage(program, "", true, nullptr);
+  for (const auto& [n, text] : subTexts)
+    su::mergeUsage(slashes, su::scanProgramUsage(text, "O" + std::to_string(n), true, nullptr));
   const std::vector<su::BlockDeleteRun> positions = su::blockDeleteRuns(profile, slashes);
   ctx.blockDeleteSetting = profile.blockDeleteEither ? "either" : profile.blockDelete ? "on" : "off";
   ctx.blockDeleteLines = slashes.blockDeleteLines.size();
@@ -772,9 +774,7 @@ std::string runImpl(std::string_view machineJson, std::string_view jobJson, std:
       r.issues.push_back(std::move(i));
     };
     // Pre-run checks over the setup and every program text that will run, in this position.
-    const bool blockDelete = s.machine.profile.blockDelete;
-    su::ProgramUsage usage = su::scanProgramUsage(program, "", blockDelete);
-    for (const auto& [n, text] : subTexts) su::mergeUsage(usage, su::scanProgramUsage(text, "O" + std::to_string(n), blockDelete));
+    const su::ProgramUsage usage = su::scanRun(s, program, "", subTexts);
     for (const su::Issue& i : su::prerunCheck(s, usage)) {
       Issue x;
       x.stage = Stage::kPrerun;

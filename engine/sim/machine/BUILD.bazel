@@ -58,6 +58,7 @@ cc_library(
         "det_trig_test.cc",
         "height_bound_test.cc",
         "kinematics_test.cc",
+        "line_words_test.cc",
         "machine_sim_fake_test.cc",
         "machine_sim_state_test.cc",
         "test_setup.cc",
@@ -65,6 +66,7 @@ cc_library(
     hdrs = ["test_setup.h"],
     deps = [
         ":machine",
+        "//engine/sim/controller",
         "//engine/fakes:fake_collision_world",
         "//engine/fixtures",
         "//engine/ports:collision_world",

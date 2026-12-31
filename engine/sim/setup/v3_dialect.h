@@ -23,6 +23,8 @@
 #pragma once
 
 #include <memory>
+#include <string>
+#include <string_view>
 
 #include "engine/sim/controller/dialect.h"
 #include "engine/sim/setup/hsim_setup.h"
@@ -47,5 +49,16 @@ Result<std::shared_ptr<const controller::Dialect>> v3Dialect(const MachineFile& 
 //     profile was not attached, did not read, had another id, or does not accept the settings
 //     (a missing, extra or ill-typed setting, named "controller_settings.<name>: ...").
 Result<std::shared_ptr<const controller::Dialect>> machineDialect(const MachineFile& machine);
+
+// RFC 0011 card C6: the resolved parameter `name` of the dialect's first code (G codes, then M
+// codes) with `behaviour`, e.g. ("tool.change", "skip_same_tool") or ("dwell",
+// "p_without_decimal"): the setting value it names, with that setting's name in Resolved::setting.
+// nullptr when the dialect has no such code or the code no such parameter. For the parts of hsim
+// besides the interpreter (machine model, cycle time) that act on what a code's setting says.
+const controller::Resolved* codeParam(const controller::Dialect& dialect, std::string_view behaviour,
+                                      std::string_view name);
+// codeParam's text value; "" when there is none, it is unset, or it is not text.
+std::string codeParamText(const controller::Dialect& dialect, std::string_view behaviour,
+                          std::string_view name);
 
 }  // namespace cam::sim::setup

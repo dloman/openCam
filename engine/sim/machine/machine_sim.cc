@@ -23,6 +23,7 @@
 #include "engine/sim/machine/rotary_replay.h"
 #include "engine/sim/machine/tool_bodies.h"
 #include "engine/sim/machine/tool_changer.h"
+#include "engine/sim/setup/v3_dialect.h"
 #include "engine/stock/heightmap/heightmap_stock.h"
 #include "engine/types/units.h"
 
@@ -316,15 +317,18 @@ class Simulator {
   Simulator(const MachineSimInput& in, const CollisionWorldFactory& factory, const SimOptions& opt)
       : in_(in), setup_(*in.setup), job_(in.setup->job), machine_(in.setup->machine.machine), factory_(factory),
         opt_(opt) {
-    // The machine file's tool_change_xy decides the M06 X/Y move when it is set; the SimOptions
-    // value is used only while the machine file says "unset" (machine_sim.h).
-    switch (setup_.machine.profile.toolChangeXY) {
-      case setup::ToolChangeXYSetting::kUnset: break;
-      case setup::ToolChangeXYSetting::kStay: opt_.toolChangeXY = ToolChangeXY::kStay; break;
-      case setup::ToolChangeXYSetting::kToolChangePosition:
-        opt_.toolChangeXY = ToolChangeXY::kMoveToToolChangePosition;
-        break;
-    }
+    // The tool change's xy_move (the machine file's tool_change_xy on a Haas) decides the M06 X/Y
+    // move when it is set; the SimOptions value is used only while it is "unset" (machine_sim.h).
+    const controller::Dialect* d = in_.interpOptions ? in_.interpOptions->dialect.get() : nullptr;
+    if (!d) return;  // the interpreter refused the program: everything stays unset
+    const std::string xy = setup::codeParamText(*d, "tool.change", "xy_move");
+    if (xy == "stay") opt_.toolChangeXY = ToolChangeXY::kStay;
+    else if (xy == "tool_change_position") opt_.toolChangeXY = ToolChangeXY::kMoveToToolChangePosition;
+    const std::string skip = setup::codeParamText(*d, "tool.change", "skip_same_tool");
+    skipSameTool_ = skip == "on" ? setup::OnOffSetting::kOn : skip == "off" ? setup::OnOffSetting::kOff
+                                                                              : setup::OnOffSetting::kUnset;
+    const controller::Resolved* g28 = setup::codeParam(*d, "home.reference_return", "cancels_length_offset");
+    homeCancelsLength_ = g28 && g28->value.kind == controller::ParamValue::Kind::kBool && g28->value.boolean;
   }
 
   Result<MachineSimResult> run() {
@@ -334,6 +338,11 @@ class Simulator {
     res_.interpreterWarnings = in_.interp->warnings;
     res_.events = in_.interp->events;
     res_.offsetChanges = in_.interp->offsetChanges;
+    if (const controller::Dialect* d = in_.interpOptions->dialect.get()) {
+      auto it = d->powerUp.find("work_offset");
+      if (it != d->powerUp.end() && it->second.value.kind == controller::ParamValue::Kind::kText)
+        lastWcs_ = curWcs_ = it->second.value.text;
+    }
     if (!prepare()) return finish();
     // Single lines only (axis words of a motion's own block, G43/G49 blocks between motions);
     // the program flow comes from the interpreter's motions and events.
@@ -1227,11 +1236,12 @@ class Simulator {
     const Motion* cur = k < motions.size() ? &motions[k] : nullptr;
     const long long next = static_cast<long long>(k);
     ownBlockLengthChange_ = false;
-    // 0. G28 cancels G43 when the machine file says so (g28_cancels_length_offset true), after
-    //    the G28 block's own moves: the same rule as the interpreter (the dialect's
-    //    G28 cancels_length_offset). Nothing moves; Z is placed by machine position after G28.
+    // 0. The reference return cancels tool length compensation when the dialect's
+    //    home.reference_return cancels_length_offset is true (on a Haas: G28, the machine file's
+    //    g28_cancels_length_offset), after the block's own moves: the same rule as the
+    //    interpreter. Nothing moves; Z is placed by machine position after it.
     if (k > 0 && motions[k - 1].g28Block && motions[k - 1].kind == MotionKind::kHome &&
-        setup_.machine.profile.g28CancelsLengthOffset == setup::YesNoSetting::kYes && lengthComp_) {
+        homeCancelsLength_ && lengthComp_) {
       lengthComp_ = false;
       hRegister_ = -1;
       lengthProgram_ = motions[k - 1].program;
@@ -1394,7 +1404,7 @@ class Simulator {
   // M06 (InterpEvent kToolChange) loading `newTool`, before motion `nextMotion`.
   void toolChange(int newTool, const std::string& program, int line, long long nextMotion) {
     using setup::OnOffSetting;
-    const OnOffSetting skipSame = setup_.machine.profile.skipSameToolChange;
+    const OnOffSetting skipSame = skipSameTool_;
     const bool sameTool = tool_ != 0 && tool_ == newTool;  // only when the spindle tool is known
     if (sameTool && skipSame == OnOffSetting::kOn) {
       // Haas Setting 49 ON: the control ignores an M06 for the tool already in the spindle.
@@ -3262,7 +3272,13 @@ class Simulator {
   BoringMode boringMode_ = BoringMode::kRevolved;   // for the motion being simulated
   std::string toolWhy_;
   ToolAssembly assembly_;
-  std::string lastWcs_ = "G54", curWcs_ = "G54";
+  // The work offset in force: before the first motion, the dialect's power-up work offset (as the
+  // interpreter's; "" when the dialect has none, and then the interpreter refused the program).
+  std::string lastWcs_, curWcs_;
+  // From the dialect's code parameters (constructor): the tool change's skip_same_tool and
+  // whether the reference return cancels tool length compensation (true only when set true).
+  setup::OnOffSetting skipSameTool_ = setup::OnOffSetting::kUnset;
+  bool homeCancelsLength_ = false;
   Vec3 lastShift_;
   bool g28ViaDone_ = false;
   // Whether an S word has run since program start (Motion::spindleRpm is 0 both after S0 and
@@ -3346,9 +3362,7 @@ Result<MachineSimResult> runProgramOnMachine(const setup::Setup& setup, std::str
     early.issues.push_back(is);
   };
   // V7 pre-run check.
-  setup::ProgramUsage usage = setup::scanProgramUsage(mainText, mainName, setup.machine.profile.blockDelete);
-  for (const auto& [n, text] : subprogramTexts)
-    setup::mergeUsage(usage, setup::scanProgramUsage(text, "O" + std::to_string(n), setup.machine.profile.blockDelete));
+  const setup::ProgramUsage usage = setup::scanRun(setup, mainText, mainName, subprogramTexts);
   std::vector<Issue> pre;
   for (const auto& p : setup::prerunCheck(setup, usage)) {
     Issue is;

@@ -82,11 +82,11 @@ struct CycleTimeModel {
   std::optional<double> spindleSpeedChangeSeconds;
   std::optional<double> spindleReverseSeconds;
   std::optional<double> coolantOnSeconds;
-  // How G04 P without a decimal point is read (also in the machine file's controller profile).
+  // How G04 P without a decimal point is read (the dialect's dwell p_without_decimal).
   // kUnset: stub, read as milliseconds.
   setup::DwellPWithoutDecimal dwellPWithoutDecimal = setup::DwellPWithoutDecimal::kUnset;
-  // Setting "skip same tool change" (machine file controller_profile.skip_same_tool_change, the
-  // same setting the machine model V4 follows) for kSameToolChange events: kOn: no time (the
+  // The tool change's skip_same_tool (Haas Setting 49, the same value the machine model V4
+  // follows) for kSameToolChange events: kOn: no time (the
   // control skips the M06); kOff: a full tool change; kUnset: timed as kOff (the longer estimate)
   // and listed in stubsUsed as "skip_same_tool_change".
   setup::OnOffSetting skipSameToolChange = setup::OnOffSetting::kUnset;
@@ -118,8 +118,11 @@ struct CycleTimeModel {
 Status validate(const CycleTimeModel& model);
 
 // Model from the machine file: rapid rate and max feed of the joints addressed X, Y, Z, half of
-// each axis travel as the unknown-move distance, the dwell P reading, skip_same_tool_change and
-// optional_stop from the controller profile (a placeholder there counts as unset), and the
+// each axis travel as the unknown-move distance, the dwell P reading, skip same tool and the
+// optional stop switch from the dialect the file means (setup::machineDialect, codeParam: the
+// dwell's p_without_decimal, the tool change's skip_same_tool, the optional stop's switch; a
+// value whose setting is a placeholder counts as unset, and so does every one when the dialect
+// does not compile, e.g. a version 4 file whose profile was not attached), and the
 // file's "timing": axis_acceleration (per axis X, Y, Z), tool_change_seconds,
 // spindle_start_seconds, spindle_stop_seconds. A value that is 0 ("not given") or listed in the
 // file's placeholders ("timing.tool_change_seconds", "timing.axis_acceleration" for all three

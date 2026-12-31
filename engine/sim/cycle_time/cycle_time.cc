@@ -10,6 +10,8 @@
 #include <numbers>
 #include <utility>
 
+#include "engine/sim/setup/v3_dialect.h"
+
 namespace cam::sim::cycle_time {
 namespace {
 
@@ -240,14 +242,27 @@ Result<CycleTimeModel> modelFromMachine(const setup::MachineFile& file) {
   m.toolChangeSeconds = timing(file.timing.toolChangeSeconds, "tool_change_seconds");
   m.spindleStartSeconds = timing(file.timing.spindleStartSeconds, "spindle_start_seconds");
   m.spindleStopSeconds = timing(file.timing.spindleStopSeconds, "spindle_stop_seconds");
-  m.dwellPWithoutDecimal = file.profile.dwellPWithoutDecimal;
-  // The same setting V4 follows at a same-tool M06. A placeholder is not a confirmed value.
-  m.skipSameToolChange = isPlaceholder(setup::settingField(file, "skip_same_tool_change"))
-                             ? setup::OnOffSetting::kUnset
-                             : file.profile.skipSameToolChange;
-  // The Optional Stop switch as the shop runs it (M01). A placeholder is not a confirmed value.
-  m.optionalStop = isPlaceholder(setup::settingField(file, "optional_stop")) ? setup::OnOffSetting::kUnset
-                                                                      : file.profile.optionalStop;
+  // Settings the control's codes act on, from the dialect the file means (RFC 0011 card C6): the
+  // dwell's p_without_decimal, the tool change's skip_same_tool (the same value V4 follows at a
+  // same-tool M06) and the optional stop's switch (M01 as the shop runs it). A value whose
+  // setting is a placeholder is not a confirmed value: unset. No dialect: all unset.
+  auto dialect = setup::machineDialect(file);
+  auto setting = [&](std::string_view behaviour, std::string_view param) -> std::string {
+    if (!dialect.ok()) return {};
+    const controller::Resolved* r = setup::codeParam(*dialect.value(), behaviour, param);
+    if (!r || r->value.kind != controller::ParamValue::Kind::kText) return {};
+    if (!r->setting.empty() && isPlaceholder(setup::settingField(file, r->setting))) return {};
+    return r->value.text;
+  };
+  auto onOff = [](const std::string& v) {
+    return v == "on" ? setup::OnOffSetting::kOn : v == "off" ? setup::OnOffSetting::kOff : setup::OnOffSetting::kUnset;
+  };
+  const std::string dwellP = setting("dwell", "p_without_decimal");
+  m.dwellPWithoutDecimal = dwellP == "milliseconds" ? setup::DwellPWithoutDecimal::kMilliseconds
+                           : dwellP == "seconds"    ? setup::DwellPWithoutDecimal::kSeconds
+                                                    : setup::DwellPWithoutDecimal::kUnset;
+  m.skipSameToolChange = onOff(setting("tool.change", "skip_same_tool"));
+  m.optionalStop = onOff(setting("program.optional_stop", "switch"));
   // Settings 10, 44, 57, 85: no keys in the machine file (format 3); shop defaults, as stubs.
   m.settingsAreStubs = true;
   return m;

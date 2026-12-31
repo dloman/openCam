@@ -517,6 +517,9 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   CAM_ASSERT(!text.empty());
   auto file = setup::parseMachineFile(text);
   CAM_ASSERT(file.ok());
+  // Version 4 files: the settings are read through the profile they name (attached by the caller).
+  const std::string profile = ::cam::testing::readDataFile("controllers/haas_classic.controller.json");
+  CAM_ASSERT(setup::attachControllerProfile(file.value(), profile).ok());
   auto m = modelFromMachine(file.value());
   CAM_ASSERT(m.ok());
   // Rates and travels are placeholders in the shop file: they stay stubs.
@@ -532,6 +535,7 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   const std::string test = ::cam::testing::readDataFile("fixtures/hsim/machines/test_vmc.machine.json");
   auto tf = setup::parseMachineFile(test);
   CAM_ASSERT(tf.ok());
+  CAM_ASSERT(setup::attachControllerProfile(tf.value(), profile).ok());
   auto tm = modelFromMachine(tf.value());
   CAM_ASSERT(tm.ok());
   CAM_EXPECT(tm.value().axes[0].rapidRate.has_value() && *tm.value().axes[0].rapidRate > 0);
@@ -566,6 +570,15 @@ CAM_TEST(CycleTimeMachine, ModelFromShopMachineFile) {
   CAM_ASSERT(pm.ok());
   CAM_EXPECT(pm.value().skipSameToolChange == setup::OnOffSetting::kUnset);
   CAM_EXPECT(pm.value().optionalStop == setup::OnOffSetting::kUnset);
+  // The settings come through the dialect (card C6): a version 4 file whose profile was not
+  // attached has none, so every one is unset.
+  auto bare = setup::parseMachineFile(test);
+  CAM_ASSERT(bare.ok());
+  auto bm = modelFromMachine(bare.value());
+  CAM_ASSERT(bm.ok());
+  CAM_EXPECT(bm.value().skipSameToolChange == setup::OnOffSetting::kUnset &&
+             bm.value().optionalStop == setup::OnOffSetting::kUnset &&
+             bm.value().dwellPWithoutDecimal == setup::DwellPWithoutDecimal::kUnset);
 }
 
 // Settings the machine file does not give are listed as stubs when the estimate uses them.
